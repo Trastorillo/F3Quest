@@ -21,6 +21,48 @@ using namespace f3;
 
 bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std::string* err);
 
+// f3info acentos <carpeta Data>: el francés, el alemán, el italiano y el español, tal como vienen en los plugins (Windows-1252): ninguna letra
+// acaba en '?', ni con las fuentes del juego ni con la nuestra
+int acentosCommand(int argc, char** argv) {
+    if (argc < 3) return 2;
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    int bad = 0;
+    auto check = [&](bool ok, const std::string& what) { std::printf("%s %s\n", ok ? "bien" : "MAL ", what.c_str()), bad += !ok; };
+    if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) return std::printf("%s\n", err.c_str()), 1;
+    setTextCharset(Charset::kWestern);
+    std::string letters = "\x8A\x9A\x8E\x9E\x9F";  // Šš Žž Ÿ
+    for (int c = 0xC0; c < 0x100; ++c) letters += char(c);
+    std::string lost, moved;
+    for (char c : letters) {
+        const std::string u = gameTextToUtf8(std::string(1, c)), p = vrtext::plain(u);
+        if (u == "?" || p.find('?') != std::string::npos || p.empty() || !vrtext::glyph(p[0])) lost += u + " ";
+        if (utf8ToGameText(u) != std::string(1, c) || vrtext::plain(p) != p) moved += u + " ";
+    }
+    check(lost.empty(), "las " + std::to_string(letters.size()) + " letras con tilde tienen dibujo" + (lost.empty() ? "" : ", menos " + lost));
+    check(moved.empty(), "ida y vuelta sin cambios" + (moved.empty() ? "" : ", menos " + moved));
+    const struct { const char *text, *plain; } kLines[] = {
+        {"\xC7" "a a \xE9t\xE9 tr\xE8s d\xE9licat, m\xEAme \xE0 No\xEBl : o\xF9 est le c\x9Cur ?", "Ca a ETE trEs dElicat, mEme A NoEl : oU est le cOEur ?"},
+        {"\xAB Re\xE7u \xBB \x85 l\x92\xEEle", "\" ReCu \" ... l'Ile"}, {"Gr\xFC\xDF" "e, \xC4rzte", "GrUSSe, Arzte"}, {"\xBF" "Est\xE1s ah\xED, ni\xF1o?", "\xBF" "EstAs ahI, niNo?"}};
+    const auto lower = [](std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32); return s; };
+    for (const auto& l : kLines) {
+        const std::string u = gameTextToUtf8(std::string(l.text)), p = vrtext::plain(u);
+        check(lower(p) == lower(l.plain), u + " -> " + p);
+    }
+    const float ink[3] = {60, 255, 120};
+    MenuDoc doc(gd, 1280, 720, ink, false);
+    std::string all;
+    for (const char* l : {"ÀÂÇÈÉÊËÎÏÔÙÛàâçèéêëîïôùû«»", "ÄÖÜäöüß", "ÌÒìò", "ÁÍÓÚÑáíóúñ¿¡"}) all += utf8ToGameText(l);
+    for (int f = 1; f <= 8; ++f) {
+        std::string without;
+        for (char c : all) if (!(f == 8 && c == '\xDF') && !doc.hasLetters(f, std::string(1, c))) without += gameTextToUtf8(std::string(1, c));
+        check(without.empty(), "fuente " + std::to_string(f) + " del juego: " + (without.empty() ? "están las del francés, el alemán, el italiano y el español" : "faltan " + without));
+    }
+    std::printf(bad ? "%d MAL\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}
+
 int rusoCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     EsmFile esm;

@@ -20,10 +20,11 @@ namespace fxgl {
 // Lo que una forma tiene de especial, fijo desde que se sube
 struct ShapeFx {
     bool surface = false;               // sin luz y con mezcla: haz, brillo o sombra pintada
+    bool clear = false;                 // luna de color claro (NifShape::clearPane)
     bool falls = false;
     float falloff[4] = {0, 1, 1, 1};
     ShapeFx() = default;
-    explicit ShapeFx(const f3::NifShape& s) : surface(s.unlit && s.alphaBlend), falls(s.hasFalloff) {
+    explicit ShapeFx(const f3::NifShape& s) : surface(s.unlit && s.alphaBlend), clear(s.clearPane()), falls(s.hasFalloff) {
         if (!falls) return;
         std::memcpy(falloff, s.falloff, sizeof(falloff));
         if (std::fabs(falloff[1] - falloff[0]) < 1e-4f) falloff[0] = 2, falloff[1] = 3;  // siempre la primera opacidad
@@ -67,7 +68,7 @@ inline const char* fragmentCode() {
     return R"(
 in highp vec2 vUv;
 in float vFall;
-uniform int uSurface;      // 1: haz, brillo o sombra pintada
+uniform int uSurface;      // 1: haz, brillo o sombra pintada; 2: luna de color claro
 uniform vec3 uFxColor;     // lineal: color que cambia o que pone la referencia
 )";
 }
@@ -146,7 +147,7 @@ public:
         glUniform3fv(uvV_, 1, f.uvV);
         glUniform4fv(falloff_, 1, s.falloff);
         glUniform1i(falls_, s.falls ? 1 : 0);
-        glUniform1i(surface_, s.surface ? 1 : 0);
+        glUniform1i(surface_, s.clear ? 2 : s.surface ? 1 : 0);
         float c[3] = {1, 1, 1};
         if (f.colored) for (int k = 0; k < 3; ++k) c[k] = std::pow(std::max(0.0f, f.color[k]), 2.2f);
         glUniform3fv(color_, 1, c);

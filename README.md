@@ -24,6 +24,13 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.7.2
+
+- Los cristales del centro de Proyecto Pureza son transparentes, sin el velo gris. Los tubos y frascos de cristal que van juntos se pintan en su orden, vistos desde cualquier lado.
+- Las rejas de tubería, las escaleras altas de las alcantarillas y otras puertas grandes se pueden usar desde donde uno llega andando, también por fuera.
+- En la simulación de Operation Anchorage conservas el Pip-Boy, la brújula y la marca del objetivo.
+- Los acentos franceses y del resto de idiomas europeos salen bien en subtítulos, notas y avisos.
+
 ## Estado de la versión 2.7.1
 
 - En Proyecto Pureza puedes apuntar a las rejas del conducto y pulsar **A** para salir. Se mantienen los requisitos de misión.

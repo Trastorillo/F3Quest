@@ -462,6 +462,12 @@ const MenuDoc::Font* MenuDoc::font(int id) {
     // los textos en sus recuadros (text_box.xml, listas)
     f->ascent = f->g['x'].ascent;
     if (textCharset() == Charset::kCyrillic && !hasCyrillic(*f)) addCyrillic(*f);
+    else if (f->g[size_t('a')].w <= 0) {  // la de los títulos grandes, sin minúsculas: é, à, ç... con su mayúscula
+        for (size_t c = 0xE0; c < 0xFF; ++c)
+            if (f->g[c].w <= 0 && c != 0xF7) f->g[c] = f->g[c - 0x20];
+    }
+    for (size_t c : {0xAB, 0xBB})  // « »
+        if (f->g[c].w <= 0) f->g[c] = f->g[size_t('"')];
     slot = std::move(f);
     return slot.get();
 }

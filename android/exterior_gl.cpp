@@ -304,14 +304,14 @@ void main() {
     }
 //END
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.6, 0.6, 0.6, 1.0);  // sin textura: gris, como en los interiores
-    if (uSurface == 1 && uHasTex == 0) c = vec4(1.0);  // las sombras pintadas solo llevan colores de vértice
-    c *= (uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol) * uTint;
+    if (uSurface >= 1 && uHasTex == 0) c = vec4(1.0);  // las sombras pintadas solo llevan colores de vértice
+    c *= (uSurface >= 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol) * uTint;
     c.a *= uMatAlpha * vFall;
 //CUT
     if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
 //END
     if (uUnlit == 1) c.rgb *= uFxColor;
-    if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
+    if (uSurface >= 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1 || uSurface == 2);
     vec3 emissive = uHasGlow == 1 ? uEmissive * texture(uGlow, vUv).rgb : uEmissive;
     vec3 rgb = c.rgb;
 #ifdef RELIEF
@@ -1292,6 +1292,7 @@ bool ExteriorView::uploadCell(Cell& c) {
                 g.hair = s.hair;
                 g.blend = s.alphaBlend && (!s.alphaTest || s.unlit);
                 g.glass = g.blend && s.glass();
+                if (g.blend) g.parts = s.parts, g.alone = s.alone, std::copy(s.center, s.center + 3, g.center);
                 g.fx = fxgl::ShapeFx(s);
                 g.src = blendFactor(s.blendSrc);
                 g.dst = blendFactor(s.blendDst);
@@ -1299,11 +1300,12 @@ bool ExteriorView::uploadCell(Cell& c) {
                 else if (s.alphaBlend) g.alphaRef = 0.004f;
                 g.unlit = s.unlit;
                 g.decal = s.decal();
-                g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair);  // el pelo trae sus dos caras hechas
+                g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair && !s.pane);  // el pelo trae sus dos caras hechas
                 g.shadow = !gpuSkin && f3::SunShadow::casts(s) && f3::SunShadow::casts(key);
                 m.hasShadow = m.hasShadow || g.shadow;
                 for (int k = 0; k < 3; ++k) g.emissive[k] = f3::brightEmissive(s.emissive[k]);
                 g.matAlpha = s.materialAlpha;
+                m.alone += g.blend && g.alone;
                 (g.hair ? m.hasHair : g.blend ? m.hasBlend : g.solid() ? m.hasSolid : m.hasCut) = true;
                 g.shape = int(si);
                 m.shapes.push_back(g);
@@ -1973,7 +1975,18 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
                           const std::vector<std::vector<float>>* pals = nullptr,
                           const std::vector<f3::FxShapeState>* states = nullptr) {
         bool displaced = false;
-        for (const Shape& g : m.shapes) {
+        const float still[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        float pm[16];
+        // Varios vidrios en un modelo: los demás en su orden, y ellos de lejos a cerca
+        const bool sorts = pass == kBlend && m.alone > 1 && m.shapes.size() <= 64;
+        std::pair<float, size_t> turns[64];
+        if (sorts) {
+            for (size_t i = 0; i < m.shapes.size(); ++i)
+                turns[i] = {m.shapes[i].alone ? -f3::glassFar2(m.shapes[i].center, placeM ? placeM : still, eye) : -1e30f, i};
+            std::sort(turns, turns + m.shapes.size());
+        }
+        for (size_t turn = 0; turn < m.shapes.size(); ++turn) {
+            const Shape& g = m.shapes[sorts ? turns[turn].second : turn];
             const bool hairPass = pass == kCore || pass == kEdge;
             if (g.hair ? !hairPass : g.blend ? pass != kBlend : pass != kLod && pass != (g.solid() ? kSolid : kCut)) continue;
             const f3::FxShapeState* st = states && g.shape >= 0 && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
@@ -1998,7 +2011,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             if (noted && !delta) note(placeM, track.was);
             if (delta) {
                 const f3::NifXform& x = *delta;
-                float dm[16] = {0}, pm[16];
+                float dm[16] = {0};
                 for (int r = 0; r < 3; ++r)
                     for (int c = 0; c < 3; ++c) dm[c * 4 + r] = x.s * x.r[r * 3 + c];
                 for (int r = 0; r < 3; ++r) dm[12 + r] = x.t[r];
@@ -2052,14 +2065,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             if (pass > kLod) glBlendFunc(g.src, g.dst);
             if (g.tex && g.tex != lastTex) glBindTexture(GL_TEXTURE_2D, lastTex = g.tex);  // sin textura no se lee
             if (g.vao != lastVao) glBindVertexArray(lastVao = g.vao);
-            if (g.glass) {
-                glCullFace(GL_FRONT);
-                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
-                glCullFace(GL_BACK);
-                ++drawCalls_;
-            }
-            glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
-            ++drawCalls_, triangles_ += size_t(g.count / 3), plainTriangles_ += distant ? size_t(g.count / 3) : 0;
+            drawCalls_ += fxgl::drawGlass(g.count, g.glass, g.parts, displaced ? pm : placeM ? placeM : still, eye);
+            triangles_ += size_t(g.count / 3), plainTriangles_ += distant ? size_t(g.count / 3) : 0;
         }
     };
     // Lo que se ve: lo opaco se pinta de cerca a lejos; lo transparente, después y al revés, para que lo de detrás no
@@ -2405,25 +2412,11 @@ bool ExteriorView::move(float pos[3], float dx, float dy, float& velZ, float dt)
 
 ExteriorView::DoorRef ExteriorView::aimedDoor(const float player[3], float yaw) const {
     // Igual que en los interiores: la más centrada en la mirada (±35°) a menos de ~2,3 m
-    float fx = -std::sin(yaw), fy = std::cos(yaw);
     DoorRef best;
     float bestCos = std::cos(0.6f);
     for (const auto& [k, c] : cells_) {
         if (c.data->kind != f3::ExteriorKind::Objects) continue;
-        const f3::CellScene& sc = c.data->scene;
-        for (size_t i = 0; i < sc.doors.size(); ++i) {
-            const f3::Door& d = sc.doors[i];
-            const float* p = d.placement >= 0 ? sc.placements[size_t(d.placement)].center : d.pos;
-            float vx = p[0] - player[0], vy = p[1] - player[1], vz = p[2] - player[2];
-            float dist = std::sqrt(vx * vx + vy * vy);
-            if (dist > 160.0f || vz < -100.0f || vz > 250.0f) continue;
-            float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
-            if (cosA > bestCos) {
-                bestCos = cosA;
-                best.cell = k;
-                best.index = int(i);
-            }
-        }
+        if (const int i = f3::aimedExteriorDoor(c.data->scene, player, yaw, bestCos); i >= 0) best.cell = k, best.index = i;
     }
     return best;
 }

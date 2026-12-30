@@ -202,6 +202,19 @@ void setPreviewQuads(const std::vector<PreviewQuad>* quads) { gQuads = quads; }
 // F3_SUAVE=1: texturas suavizadas, como en las gafas. F3_SIN_GRANO=1: sin el grano de cerca
 static const bool gSmooth = std::getenv("F3_SUAVE") != nullptr, gDetail = std::getenv("F3_SIN_GRANO") == nullptr;
 
+// F3_PUNTO=x,y: escribe todo lo que se pinta en ese punto de la imagen, en orden (para lo transparente mal ordenado o de más)
+static bool tracePoint(int x, int y) {
+    static const char* at = std::getenv("F3_PUNTO");
+    static int px = -1, py = -1;
+    if (static const bool read = at && std::sscanf(at, "%d,%d", &px, &py) == 2; !read) return false;
+    return x == px && y == py;
+}
+static bool traceOwn(const CellScene& scene, const Placement& p) { return !scene.placements.empty() && &p >= scene.placements.data() && &p < scene.placements.data() + scene.placements.size(); }
+static const char* traceName(const CellScene& scene, const Placement& p) {
+    return traceOwn(scene, p) && size_t(p.model) < scene.modelKeys.size() ? scene.modelKeys[size_t(p.model)].c_str() : "efecto";
+}
+static int traceShape(const CellScene& scene, const Placement& p, const NifShape& s) { return traceOwn(scene, p) ? int(&s - scene.models[size_t(p.model)].shapes.data()) : -1; }
+
 bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int W, int H,
                    const std::string& pngPath) {
     // Texturas a lineal
@@ -373,7 +386,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const LinearImage* G = nullptr;  // mapa de brillo
                 if (!s.glow.empty())
                     if (auto g = byPath.find(s.glow); g != byPath.end()) G = g->second;
-                bool doubleSided = s.doubleSided || (s.alphaBlend && (!s.hair || gOldHair) && (gSky || !s.cutSolid()));  // el pelo trae sus dos caras hechas
+                bool doubleSided = s.doubleSided || (s.alphaBlend && (!s.hair || gOldHair) && (gSky || !s.cutSolid()) && !s.pane);  // el pelo trae sus dos caras hechas
                 float alphaRef = s.alphaTest ? s.alphaRef / 255.0f : s.alphaBlend ? 0.004f : -1.0f;
                 float alphaMax = 2;
                 if (pass == kHairCorePass) alphaRef = std::max(alphaRef, kHairCore);
@@ -418,8 +431,13 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 }
 
                 const bool glass = pass == kBlend && s.glass();  // las caras de detrás, antes
+                // Los trozos sueltos, de lejos a cerca (android/glass_gl.h)
+                std::vector<NifShape::Part> pieces = pass == kBlend ? s.parts : std::vector<NifShape::Part>();
+                std::stable_sort(pieces.begin(), pieces.end(), [&](const auto& a, const auto& b) { return glassFar2(a, m, cam.pos) > glassFar2(b, m, cam.pos); });
+                if (pieces.empty()) pieces.push_back({0, uint32_t(s.indices.size()), {0, 0, 0}});
+                for (const NifShape::Part& piece : pieces)
                 for (int side = glass ? 0 : 1; side < 2; ++side)
-                for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+                for (size_t t = piece.first; t + 2 < size_t(piece.first) + piece.count; t += 3) {
                     V tri[3] = {cv[s.indices[t]], cv[s.indices[t + 1]], cv[s.indices[t + 2]]};
                     if (ground) spotCount = spotsNear(spotList, tri[0].w, 200, spots);
                     // Recorte contra el plano cercano
@@ -505,7 +523,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 if (c[3] < alphaRef || c[3] >= alphaMax) continue;
                                 if (s.unlit) {
                                     if (st && st->colored) for (int k = 0; k < 3; ++k) c[k] *= std::pow(std::max(0.0f, st->color[k]), 2.2f);
-                                    if (fxSurface) c[3] = fxAlpha(c[3], c, s.blendDst == 0);
+                                    if (fxSurface) c[3] = fxAlpha(c[3], c, s.blendDst == 0 || s.clearPane());
                                 } else {
                                     float emis[3];
                                     std::memcpy(emis, st && st->colored ? st->color : s.emissive, sizeof(emis));
@@ -625,6 +643,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 }));
                                 if (pass == kOpaque) {
                                     std::memcpy(dst, c, 12);
+                                    if (tracePoint(x, y)) std::printf("  opaco a %.0f: %s forma %d color %.3f %.3f %.3f\n", z, traceName(scene, pl), traceShape(scene, pl, s), c[0], c[1], c[2]);
                                 } else {
                                     float sf[3], df[3];
                                     for (int k = 0; k < 3; ++k) {
@@ -632,6 +651,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         df[k] = blendF(s.blendDst, c, dst, k);
                                     }
                                     for (int k = 0; k < 3; ++k) dst[k] = c[k] * sf[k] + dst[k] * df[k];
+                                    if (tracePoint(x, y))
+                                        std::printf("  capa a %.0f: %s forma %d %s mezcla %d/%d color %.3f %.3f %.3f alfa %.3f -> %.3f %.3f %.3f\n", z, traceName(scene, pl), traceShape(scene, pl, s),
+                                                    area > 0 ? "DETRAS" : "delante", s.blendSrc, s.blendDst, c[0], c[1], c[2], c[3], dst[0], dst[1], dst[2]);
                                 }
                             }
                     }
@@ -657,7 +679,8 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 }
         };
         auto drawScene = [&](const CellScene& sc, const SceneFx* fx, int base) {
-        std::vector<std::pair<float, size_t>> order;
+        struct Turn { float first; size_t place; int shape; };  // shape: solo esa (NifShape::alone), o -1
+        std::vector<Turn> order;
         for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
             const Placement& pl = sc.placements[pi];
             if (pl.hidden) continue;  // puerta abierta o personaje desactivado
@@ -665,11 +688,15 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
             for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
             // Lo transparente, de lejos a cerca, y las sombras pintadas antes que nada (android/main.cpp)
             const auto& shapes = sc.models[size_t(pl.model)].shapes;
-            const bool painted = pass == kBlend && !gSky && std::all_of(shapes.begin(), shapes.end(), [](const NifShape& s) { return !s.alphaBlend || s.hair || s.cutSolid() || s.paintedShadow(); });
-            order.push_back({painted ? -1e30f : pass == kBlend || pass == kCutPass ? -d2 : 0.0f, pi});
+            const bool painted = pass == kBlend && !gSky && std::all_of(shapes.begin(), shapes.end(), [](const NifShape& s) { return !s.alphaBlend || s.hair || s.cutSolid() || s.paintedShadow() || s.alone; });
+            order.push_back({painted ? -1e30f : pass == kBlend || pass == kCutPass ? -d2 : 0.0f, pi, -1});
+            if (pass != kBlend || gSky) continue;
+            for (size_t si = 0; si < shapes.size(); ++si) {
+                if (shapes[si].alone) order.push_back({-glassFar2(shapes[si].center, pl.m, cam.pos), pi, int(si)});
+            }
         }
         std::stable_sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first < b.first; });
-        for (auto& [far, pi] : order) {
+        for (auto& [far, pi, only] : order) {
             const Placement& pl = sc.placements[pi];
             const NifModel& model = sc.models[size_t(pl.model)];
             const auto* states = fx ? fx->shapes(int(pi)) : nullptr;
@@ -678,6 +705,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                 const bool hair = s.hair && !gOldHair;
                 const bool blends = s.alphaBlend && (!gSky || !s.alphaTest || s.unlit);  // fuera, con recorte van como opacas (exterior_gl.cpp)
                 if (hair ? pass != kHairCorePass && pass != kHairEdgePass : pass != (!blends ? kOpaque : !gSky && s.cutSolid() ? kCutPass : kBlend)) continue;
+                if (pass == kBlend && !gSky && (only >= 0 ? int(si) != only : s.alone)) continue;
                 if (gWater && isWaterShape(s)) continue;
                 if (s.unlit && s.alphaBlend && !gFx) continue;
                 const FxShapeState* st = states ? &(*states)[si] : nullptr;

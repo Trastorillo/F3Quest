@@ -314,12 +314,12 @@ uniform int uHasGlow;
 out vec4 oColor;
 void main() {
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
-    c *= uSurface == 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol;  // color de vértice (blanco si no tiene)
+    c *= uSurface >= 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol;  // color de vértice (blanco si no tiene)
     c.a *= uMatAlpha * vFall;
     if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
     if (uUnlit == 1) {         // brillos, conos de luz, pantallas: sin iluminación
         c.rgb *= uFxColor;
-        if (uSurface == 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1);
+        if (uSurface >= 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1 || uSurface == 2);
         oColor = vec4(fogged(c.rgb), c.a);
         return;
     }
@@ -578,7 +578,12 @@ struct App {
         int halved = 0;  // con SpaceWarp
     } sessionPerf;
     f3::DrawLists drawLists;
-    std::vector<std::pair<float, size_t>> blendOrder;  // lo transparente, de lejos a cerca
+    struct Blended {
+        float far;
+        size_t place;
+        int shape;  // -1: todas las de esa colocación que no vayan solas (NifShape::alone)
+    };
+    std::vector<Blended> blendOrder;  // lo transparente, de lejos a cerca
     // Contadores del sistema (XR_META_performance_metrics), si los tiene: se leen una vez por segundo
     struct Metrics {
         struct Counter { XrPath path = XR_NULL_PATH; const char* label = ""; double sum = 0, max = 0; int n = 0; };
@@ -1411,6 +1416,9 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     g.cut = s.cutSolid();
     g.glass = s.glass();
     g.painted = s.paintedShadow();
+    g.alone = s.alone;
+    std::memcpy(g.center, s.center, sizeof(g.center));
+    g.parts = s.parts;
     g.hair = s.hair;
     g.src = blendFactor(s.blendSrc);
     g.dst = blendFactor(s.blendDst);
@@ -1418,7 +1426,7 @@ GpuShape makeGpuShape(const f3::NifShape& s, int si, bool animated, int texture,
     else if (s.alphaBlend) g.alphaRef = 0.004f;  // descarta lo totalmente transparente
     g.unlit = s.unlit;
     g.decal = s.decal();
-    g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair && !g.cut);  // el pelo y lo macizo traen sus dos caras hechas: se pelearían
+    g.doubleSided = s.doubleSided || (s.alphaBlend && !s.hair && !g.cut && !s.pane);  // el pelo y lo macizo traen sus dos caras hechas: se pelearían
     g.fx = fxgl::ShapeFx(s);
     std::memcpy(g.emissive, s.emissive, sizeof(g.emissive));
     g.matAlpha = s.materialAlpha;
@@ -2963,7 +2971,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // hablar con quien estaba junto a una, como Butch en el pasillo del examen
         if (aimed >= 0 && usable) {
             const f3::Door& d = app.loaded->scene.doors[size_t(aimed)];
-            const float* c = f3::doorAimPoint(app.loaded->scene, d);
+            float c[3];
+            f3::doorAimPoint(app.loaded->scene, d, eye, c);
             float u[3];
             if (app.game.world() && app.game.world()->refPos(usable, u) &&
                 std::hypot(u[0] - eye[0], u[1] - eye[1]) < std::hypot(c[0] - eye[0], c[1] - eye[1]))
@@ -3637,7 +3646,9 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
             lightsNear(app, t.scene ? t.scene : light, t.center, t.radius, t.radius);
             app.lampUniforms.at(t.center, t.radius);
             app.spotUniforms.at(t.center, t.radius);
-            for (const GpuShape& g : *t.shapes) {
+            const auto turns = glassTurns(*t.shapes, model.m, eye);
+            for (size_t turn = 0; turn < t.shapes->size(); ++turn) {
+                const GpuShape& g = (*t.shapes)[pass == 1 && !turns.empty() ? turns[turn] : turn];
                 if (g.blend != (pass == 1)) continue;
                 const GLuint tex = g.texture >= 0 ? (*t.textures)[size_t(g.texture)] : 0;
                 glDepthMask(pass == 0 || g.cut ? GL_TRUE : GL_FALSE);
@@ -3656,12 +3667,7 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
                 glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
                 glBindVertexArray(g.vao);
-                if (g.glass) {
-                    glCullFace(GL_FRONT);
-                    glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
-                    glCullFace(GL_BACK);
-                }
-                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+                fxgl::drawGlass(g.count, g.glass, g.parts, t.m, eye);
             }
         }
     }
@@ -5185,11 +5191,17 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     sorted.clear();
     for (size_t i : lists.blend) {
         const auto& shapes = models[size_t(placements[i].model)];
-        const bool painted = std::all_of(shapes.begin(), shapes.end(), [](const GpuShape& g) { return !g.blend || g.cut || g.hair || g.painted; });
-        sorted.push_back({painted ? 1e30f : far2(i), i});
+        const bool painted = std::all_of(shapes.begin(), shapes.end(), [](const GpuShape& g) { return !g.blend || g.cut || g.hair || g.painted || g.alone; });
+        bool rest = false;
+        for (const GpuShape& g : shapes) {
+            if (g.alone) sorted.push_back({f3::glassFar2(g.center, placements[i].m, eye), i, g.shape});
+            else rest = rest || (g.blend && !g.cut && !g.hair);
+        }
+        if (rest) sorted.push_back({painted ? 1e30f : far2(i), i, -1});
     }
-    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (size_t i = 0; i < sorted.size(); ++i) lists.blend[i] = sorted[i].second;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.far > b.far; });
+    lists.blend.clear();
+    for (const auto& b : sorted) lists.blend.push_back(b.place);
     fxgl::DepthNudge nudge;
     for (int pass = 0; pass < kPasses; ++pass) {
         const bool hairPass = pass == kCore || pass == kEdge;
@@ -5205,8 +5217,9 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
         glDepthMask(pass == kOpaque || pass == kCut || pass == kCore ? GL_TRUE : GL_FALSE);
         glUniform1f(app.uAlphaTop, pass == kEdge ? f3::kHairCore : 0.0f);
         const auto& indices = hairPass ? lists.hair : (pass == kOpaque ? lists.opaque : pass == kCut ? lists.cut : lists.blend);
-        for (size_t index : indices) {
-            const f3::Placement& p = placements[index];
+        for (size_t turn = 0; turn < indices.size(); ++turn) {
+            const f3::Placement& p = placements[indices[turn]];
+            const int only = pass == kBlend ? sorted[turn].shape : -1;
             const auto& shapes = models[size_t(p.model)];
             Mat4 model = fromArray(p.m);
             Mat4 mvp = vp * model;
@@ -5244,14 +5257,15 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
             const bool track = warp.recording() && (pass == kOpaque || pass == kCut || pass == kCore);
             const float* was = track ? warp.moved(f3x::warpKey(&scene, size_t(&p - placements.data()), -1), p.m) : nullptr;
             for (const GpuShape& g : shapes) {
-                if (!inPass(g, pass)) continue;
+                if (!inPass(g, pass) || (pass == kBlend && (only >= 0 ? g.shape != only : g.alone))) continue;
                 const f3::FxShapeState* st = states && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
                 if (st && st->hidden) continue;
                 app.fxUniforms.set(g.fx, st);
                 const f3::NifXform* delta = deltas && size_t(g.shape) < deltas->size() ? &(*deltas)[size_t(g.shape)]
                                             : st && st->moved ? &st->delta : nullptr;
+                Mat4 pm = model;
                 if (delta) {
-                    Mat4 pm = model * xformMatrix(*delta);
+                    pm = model * xformMatrix(*delta);
                     Mat4 pmvp = vp * pm;
                     glUniformMatrix4fv(app.uMvp, 1, GL_FALSE, pmvp.m);
                     glUniformMatrix4fv(app.uModel, 1, GL_FALSE, pm.m);
@@ -5283,12 +5297,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform1i(app.uAdditive, fxgl::blendKind(g.blend, g.dst));
                 glBindTexture(GL_TEXTURE_2D, tex);
                 glBindVertexArray(g.vao);
-                if (g.glass) {
-                    glCullFace(GL_FRONT);
-                    glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
-                    glCullFace(GL_BACK);
-                }
-                glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_SHORT, nullptr);
+                fxgl::drawGlass(g.count, g.glass, g.parts, pm.m, eye);
             }
         }
     }

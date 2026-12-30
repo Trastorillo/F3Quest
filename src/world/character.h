@@ -288,7 +288,7 @@ public:
     void cast(uint32_t ref, uint32_t source, uint32_t caster = 0, int limb = -1);
 
     // ---- Comercio, reparar y soltar
-    static constexpr uint32_t kCaps = 0xF, kLockpick = 0xA;
+    static constexpr uint32_t kCaps = 0xF, kLockpick = 0xA, kPipBoy = 0x15038, kPipBoyGlove = 0x25B83;
     double itemWorth(uint32_t form, float condition);
     int price(uint32_t form, float condition, bool buying);
     bool trade(uint32_t merchant, uint32_t form, bool buying);  // una unidad

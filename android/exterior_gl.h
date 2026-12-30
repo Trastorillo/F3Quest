@@ -30,6 +30,7 @@
 #include "decal_gl.h"
 #include "frustum.h"
 #include "fx_gl.h"
+#include "glass_gl.h"
 #include "mirror_gl.h"
 #include "side_task.h"
 #include "stereo.h"
@@ -203,6 +204,9 @@ private:
         fxgl::ShapeMirror mirror;
         bool blend = false;
         bool shadow = false;  // sale en el mapa de las sombras del sol
+        bool alone = false;  // se ordena por su sitio (NifShape::alone)
+        float center[3] = {0, 0, 0};
+        std::vector<f3::NifShape::Part> parts;  // cristal de varios trozos (glass_gl.h)
         bool glass = false;  // cristal: primero sus caras de detrás
         bool hair = false;  // pelo, cejas, barba: el núcleo escribe profundidad y los bordes se mezclan (kHairCore)
         GLenum src = GL_SRC_ALPHA, dst = GL_ONE_MINUS_SRC_ALPHA;
@@ -218,6 +222,7 @@ private:
     };
     struct Model {
         std::vector<Shape> shapes;
+        int alone = 0;  // cuántas van por su sitio
         int refs = 0;
         bool hasBlend = false, hasSolid = false, hasCut = false, hasHair = false, hasShadow = false;
     };

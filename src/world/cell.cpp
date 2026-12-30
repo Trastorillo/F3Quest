@@ -20,10 +20,80 @@
 
 namespace f3 {
 
-const float* doorAimPoint(const CellScene& scene, const Door& d) {
-    // LPipeDoor01 incluye el tubo detrás de la reja. El pivote está en la boca, incluso al invertirla.
-    if (d.placement < 0 || (d.teleport && d.baseId == 0x7f8fe)) return d.pos;
-    return scene.placements[size_t(d.placement)].center;
+// Puntos de la superficie de un modelo, uno por cada casilla de 40 unidades
+static std::shared_ptr<const std::vector<std::array<float, 3>>> doorSkin(const NifModel& m) {
+    auto out = std::make_shared<std::vector<std::array<float, 3>>>();
+    std::set<std::array<int, 3>> seen;
+    for (const NifShape& s : m.shapes)
+        for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
+            const float *a = &s.positions[size_t(s.indices[t]) * 3], *b = &s.positions[size_t(s.indices[t + 1]) * 3], *c = &s.positions[size_t(s.indices[t + 2]) * 3];
+            float longest = 0;
+            for (int k = 0; k < 3; ++k) longest = std::max({longest, std::fabs(b[k] - a[k]), std::fabs(c[k] - a[k]), std::fabs(c[k] - b[k])});
+            const int n = std::clamp(int(longest / 40) + 1, 1, 40);
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; i + j <= n; ++j) {
+                    std::array<float, 3> p;
+                    for (int k = 0; k < 3; ++k) p[size_t(k)] = a[k] + (b[k] - a[k]) * float(i) / float(n) + (c[k] - a[k]) * float(j) / float(n);
+                    if (seen.insert({int(std::floor(p[0] / 40)), int(std::floor(p[1] / 40)), int(std::floor(p[2] / 40))}).second) out->push_back(p);
+                }
+        }
+    return out;
+}
+
+void doorAimPoint(const CellScene& scene, const Door& d, const float player[3], float out[3]) {
+    std::copy(d.pos, d.pos + 3, out);
+    if (d.placement < 0) return;
+    const Placement& p = scene.placements[size_t(d.placement)];
+    std::copy(p.center, p.center + 3, out);
+    // Lo más cercano a la altura del pecho
+    float best = 1e30f;
+    if (d.shape)
+        for (const std::array<float, 3>& s : *d.shape) {
+            float w[3], far = 0;
+            for (int r = 0; r < 3; ++r) {
+                w[r] = p.m[r] * s[0] + p.m[4 + r] * s[1] + p.m[8 + r] * s[2] + p.m[12 + r];
+                const float v = w[r] - player[r] - (r == 2 ? 75.f : 0.f);
+                far += v * v;
+            }
+            if (far < best) best = far, std::copy(w, w + 3, out);
+        }
+}
+
+// La puerta más centrada en la mirada (en horizontal, ±35°) y a mano. big: las muy grandes (la del Refugio) llegan más lejos, que
+// tienen el centro lejos de donde se puede estar
+static int aimedDoorIn(const CellScene& scene, const float player[3], float yaw, bool big, float& bestCos) {
+    const float fx = -std::sin(yaw), fy = std::cos(yaw);
+    int best = -1;
+    auto look = [&](size_t i, const float* c, float reach, float top, float bottom = -100, float most = 1) {
+        const float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
+        const float dist = std::sqrt(vx * vx + vy * vy);
+        if (dist > reach || vz < bottom || vz > top) return;
+        const float cosA = std::min(most, dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist);
+        if (cosA > bestCos) bestCos = cosA, best = int(i);
+    };
+    for (size_t i = 0; i < scene.doors.size(); ++i) {
+        const Door& d = scene.doors[i];
+        const float bottom = d.teleport ? -160.f : -100.f;  // las que bajan por un hueco del suelo
+        if (d.placement < 0 || d.teleport) look(i, d.pos, d.placement < 0 ? 160.f : 130.f, d.placement < 0 ? 250.f : 100.f);
+        if (d.placement < 0) continue;
+        const Placement& p = scene.placements[size_t(d.placement)];
+        const float radius = big ? p.radius : 0.0f;
+        look(i, p.center, std::max(160.0f, std::min(radius * 0.7f, 450.0f)), std::max(250.0f, std::min(radius, 450.0f)), bottom);
+        // Hay modelos que llevan detrás el tubo al que dan (las rejas de las alcantarillas, LPipeDoor01: 6,5 m), o que cuelgan muy por
+        // debajo de su pivote y en diagonal (LPipeExtDoor01: 20 m), y escaleras de 5 m: ni el centro ni el pivote están a mano. Vale la
+        // parte que se tenga delante; pero si se mira a otra puerta más pequeña, esa
+        if (!d.shape || std::hypot(p.center[0] - player[0], p.center[1] - player[1], p.center[2] - player[2]) > p.radius + 260) continue;
+        for (const std::array<float, 3>& s : *d.shape) {
+            float w[3];
+            for (int r = 0; r < 3; ++r) w[r] = p.m[r] * s[0] + p.m[4 + r] * s[1] + p.m[8 + r] * s[2] + p.m[12 + r];
+            look(i, w, 130, 250, bottom, 0.93f);
+        }
+    }
+    return best;
+}
+
+int aimedExteriorDoor(const CellScene& scene, const float player[3], float yaw, float& bestCos) {
+    return aimedDoorIn(scene, player, yaw, false, bestCos);
 }
 
 void adjustDoorExit(const EsmFile& esm, uint32_t base, uint32_t destination, float pos[3], float yaw) {
@@ -36,25 +106,8 @@ void adjustDoorExit(const EsmFile& esm, uint32_t base, uint32_t destination, flo
 }
 
 int aimedInteriorDoor(const CellScene& scene, const float player[3], float yaw) {
-    float fx = -std::sin(yaw), fy = std::cos(yaw);
-    int best = -1;
-    float bestCos = std::cos(0.6f);  // ±35°
-    for (size_t i = 0; i < scene.doors.size(); ++i) {
-        const Door& d = scene.doors[i];
-        const float* c = doorAimPoint(scene, d);
-        float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
-        float dist = std::sqrt(vx * vx + vy * vy);
-        // Las puertas muy grandes (la del Refugio) tienen el centro lejos de donde se puede estar
-        float radius = d.placement >= 0 ? scene.placements[size_t(d.placement)].radius : 0.0f;
-        float reach = std::max(160.0f, std::min(radius * 0.7f, 450.0f));
-        if (dist > reach || vz < -100.0f || vz > std::max(250.0f, std::min(radius, 450.0f))) continue;
-        float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
-        if (cosA > bestCos) {
-            bestCos = cosA;
-            best = int(i);
-        }
-    }
-    return best;
+    float bestCos = std::cos(0.6f);
+    return aimedDoorIn(scene, player, yaw, true, bestCos);
 }
 
 bool GameData::addArchive(std::unique_ptr<BsaArchive> a) {
@@ -851,6 +904,11 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 r2 = std::max(r2, d0 * d0 + d1 * d1 + d2 * d2);
             }
         auto thrown = thrownTo.find(int(mi));
+        if (r2 > 150.0f * 150.0f) {
+            std::shared_ptr<const std::vector<std::array<float, 3>>> skin;
+            for (Door& d : out.doors)
+                if (d.placement >= 0 && out.placements[size_t(d.placement)].model == int(mi)) d.shape = skin ? skin : (skin = doorSkin(out.models[mi]));
+        }
         bounds[mi] = {c[0], c[1], c[2], std::max(std::sqrt(r2), thrown == thrownTo.end() ? 0.0f : thrown->second)};
         if (mi < out.modelAnims.size() && out.modelAnims[mi]) reach[mi] = sequenceReach(out.models[mi], *out.modelAnims[mi], c);
     }

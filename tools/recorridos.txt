@@ -1004,14 +1004,20 @@ ruta DLC02OA4 Anchorage de principio a fin: se entra sin equipo y se sale con el
  notiene Caps001
  tiene DLC02ArmorCombatSnow
  tiene DLC02Charges 3
+ tiene Lockpick 50
+ tiene PipBoy
  aqui DLC02MontgomeryRef
  completa DLC02OA1
  visible DLC02OA2 10
  ir DLC02TestDropin 3
  objetivo DLC02OA2 10
+ abierta DLC02CaveTriggerDoor01REF
+ usar DLC02CaveTriggerDoor01REF
+ abierta DLC02CaveTriggerDoor01REF
  entrar DLC02TriggRef
  hablar DLC02MontgomeryRef DLC02OA2MontgomeryReturns06 DLC02OA2MontgomeryReturns04
  objetivo DLC02OA2 20
+ abierta DLC02CaveTriggerDoor02REF
  usar DLC02ControlBoxA 0
  usar DLC02ControlBoxB 0
  usar DLC02ControlBoxC 0

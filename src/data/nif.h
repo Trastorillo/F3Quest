@@ -99,14 +99,28 @@ struct NifShape {
     bool cutSolid() const { return alphaBlend && alphaTest && !unlit && !hair && materialAlpha > 0.99f && blendSrc == 6 && blendDst == 7; }
     // Cristal (botellas, vasos): se le ven las dos caras, pero la de detrás tiene que ir antes que la de delante
     bool glass() const { return alphaBlend && !unlit && !hair && !doubleSided && !cutSolid(); }
+    // Luna de color (ventanas de Proyecto Pureza, del diner, de Zeta): tampoco lleva luz ni textura, pero no es una sombra. Trae hechas
+    // las caras que se ven (dos por luna) y se ordena por su sitio, no por el del modelo, que a veces es una sala entera
+    bool pane = false;
+    // De color claro: con lo oscuro que suele haber detrás, la regla general de fxAlpha la dejaba el doble de opaca, como un velo gris
+    bool clearPane() const { return pane && !tinted; }
+    bool ordered = false;          // cuelga de un BSOrderedNode: las formas de ese modelo van en el orden del fichero
+    // Se ordena por su centro y no por el de su modelo: las lunas, y los vidrios de un aparato que lleva varios (el de química)
+    bool alone = false;
+    float center[3] = {0, 0, 0};   // solo si alone
+    // Trozos sueltos de un cristal (los tubos de una gradilla, los globos de un ramo), para pintarlos de lejos a cerca. Los índices
+    // van seguidos por trozos. Vacío: es de una pieza
+    struct Part { uint32_t first = 0, count = 0; float center[3] = {0, 0, 0}; };
+    std::vector<Part> parts;
     // Una sombra pintada en el suelo o en la pared: sin luz, sin textura y sin sumar. Va debajo de todo lo demás
-    bool paintedShadow() const { return alphaBlend && unlit && diffuse.empty() && blendDst != 0; }
+    bool paintedShadow() const { return alphaBlend && unlit && diffuse.empty() && blendDst != 0 && !pane; }
     int parentNode = -1;           // nodo que la contiene (índice en NifModel::nodes), para colgar piezas rígidas
     int block = -1;                // bloque del fichero (para los efectos, nif_fx.h)
     // Superficies sin luz: se desvanecen según el ángulo con que se miran. Coseno donde empieza y donde acaba, y
     // opacidad en cada extremo (BSShaderNoLightingProperty). Solo si hasFalloff.
     bool hasFalloff = false;
     float falloff[4] = {1, 0, 1, 1};
+    bool tinted = false;           // sin luz, con el color de su material ya puesto en los de sus vértices
     bool externalEmit = false;     // su color lo pone la referencia (XEMI): una lámpara o la luz de fuera
     bool hair = false;             // pelo, cejas o barba de un personaje (actor.cpp): se pinta en dos pasos, núcleo y bordes
     bool startsHidden = false;     // la esconde un NiVisController al empezar (el cartón de balines, que solo sale al recargar)
@@ -126,6 +140,25 @@ struct NifShape {
     std::vector<float> rawPositions, rawNormals;
     NifSkin skin;
 };
+
+// Un cristal de más trozos se pinta de una vez: serían demasiadas llamadas
+constexpr int kMostGlassParts = 24;
+// Distancia al cuadrado del ojo al centro de un trozo. m: matriz de la forma, por columnas
+inline float glassFar2(const NifShape::Part& p, const float m[16], const float eye[3]) {
+    float d2 = 0;
+    for (int r = 0; r < 3; ++r) {
+        const float d = m[r] * p.center[0] + m[4 + r] * p.center[1] + m[8 + r] * p.center[2] + m[12 + r] - eye[r];
+        d2 += d * d;
+    }
+    return d2;
+}
+inline float glassFar2(const float center[3], const float m[16], const float eye[3]) {
+    NifShape::Part p;
+    for (int k = 0; k < 3; ++k) p.center[k] = center[k];
+    return glassFar2(p, m, eye);
+}
+// Al cargar una forma con mezcla: si es una luna de color, y sus trozos sueltos (NifShape::pane, parts)
+void finishGlass(NifShape& s);
 
 // Cuerpos rígidos y articulaciones que trae un esqueleto para la física de la caída (bloques bhk*). Ya en unidades
 // del juego y en los ejes de su hueso.

@@ -58,6 +58,39 @@ const Glyph kFont[] = {
     {'\xBF', {0x04, 0x00, 0x04, 0x08, 0x10, 0x11, 0x0E}}, {'\xA1', {0x04, 0x00, 0x04, 0x04, 0x04, 0x04, 0x04}},
 };
 
+// De À (U+00C0) a ß, que en minúsculas se repiten: la letra sin su tilde. Æ y ß son dos
+const char* const kLatin[32] = {"A", "A", "A", "A", "A", "A", "AE", "C", "E", "E", "E", "E", "I", "I", "I", "I",
+                                "D", "N", "O", "O", "O", "O", "O", "X", "O", "U", "U", "U", "U", "Y", "TH", "SS"};
+
+// Lo que no es una letra con tilde: espacio duro, comillas, ordinales... nullptr: sin dibujo
+const char* symbol(unsigned u) {
+    switch (u) {
+        case 0xA0: return " ";
+        case 0xA9: return "(C)";
+        case 0xAA: return "A";
+        case 0xAB: case 0xBB: case 0x201E: return "\"";
+        case 0xAD: return "";                  // guion que solo se ve al partir la palabra
+        case 0xAE: return "(R)";
+        case 0xB0: case 0xBA: return "O";
+        case 0xB1: return "+-";
+        case 0xB2: return "2";
+        case 0xB3: return "3";
+        case 0xB4: case 0x201A: case 0x2039: case 0x203A: return "'";
+        case 0xB7: case 0x2022: return "-";
+        case 0xB9: return "1";
+        case 0xBC: return "1/4";
+        case 0xBD: return "1/2";
+        case 0xBE: return "3/4";
+        case 0x0152: case 0x0153: return "OE";
+        case 0x0160: case 0x0161: return "S";
+        case 0x0178: return "Y";
+        case 0x017D: case 0x017E: return "Z";
+        case 0x20AC: return "E";
+        case 0x2122: return "TM";
+        default: return nullptr;
+    }
+}
+
 // De А (U+0410) a Я: la latina con el mismo dibujo, o el código de su letra en kFont
 const char kCyrillic[33] = "A\x01" "B\x02\x03" "E\x05\x06\x07\x08" "K\x0E" "MHO\x0F" "PCTY\x10" "X\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A";
 
@@ -91,16 +124,18 @@ std::string plain(const std::string& s) {
     for (size_t i = 0; i < s.size(); ++i) {
         unsigned char c = (unsigned char)s[i];
         if (c == 0xC3 && i + 1 < s.size()) {
-            unsigned char d = (unsigned char)s[++i] | 0x20;  // minúscula
-            char base = d == 0xA1 ? 'A' : d == 0xA9 ? 'E' : d == 0xAD ? 'I' : d == 0xB3 ? 'O' :
-                        d == 0xBA || d == 0xBC ? 'U' : d == 0xB1 ? 'N' : '?';
-            o += base;
+            const unsigned d = (unsigned char)s[++i] & 0x3Fu;
+            o += d == 0x37 ? "/" : d == 0x3F ? "Y" : kLatin[d & 0x1F];  // ÷ y ÿ no son la minúscula de × y ß
         } else if (c < 0x80) {
             o += char(c);
         } else if (c == 0xC2 && i + 1 < s.size()) {  // ¿ y ¡ tienen dibujo
             unsigned char d = (unsigned char)s[++i];
-            if (d == 0xA9) o += "(C)";
-            else o += d == 0xBF || d == 0xA1 ? char(d) : d == 0xA0 ? ' ' : d == 0xAB || d == 0xBB ? '"' : '?';
+            const char* sign = symbol(d);
+            if (d == 0xBF || d == 0xA1) o += char(d);
+            else o += sign ? sign : "?";
+        } else if (c == 0xC5 && i + 1 < s.size()) {  // œ, š, ž, Ÿ
+            const char* sign = symbol(0x140u | ((unsigned char)s[++i] & 0x3Fu));
+            o += sign ? sign : "?";
         } else if (c >= 0xD0 && c <= 0xD2 && i + 1 < s.size()) {
             o += cyrillic((unsigned(c & 0x1F) << 6) | ((unsigned char)s[++i] & 0x3F));
         } else if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x84 && (unsigned char)s[i + 2] == 0x96) {  // №
@@ -110,8 +145,14 @@ std::string plain(const std::string& s) {
             o += char(c);
         } else if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x80) {  // comillas, rayas y puntos
             unsigned char d = (unsigned char)s[i += 2];
+            const char* sign = symbol(0x2000u | (d & 0x3Fu));
             if (d == 0xA6) o += "...";
+            else if (sign) o += sign;
             else o += d == 0x93 || d == 0x94 ? '-' : d == 0x98 || d == 0x99 ? '\'' : d == 0x9C || d == 0x9D ? '"' : '?';
+        } else if (c == 0xE2 && i + 2 < s.size()) {  // € y ™
+            const char* sign = symbol(0x2000u | (((unsigned char)s[i + 1] & 0x3Fu) << 6) | ((unsigned char)s[i + 2] & 0x3Fu));
+            o += sign ? sign : "?";
+            i += 2;
         } else {
             o += '?';
         }

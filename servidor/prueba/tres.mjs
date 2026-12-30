@@ -3,10 +3,12 @@
 import crypto from "node:crypto";
 import { bench } from "./cliente.mjs";
 
-const { Client, check, nap, hex, code, all, list, end } = bench(process.argv[2] || "ws://localhost:8787");
+const far = process.argv[2]?.startsWith("wss");  // el de verdad: todo tarda más
+const { Client, check, nap: short, hex, code, all, list, end } = bench(process.argv[2] || "ws://localhost:8787");
+const nap = (ms) => short(far ? Math.max(ms, 600) : ms);
 const text = (c, from = 0) => c.got.slice(from).filter((m) => typeof m === "string");
 const data = (c) => c.got.filter((m) => typeof m !== "string").map((m) => m.toString("hex"));
-const enter = async (path, role, key) => { const c = await new Client(path, role, key).ready; await nap(80); return c; };
+const enter = async (path, role, key) => { const c = await new Client(path, role, key).ready; await nap(far ? 500 : 80); return c; };
 const rows = async (third, key) => (await all(list + (third ? "/3" : ""), key)).rows;
 
 const room = "/room/" + code(), third = room + "/third", ha = hex() + hex(), kb = hex() + hex(), kc = hex() + hex(), kd = hex() + hex();

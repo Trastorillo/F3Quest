@@ -238,6 +238,19 @@ Fuera, el agua cuenta por honda que sea (2.1.5): hasta la 2.1.4 solo se buscaba 
 mapa con la gráfica y lo compara con el del procesador. El 27-12-2026, 8 puntos distintos de 118272 como mucho; leerlo cuesta 0,6 ms por ojo a 1680x1760.
 En PC salen en `f3info extrender` con `F3_RELIEVE=1` y horas; `F3_SIN_SOL=1` las quita, para comparar.
 
+## Cristales, puertas grandes y acentos (2.7.2)
+
+- Cristales: una luna que solo tiñe (`NifShape::pane`) multiplica lo de detrás en vez de sumarle un velo. En un modelo con varios vidrios, cada uno
+  se ordena por su sitio (`alone`), y los trozos sueltos de una misma forma, entre ellos (`parts`, `android/glass_gl.h`). `f3info cristales <Data>`.
+- Señalar una puerta: su centro, su pivote si lleva a otro sitio y, en las de más de 150 unidades de radio, cualquier punto de su superficie que se
+  tenga delante (`Door::shape`, `aimedDoorIn`). `LPipeExtDoor01/02` llevan el tubo en diagonal y el pivote a 20 m: ni el centro, ni el pivote ni la caja
+  sirven. Con un punto de la superficie gana la otra puerta si se la mira de frente.
+- `f3info rejas <Data>` prueba las 4275 puertas desde donde el jugador se para andando; las que quedan son decorado o tramos de una misma escalera.
+  `--todas i/n` abre y cruza las de interior; `--andando --todas i/n` va de puerta a puerta por el navmesh (sus avisos hay que mirarlos uno a uno).
+- `RemoveAllItems` sobre el jugador no se lleva el Pip-Boy: los guiones que se lo quieren quitar lo hacen aparte (MQ04) y Anchorage no lo devuelve.
+- Acentos: `f3info acentos <Data>`. Las letras propias (`text_canvas.cpp`) solo sabían las españolas.
+- Servidor: sitio para una tercera persona (`/room/CODIGO/third`, `servidor/LEEME.md`). El juego todavía no lo usa.
+
 ## SpaceWarp (0.9, opcional)
 
 En Performance está activo durante el juego. En Custom se puede elegir en Settings > Display. Se pinta uno de cada dos fotogramas y las gafas calculan el otro con la

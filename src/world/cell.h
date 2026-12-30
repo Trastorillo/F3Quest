@@ -115,6 +115,7 @@ struct Door {
     bool open = false;
     int placement = -1;          // índice en CellScene::placements (-1 si no se pinta)
     float pos[3] = {0, 0, 0};
+    std::shared_ptr<const std::vector<std::array<float, 3>>> shape;  // si es muy grande, puntos de su superficie (espacio del modelo)
     uint32_t refId = 0, baseId = 0;
     uint32_t destRef = 0;        // puerta del otro lado
     float destPos[3] = {0, 0, 0};  // donde aparece el jugador (unidades del juego)
@@ -135,8 +136,11 @@ struct Halo {
 };
 
 struct CellScene;
-const float* doorAimPoint(const CellScene& scene, const Door& d);
+// Por dónde se la señala desde ahí: el centro de su modelo, o lo más cercano si es muy grande
+void doorAimPoint(const CellScene& scene, const Door& d, const float player[3], float out[3]);
 int aimedInteriorDoor(const CellScene& scene, const float player[3], float yaw);
+// La de una escena de fuera más centrada en la mirada que bestCos (que se actualiza), o -1
+int aimedExteriorDoor(const CellScene& scene, const float player[3], float yaw, float& bestCos);
 void adjustDoorExit(const EsmFile& esm, uint32_t base, uint32_t destination, float pos[3], float yaw);
 
 struct CellScene {

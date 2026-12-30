@@ -3,6 +3,7 @@
 //   f3info efectos <Data> datos          valores que traen los sistemas de partículas y las superficies sin luz (histogramas)
 //   f3info efectos <Data> nif <ruta>...   lo que se ha leído de un modelo
 //   f3info efectos <Data> orientacion    el polvo corre a lo largo de su lámina y las llamas quedan de pie, desde varios sitios
+//   f3info efectos <Data> opacidad       formas casi opacas sin mezcla en el fichero, y formas sin luz con color propio
 //   f3info efectos <Data> brillos        luz propia de las formas: con mapa de brillo y sin él
 //   f3info efectos <Data> texturas <mundo> <x> <y>...  lo que ocupan en la GPU las de los objetos de fuera, normales y altas, y lo
 //       que hay que pintar, con 2 y con 3 celdas alrededor
@@ -377,6 +378,56 @@ int places(const std::string& dir, const std::string& where, const std::string& 
     return 0;
 }
 
+// Formas sin mezcla en el fichero pero con opacidad de menos de 1 (el juego las mezcla igual), y formas sin luz con color propio
+int thinShapes(const std::string& dir) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    const std::vector<std::string> nifs = gd.list("meshes\\", ".nif");
+    std::map<std::string, std::vector<std::string>> rows;
+    std::mutex mu;
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        std::map<std::string, std::vector<std::string>> l;
+        std::vector<uint8_t> buf;
+        for (size_t i; (i = next++) < nifs.size();) {
+            NifModel m;
+            if (!gd.read(nifs[i], buf) || !loadNif(buf.data(), buf.size(), m, nullptr, true)) continue;
+            for (const NifShape& s : m.shapes) {
+                char t[160];
+                const std::string who = nifs[i].substr(7) + " " + s.name;
+                const float hi = std::max({s.emissive[0], s.emissive[1], s.emissive[2]}), lo = std::min({s.emissive[0], s.emissive[1], s.emissive[2]});
+                if (s.materialAlpha < 1 && s.propertyTypes.find("NiAlphaProperty") == std::string::npos) {
+                    std::snprintf(t, sizeof t, "A opacidad %.2f%s", double(s.materialAlpha), s.unlit ? " sin luz" : "");
+                    l[t].push_back(who);
+                }
+                if (s.paintedShadow() && !s.colors.empty()) {  // sombras pintadas (negras) y cristales (de color)
+                    unsigned top = 0;
+                    for (size_t k = 0; k < s.colors.size(); ++k) if (k % 4 != 3) top = std::max<unsigned>(top, s.colors[k]);
+                    std::snprintf(t, sizeof t, "C sin textura, el color más claro %3u-%3u%s", top / 32 * 32, top / 32 * 32 + 31, s.doubleSided ? ", dos caras" : "");
+                    l[t].push_back(who);
+                }
+                if (s.unlit && !s.externalEmit && hi > 0 && (lo < 0.95f || hi > 1.05f)) {
+                    std::snprintf(t, sizeof t, "B color propio, %s, %d/%d, %s", s.alphaBlend ? "mezcla" : "opaca", s.blendSrc, s.blendDst, hi - lo < 0.05f ? "gris" : "de color");
+                    std::snprintf(t + std::strlen(t), sizeof t - std::strlen(t), " %.0f", double(hi) * 4);
+                    l[t].push_back(who);
+                }
+            }
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& [k, v] : l) rows[k].insert(rows[k].end(), v.begin(), v.end());
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0, n = std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); i < n; ++i) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    for (auto& [k, v] : rows) {
+        std::sort(v.begin(), v.end());
+        std::printf("%5zu %s\n", v.size(), k.c_str());
+        for (size_t i = 0; i < v.size(); i += std::max<size_t>(1, (v.size() + 7) / 8)) std::printf("        %s\n", v[i].c_str());
+    }
+    return 0;
+}
+
 // Luz propia de las formas iluminadas: cuántas llevan mapa de brillo, de qué tipo y si el fichero está
 int glowMaps(const std::string& dir) {
     EsmFile esm;
@@ -560,6 +611,7 @@ int efectosCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "inventario") return inventory(argv[2]);
     if (what == "brillos") return glowMaps(argv[2]);
+    if (what == "opacidad") return thinShapes(argv[2]);
     if (what == "orientacion") return orientation(argv[2]);
     if (what == "memoria" && argc > 4) {
         EsmFile esm;

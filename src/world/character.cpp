@@ -254,7 +254,19 @@ void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool si
 void CharacterSystem::removeAllItems(uint32_t ref, uint32_t dest) {
     Inventory& inv = inventory(ref);
     std::vector<InvEntry> all = inv.items();
+    // El Pip-Boy no se lo quita nadie al jugador: sin él, en la simulación de Anchorage se quedaba sin brújula ni marca
+    std::vector<std::pair<InvEntry, bool>> kept;
+    if (ref == kPlayerRef)
+        for (size_t i = 0; i < all.size();) {
+            if (all[i].form != kPipBoy && all[i].form != kPipBoyGlove) { ++i; continue; }
+            kept.push_back({all[i], inv.equipped(all[i].form)});
+            all.erase(all.begin() + std::ptrdiff_t(i));
+        }
     inv.clear();
+    for (const auto& [e, worn] : kept) {
+        inv.add(e.form, e.count, e.condition);
+        if (worn) inv.equip(items_, e.form);
+    }
     actor(ref).locked.clear();
     if (dest)
         for (const InvEntry& e : all) inventory(dest).add(e.form, e.count, e.condition);

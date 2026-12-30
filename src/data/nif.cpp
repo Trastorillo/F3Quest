@@ -1,11 +1,13 @@
 #include "nif.h"
 
 #include <cstdio>
+#include <array>
 #include <cctype>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <set>
 
 #include "data/bsa.h"
@@ -780,6 +782,74 @@ bool loadNifRagdoll(const uint8_t* data, size_t size, const NifModel& skel, NifR
 
 bool nifKeepUnshaded = false;
 
+void finishGlass(NifShape& s) {
+    if (!s.alphaBlend || s.hair || s.cutSolid() || s.blendDst != 7) return;
+    if (s.tinted) {
+        if (s.colors.empty()) s.colors.assign(s.positions.size() / 3 * 4, 255);
+        for (size_t i = 0; i < s.colors.size(); ++i)
+            if (i % 4 != 3) s.colors[i] = uint8_t(std::min(255.0f, float(s.colors[i]) * s.emissive[i % 4] + 0.5f));
+    }
+    if (s.unlit) {
+        uint8_t top = 0;
+        for (size_t i = 0; i < s.colors.size(); ++i)
+            if (i % 4 != 3) top = std::max(top, s.colors[i]);
+        s.pane = s.diffuse.empty() && (top >= 128 || s.tinted);
+        if (!s.pane) return;
+    }
+    // Trozos: triángulos que comparten vértices (por posición: los de una arista viva están repetidos)
+    const size_t nv = s.positions.size() / 3, nt = s.indices.size() / 3;
+    if (nt < 2) return;
+    std::vector<uint32_t> up(nv);
+    std::map<std::array<int, 3>, uint32_t> same;
+    const auto root = [&](uint32_t v) { while (up[v] != v) v = up[v] = up[up[v]]; return v; };
+    for (size_t v = 0; v < nv; ++v) {
+        std::array<int, 3> k;
+        for (size_t c = 0; c < 3; ++c) k[c] = int(std::lround(std::clamp(s.positions[v * 3 + c], -1e6f, 1e6f) * 50));
+        up[v] = same.emplace(k, uint32_t(v)).first->second;
+    }
+    for (size_t t = 0; t < nt; ++t)
+        for (size_t k = 1; k < 3; ++k) up[root(s.indices[t * 3 + k])] = root(s.indices[t * 3]);
+    struct Box { float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; };
+    std::map<uint32_t, Box> boxes;
+    for (uint16_t i : s.indices) {
+        Box& b = boxes[root(i)];
+        for (size_t c = 0; c < 3; ++c) b.lo[c] = std::min(b.lo[c], s.positions[i * 3u + c]), b.hi[c] = std::max(b.hi[c], s.positions[i * 3u + c]);
+    }
+    if (boxes.size() < 2 || boxes.size() > 400) return;
+    // Los que se meten uno en otro (la pared de dentro de un vaso, las dos caras de una luna) van juntos: con centros casi iguales, su
+    // orden bailaría al mover la cabeza
+    for (bool again = true; again;) {
+        again = false;
+        for (auto a = boxes.begin(); a != boxes.end() && !again; ++a)
+            for (auto b = std::next(a); b != boxes.end(); ++b) {
+                bool meet = true;
+                for (int c = 0; c < 3; ++c) {
+                    const float slack = 0.15f * std::min(a->second.hi[c] - a->second.lo[c], b->second.hi[c] - b->second.lo[c]);
+                    meet = meet && a->second.lo[c] + slack <= b->second.hi[c] && b->second.lo[c] + slack <= a->second.hi[c];
+                }
+                if (!meet) continue;
+                for (int c = 0; c < 3; ++c) a->second.lo[c] = std::min(a->second.lo[c], b->second.lo[c]), a->second.hi[c] = std::max(a->second.hi[c], b->second.hi[c]);
+                up[b->first] = a->first;
+                boxes.erase(b);
+                again = true;
+                break;
+            }
+    }
+    if (boxes.size() < 2 || boxes.size() > size_t(kMostGlassParts)) return;
+    std::vector<uint16_t> sorted;
+    sorted.reserve(s.indices.size());
+    for (const auto& [r, b] : boxes) {
+        NifShape::Part p;
+        p.first = uint32_t(sorted.size());
+        for (size_t t = 0; t < nt; ++t)
+            if (root(s.indices[t * 3]) == r) sorted.insert(sorted.end(), &s.indices[t * 3], &s.indices[t * 3] + 3);
+        p.count = uint32_t(sorted.size()) - p.first;
+        for (int c = 0; c < 3; ++c) p.center[c] = (b.lo[c] + b.hi[c]) / 2;
+        s.parts.push_back(p);
+    }
+    s.indices = std::move(sorted);
+}
+
 bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error, bool ignoreRoot, int stage) {
     out = {};
     Header h;
@@ -799,6 +869,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     // Textura difusa y modo alfa a partir de la lista de propiedades
     auto shadeInfo = [&](const std::vector<int32_t>& props, NifShape& sh) {
         bool emits = false;  // tiene luz propia, o un controlador que se la puede dar
+        bool changesColor = false;   // le cambia el color un controlador propio, no una animación que se pone aparte
         float gloss = 0, reflects = 0;
         for (int32_t pr : props) {
             const std::string& t = typeOf(pr);
@@ -826,7 +897,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 // Fallout 3: sin colores ambiente/difuso; especular, emisivo, brillo, alfa, multiplicador
                 Reader m = blockReader(pr);
                 m.i32(); m.skip(size_t(m.u32()) * 4);
-                const bool changes = m.i32() >= 0;
+                const int32_t control = m.i32();
+                const bool changes = control >= 0;
                 m.skip(12);  // color del brillo: casi todos lo traen a cero, y brillan
                 float e[3] = {m.f32(), m.f32(), m.f32()};
                 const float shine = m.f32();
@@ -834,6 +906,16 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 float mult = m.f32();
                 if (!m.bad) {
                     for (int k = 0; k < 3; ++k) sh.emissive[k] = e[k] * mult;
+                    int left = 16;
+                    for (int32_t c = control; c >= 0 && uint32_t(c) < numBlocks && left--;) {
+                        Reader k = blockReader(c);
+                        const int32_t after = k.i32();
+                        if (typeOf(c) == "NiMaterialColorController") {
+                            k.skip(22);
+                            changesColor |= typeOf(k.i32()).rfind("NiBlend", 0) != 0;
+                        }
+                        c = after;
+                    }
                     emits = changes || e[0] * mult > 0 || e[1] * mult > 0 || e[2] * mult > 0;
                     sh.materialAlpha = alpha;
                     gloss = shine;
@@ -885,6 +967,12 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                 // poco habitual en Fallout 3; se deja sin textura
             }
         }
+        // Sin mezcla en el fichero, pero casi opaca: el juego la mezcla igual (la niebla del tanque de Proyecto Pureza, que tapaba
+        // la sala como una pared gris; los globos, los tubos de vacío)
+        if (!sh.alphaBlend && sh.materialAlpha < 1) sh.alphaBlend = true, sh.blendSrc = 6, sh.blendDst = 7;
+        // Lo que se pinta sin luz lleva el color de su material. En las luces, que lo usan como intensidad, no se aplica
+        const float strongest = std::max({sh.emissive[0], sh.emissive[1], sh.emissive[2]});
+        sh.tinted = sh.unlit && sh.alphaBlend && sh.blendSrc == 6 && sh.blendDst == 7 && !sh.externalEmit && !changesColor && strongest > 0 && strongest <= 1.05f;
         // El mapa de brillo solo sirve con luz propia: sin ella no se carga
         if (!emits || sh.unlit) sh.glow.clear();
         if (!nifRelief || sh.unlit) sh.relief.clear();
@@ -1110,6 +1198,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         hiddenAtStart[size_t(target)] = on == 0;
     }
     int hiddenDepth = 0;
+    int orderedDepth = 0;
     int shadedDepth = 0;  // nodos por encima con un sombreador, que vale para lo que cuelga de ellos
     const auto shaded = [&](const std::vector<int32_t>& props) {
         return std::any_of(props.begin(), props.end(), [&](int32_t p) { return typeOf(p).find("Shader") != std::string::npos; });
@@ -1140,7 +1229,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             const bool on;
             Depth(int& c, bool o) : n(c), on(o) { n += on; }
             ~Depth() { n -= on; }
-        } depth(hiddenDepth, hiddenAtStart[size_t(b)]), lit(shadedDepth, isNode && shaded(av.properties));
+        } depth(hiddenDepth, hiddenAtStart[size_t(b)]), lit(shadedDepth, isNode && shaded(av.properties)), inOrder(orderedDepth, t == "BSOrderedNode");
         std::string name = (av.name >= 0 && size_t(av.name) < h.strings.size()) ? h.strings[size_t(av.name)] : "";
         // Los nodos "EditorMarker" solo se ven en el editor del juego: el motor los descarta por el nombre.
         if (name.size() >= 12) {
@@ -1201,6 +1290,8 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             // como una malla cualquiera son manchas blancas (los propulsores de Andy en el cumpleaños)
             if (sh.shaderFlags >= 0 && (sh.shaderFlags & kShaderRefraction)) { out.skippedRefraction++; return; }
             if (!readGeometry(dataRef, xf, sh)) return;
+            sh.ordered = orderedDepth > 0;
+            finishGlass(sh);
             if (skin >= 0) {
                 // Se guarda la geometría sin transformar para poder deformarla con otra pose
                 Xform inv = xf.inverse();
@@ -1227,6 +1318,21 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     // Las raíces vienen al final del fichero (footer); en la práctica la raíz es el bloque 0.
     Xform identity;
     walk(0, identity, -1);
+
+    // Cuáles se ordenan solas (NifShape::alone). Las calcas y lo grande (un muro con su capa de mugre) no: comparten sitio con lo que
+    // tapan, y manda el orden del fichero
+    constexpr float kSmallGlass = 120;
+    std::vector<NifShape*> glass;
+    for (NifShape& s : out.shapes) {
+        if (s.ordered || s.skinned || s.positions.empty() || !(s.pane || (s.glass() && !s.decal()))) continue;
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        for (size_t i = 0; i < s.positions.size(); ++i) lo[i % 3] = std::min(lo[i % 3], s.positions[i]), hi[i % 3] = std::max(hi[i % 3], s.positions[i]);
+        for (int k = 0; k < 3; ++k) s.center[k] = (lo[k] + hi[k]) / 2;
+        s.alone = s.pane;
+        if (!s.pane && std::hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) < kSmallGlass) glass.push_back(&s);
+    }
+    if (glass.size() > 1)
+        for (NifShape* s : glass) s->alone = true;
     return true;
 }
 

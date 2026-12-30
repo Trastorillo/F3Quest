@@ -1,5 +1,6 @@
 // Lo que comparten las pruebas de las salas
 import http from "node:http";
+import https from "node:https";
 import crypto from "node:crypto";
 
 export function bench(server) {
@@ -20,7 +21,7 @@ export function bench(server) {
       this.got = [], this.code = 0, this.open = false;
       this.ready = new Promise((done) => {
         const u = new URL(server.replace("ws", "http") + path);
-        const r = http.request({ host: u.hostname, port: u.port, path: u.pathname, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": 13,
+        const r = (u.protocol === "https:" ? https : http).request({ host: u.hostname, port: u.port, path: u.pathname, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": 13,
           "Sec-WebSocket-Key": crypto.randomBytes(16).toString("base64"), "X-F3-Role": role, "X-F3-Key": key, ...(ip ? { "CF-Connecting-IP": ip } : {}) } });
         r.on("response", (a) => { this.code = a.statusCode; a.resume(); done(this); });
         r.on("error", () => done(this));
@@ -54,13 +55,13 @@ export function bench(server) {
     }
     card(name, { level = 3, place = "Megaton", busy = 0, not = [], to = list } = {}) {
       this.send(Buffer.concat([Buffer.from([3]), Buffer.from([to, name, level, place, busy, ...not].join("\n"))]));
-      return nap(150);
+      return nap(server.startsWith("wss") ? 700 : 150);
     }
-    close() { this.s?.destroy(); return nap(150); }
+    close() { this.s?.destroy(); return nap(server.startsWith("wss") ? 700 : 150); }
   }
   const all = async (which = list, key) => {
     const c = await new Client("/public/" + which, "guest", key).ready;
-    await nap(150);
+    await nap(server.startsWith("wss") ? 700 : 150);
     return { c, rows: (c.got[0] || "").split("\n").filter(Boolean).map((l) => l.split("\t")) };
   };
   return { nap, check, hex, code, list, end, Client, all };
