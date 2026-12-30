@@ -181,6 +181,11 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     s.press('b'), s.press('d'), s.press('a'), s.shot("ajustes2");
     s.press('b'), s.press('d'), s.press('a'), s.shot("ajustes3");
     s.press('b'), s.press('d'), s.press('a'), s.shot("ajustes4");
+    s.press('b'), s.press('d'), s.press('a');
+    s.press('l'), s.check(!s.options.handHints && s.menu.takeOptionsChanged(), "Settings > Hands: Hand Hints");
+    s.press('d'), s.press('r'), s.press('a'), s.check(!s.menu.takeOptionsChanged(), "Settings > Hands: los gestos solo se leen");
+    s.shot("ajustes_manos");
+    s.press('y'), s.check(s.options.handHints, "Settings > Hands: Defaults");
     s.press('b'), s.press('d'), s.press('a'), s.shot("ajustes5");
     s.check(s.options.vatsMode == 1, "Settings > V.A.T.S.: de fábrica, Classic");
     s.menu.takeOptionsChanged();
@@ -191,7 +196,7 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     s.shot("ajustes5_bala");
     s.press('y'), s.check(s.options.vatsMode == 1 && s.options.vatsSize == 1 && s.options.bulletCamera == 0, "Settings > V.A.T.S.: Defaults");
     s.press('b');
-    s.press('d'), s.press('a'), s.check(s.take() == C::kSettings, "Settings > Data");
+    s.press('d'), s.press('d'), s.press('a'), s.check(s.take() == C::kSettings, "Settings > Data");  // antes está Emergency Flight
     s.press('d'), s.press('a'), s.check(s.take() == C::kUpdate, "Settings > Update");
     s.shot("ajustes_update");
     s.press('b');
