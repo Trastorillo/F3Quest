@@ -69,6 +69,7 @@ void CollisionWorld::build(const CellScene& scene) {
     first_.assign(scene.placements.size() + 1, 0);
     rock_.assign(scene.placements.size(), 0);
     building_.assign(scene.placements.size(), 0);
+    loose_.assign(scene.placements.size(), 0);
     rocks_ = false;
     posed_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
@@ -82,11 +83,13 @@ void CollisionWorld::build(const CellScene& scene) {
         if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
             for (const char* w : {"architecture", "dungeons", "door", "gate"}) building_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
+        if (p.wall) { addWall(p, int(pi)); continue; }
         const bool ladder = size_t(p.model) < scene.modelKeys.size() &&
                             scene.modelKeys[p.model].find("rclgstairs01.nif") != std::string::npos;
         if (ladder && p.m[10] > 0.01f)
             stairs_.push_back({int(pi), p.m[12], p.m[13], p.m[14], p.m[4] / p.m[10], p.m[5] / p.m[10], p.m[10]});
         const NifModel& model = scene.models[size_t(p.model)];
+        loose_[pi] = model.looseMass > 0;
         for (size_t si = 0; si < model.shapes.size(); ++si) {
             const NifShape& s = model.shapes[si];
             const bool water = s.propertyTypes.find("WaterShaderProperty") != std::string::npos;
@@ -143,6 +146,53 @@ void CollisionWorld::build(const CellScene& scene) {
     }
     first_[scene.placements.size()] = uint32_t(tris_.size());
     stamp_.assign(tris_.size(), 0);
+}
+
+// Una pared invisible: caja, esfera o plano (una caja de media unidad de fondo ya en los datos)
+void CollisionWorld::addWall(const Placement& p, int placement) {
+    const auto put = [&](const float* a, const float* b, const float* c) {
+        Tri t{};
+        const float* from[3] = {a, b, c};
+        float* to[3] = {t.a, t.b, t.c};
+        for (int v = 0; v < 3; ++v)
+            for (int r = 0; r < 3; ++r) to[v][r] = p.m[r] * from[v][0] + p.m[4 + r] * from[v][1] + p.m[8 + r] * from[v][2] + p.m[12 + r];
+        float e1[3], e2[3];
+        sub(t.b, t.a, e1), sub(t.c, t.a, e2), cross(e1, e2, t.n);
+        const float len = std::sqrt(dot(t.n, t.n));
+        if (len < 1e-4f) return;
+        for (float& n : t.n) n /= len;
+        if (t.n[2] < -0.7f) return;  // la cara de abajo no hace de suelo
+        t.placement = placement, t.unseen = true;
+        t.wall = t.n[2] < 0.7f;
+        tris_.push_back(t);
+        toGrid(uint32_t(tris_.size() - 1), true);
+    };
+    const float* h = p.wallHalf;
+    if (p.wall == Placement::kWallSphere) {
+        constexpr int kRound = 16, kRings = 8;
+        const auto at = [&](int ring, int k, float* o) {
+            const float up = 3.14159265f * float(ring) / kRings, a = 6.2831853f * float(k % kRound) / kRound;
+            o[0] = h[0] * std::sin(up) * std::cos(a), o[1] = h[0] * std::sin(up) * std::sin(a), o[2] = h[0] * std::cos(up);
+        };
+        for (int r = 0; r < kRings; ++r)
+            for (int k = 0; k < kRound; ++k) {
+                float a[3], b[3], c[3], d[3];
+                at(r, k, a), at(r + 1, k, b), at(r + 1, k + 1, c), at(r, k + 1, d);
+                put(a, b, c), put(a, c, d);
+            }
+        return;
+    }
+    for (int axis = 0; axis < 3; ++axis)
+        for (float side : {-1.0f, 1.0f}) {
+            const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+            float q[4][3];
+            for (int k = 0; k < 4; ++k) {
+                q[k][axis] = side * h[axis];
+                q[k][u] = side * (k == 1 || k == 2 ? h[u] : -h[u]);
+                q[k][v] = k >= 2 ? h[v] : -h[v];
+            }
+            put(q[0], q[1], q[2]), put(q[0], q[2], q[3]);
+        }
 }
 
 // Apunta un triángulo en las casillas que toca, o lo quita
@@ -762,7 +812,7 @@ bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist
         float x0 = o[0] + dir[0] * a, y0 = o[1] + dir[1] * a, x1 = o[0] + dir[0] * b, y1 = o[1] + dir[1] * b;
         forNear(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1), [&](const Tri& t) {
             float d;
-            if ((!rocks || rock_[size_t(t.placement)]) && rayTri(o, dir, t.a, t.b, t.c, d) && d < best) {
+            if (!t.unseen && (!rocks || rock_[size_t(t.placement)]) && rayTri(o, dir, t.a, t.b, t.c, d) && d < best) {
                 best = d;
                 bestTri = &t;
             }
@@ -781,7 +831,9 @@ bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist
 void CollisionWorld::trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out, Which which) const {
     if (tris_.empty()) return;
     forNear(lo[0], lo[1], hi[0], hi[1], [&](const Tri& t) {
-        if (which == kBuilding && !building_[size_t(t.placement)]) return;
+        if (t.unseen && which == kEverything) return;  // ni los muertos ni lo que se suelta
+        if (which == kFixed && loose_[size_t(t.placement)]) return;
+        if (which == kBuilding && !building_[size_t(t.placement)] && !t.unseen) return;
         for (int i = 0; i < 3; ++i)
             if (std::max({t.a[i], t.b[i], t.c[i]}) < lo[i] || std::min({t.a[i], t.b[i], t.c[i]}) > hi[i]) return;
         CollisionTri o;
@@ -938,7 +990,7 @@ bool CollisionWorld::lineOfSight(const float a[3], const float b[3]) const {
                 stamp_[i] = stampValue_;
                 const Tri& t = tris_[i];
                 float at;
-                if (off_[size_t(t.placement)] == kSolid && rayTri(a, d, t.a, t.b, t.c, at) && at < maxDist) return false;
+                if (!t.unseen && off_[size_t(t.placement)] == kSolid && rayTri(a, d, t.a, t.b, t.c, at) && at < maxDist) return false;
             }
         const int k = next[0] < next[1] ? 0 : 1;
         cell[k] += step[k];

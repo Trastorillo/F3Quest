@@ -378,6 +378,9 @@ static float sequenceReach(const NifModel& m, const NifSequences& seqs, const fl
     return reach;
 }
 
+// Las paredes invisibles: su objeto base y las capas de choque que llevan (sin XTRI, la de pared)
+constexpr uint32_t kCollisionMarker = 0x21, kActorZoneLayer = 22, kInvisibleWallLayer = 27;
+
 static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<const Record*>& refs,
                     const std::vector<RefPlace>* places, CellScene& out);
 
@@ -534,6 +537,8 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         uint32_t xtelRef = 0, emit = 0;
         float xtelPos[3] = {0, 0, 0}, xtelRot[3] = {0, 0, 0};
         std::vector<PlacedBone> pose;
+        float wallHalf[3] = {0, 0, 0};
+        uint32_t wall = 0, layer = kInvisibleWallLayer;
         for (const SubRecord& s : subs) {
             if (s.type == fourcc("NAME") && s.size >= 4) baseId = rd32(s.data);
             else if (s.type == fourcc("DATA") && s.size >= 24)
@@ -549,6 +554,10 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 }
             }
             else if (s.type == fourcc("XRDS") && s.size >= 4) radiusOverride = rdf(s.data);
+            else if (s.type == fourcc("XPRM") && s.size >= 32) {
+                for (int i = 0; i < 3; ++i) wallHalf[i] = rdf(s.data + i * 4);
+                wall = rd32(s.data + 28);
+            } else if (s.type == fourcc("XTRI") && s.size >= 4) layer = rd32(s.data);
             else if (s.type == fourcc("XTEL") && s.size >= 28) {
                 hasXtel = true;
                 xtelRef = rd32(s.data);
@@ -619,6 +628,20 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             std::memcpy(out.spawn, pos, sizeof(pos));
             out.spawnYaw = rot[2];
             out.hasSpawn = true;
+            continue;
+        }
+        if (baseId == kCollisionMarker) {
+            // Las que son zonas para guiones, y no paredes, no paran a nadie
+            if (wall < Placement::kWallBox || wall > Placement::kWallPlane || layer == kActorZoneLayer) continue;
+            Placement p;
+            const auto [it, fresh] = modelIndex.try_emplace("pared invisible", -1);
+            if (fresh) it->second = addModel(NifModel{}, it->first);
+            p.model = it->second;
+            p.refId = ref->formId, p.baseId = baseId;
+            p.wall = uint8_t(wall);
+            std::memcpy(p.wallHalf, wallHalf, sizeof(wallHalf));
+            refMatrix(pos, rot, scale, p.m);
+            out.placements.push_back(p);
             continue;
         }
         const Record* base = esm.byFormId(baseId);

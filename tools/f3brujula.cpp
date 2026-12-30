@@ -336,6 +336,18 @@ int brujulaCommand(int argc, char** argv) {
                 view.build(c1, eye, -kPi / 2, q);
                 alone("salud");
                 inView("salud_en_la_vista");
+                // En rojo, solo la barra del que es hostil; la del jugador y la del neutral, del color del HUD
+                check("el que ataca, hostil", c1.foeHostile);
+                auto reds = [&](bool hostile) {
+                    CompassInfo c;
+                    c.shown = c.foe = true, c.health = c.foeHealth = 1, c.foeHostile = hostile;
+                    view.build(c, zero, 0, q);
+                    return std::count_if(q.begin(), q.end(), [](const auto& x) { return x.alt; });
+                };
+                check("roja si es hostil, y si no, verde", reds(true) == 2 + 41 && reds(false) == 0);
+                c1.foeHostile = false;
+                view.build(c1, eye, -kPi / 2, q);
+                alone("salud_neutral");
                 auto bars = [&](float mine, float his) {
                     CompassInfo c;
                     c.shown = c.foe = true, c.health = mine, c.foeHealth = his;

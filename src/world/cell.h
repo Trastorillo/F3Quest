@@ -63,6 +63,11 @@ struct Placement {
     bool disabled = false;  // personaje desactivado (al empezar o con Disable); Enable lo muestra
     bool anchored = false;  // criatura inmóvil, por ejemplo una torreta suspendida
     bool actor = false;   // personaje (NPC)
+    // Pared invisible del juego (CollisionMarker): cierra los escombros y los bordes del mapa. No se pinta, y solo para a los
+    // cuerpos: ni balas ni vista. wallHalf: medias medidas (en la esfera, el radio)
+    enum Wall : uint8_t { kNoWall, kWallBox, kWallSphere, kWallPlane };
+    uint8_t wall = kNoWall;
+    float wallHalf[3] = {0, 0, 0};
     float animPhase = 0;  // desfase de la animación (s), para que no se muevan todos a la vez
     uint32_t refId = 0, baseId = 0;  // referencia (REFR/ACHR) y objeto base, para depurar
     // Lo que se rompe (world/destruction.h): sus modelos rotos son las looks colocaciones que le siguen, con su misma

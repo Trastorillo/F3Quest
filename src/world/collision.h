@@ -159,7 +159,8 @@ public:
     enum Which : uint8_t {
         kEverything,  // también los de las puertas abiertas
         kClosed,      // sin las puertas abiertas
-        kBuilding     // y sin muebles ni trastos: paredes, puertas, rocas
+        kBuilding,    // y sin muebles ni trastos: paredes, puertas, rocas
+        kFixed        // sin las puertas abiertas ni lo suelto que se aparta de un empujón (carritos, cajas con masa)
     };
     void trianglesIn(const float lo[3], const float hi[3], std::vector<CollisionTri>& out, Which which = kEverything) const;
     // ¿Se ve b desde a? (sin geometría en medio)
@@ -181,6 +182,7 @@ private:
         float a[3], b[3], c[3];
         float n[3];
         bool ladder = false;  // peldaños del tramo empinado del barco
+        bool unseen = false;  // pared invisible (Placement::wall): para a los cuerpos, no a los rayos
         bool wall;  // casi vertical: frena el paso
         uint16_t shape = 0;  // forma del modelo (poseShapes)
         int placement;
@@ -206,6 +208,7 @@ private:
     void changed();
     bool rocks_ = false;  // hay alguna
     std::vector<uint8_t> building_;  // por colocación: del edificio o del terreno, no un mueble (por la carpeta de su modelo)
+    std::vector<uint8_t> loose_;  // por colocación: su cuerpo tiene masa y se mueve (NifModel::looseMass)
     std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)
     std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
     std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos
@@ -217,6 +220,7 @@ private:
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
     void toGrid(uint32_t tri, bool add);
+    void addWall(const Placement& p, int placement);
     bool bridge(const float pos[3], float down, float& z) const;
     bool backToFloor(const float from[3], float pos[3], float& z) const;
     // Lo que ocupan los triángulos en planta (en casillas): los rayos que no pasan por aquí no miran nada. En el

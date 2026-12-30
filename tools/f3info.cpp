@@ -651,6 +651,11 @@ int main(int argc, char** argv) {
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         layPlacedDead(esm, gd, sc);
+        if (std::getenv("F3_SUELO")) {  // cada personaje sobre el suelo, como al montar la celda en las gafas
+            CollisionWorld ground;
+            ground.build(sc);
+            placeActorsOnGround(sc, ground);
+        }
         std::vector<Image> imgs(sc.textures.size());
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < sc.textures.size(); ++i)
@@ -1668,6 +1673,8 @@ int main(int argc, char** argv) {
     if (cmd == "companeros") return companerosCommand(argc, argv);
     int rocasCommand(int argc, char** argv);  // f3rocas.cpp
     if (cmd == "rocas") return rocasCommand(argc, argv);
+    int murosCommand(int argc, char** argv);  // f3muros.cpp
+    if (cmd == "muros") return murosCommand(argc, argv);
     int afloteCommand(int argc, char** argv);  // f3aflote.cpp
     if (cmd == "aflote") return afloteCommand(argc, argv);
     int puenteCommand(int argc, char** argv);  // f3puente

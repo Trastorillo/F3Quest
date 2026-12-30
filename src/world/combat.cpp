@@ -2245,8 +2245,8 @@ bool CombatWorld::movePrecise(Combatant& a, float dx, float dy, float speed, flo
     const float full = std::clamp(a.radius * 0.9f, 6.0f, 36.0f), tight = std::min(full, 12.0f), wide = a.squeeze ? std::min(full, 20.0f) : full;
     float near[2];
     // Lo sólido que hay cerca. Buscarlo es lo más caro: se coge con margen y sirve mientras no salga de ahí
-    // Un desvío fallido no vuelve atravesable la cobertura del jugador.
-    const CollisionWorld::Which which = CollisionWorld::kClosed;
+    // Si los rodeos fallan, aparta lo suelto (un carrito); las barricadas y lo demás que está fijo no se atraviesan nunca
+    const CollisionWorld::Which which = a.running && a.pushOn > 0 ? CollisionWorld::kFixed : CollisionWorld::kClosed;
     uint64_t key = uint64_t(which) + 1;
     for (const Area& r : areas_) if (r.cw) key = key * 1099511628211ull + r.cw->version();
     const float need = wide + step * 2, gone = std::max(std::fabs(a.pos[0] - a.closeAt[0]), std::fabs(a.pos[1] - a.closeAt[1]));

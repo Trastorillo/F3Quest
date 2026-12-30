@@ -142,7 +142,9 @@ public:
     void setOpenState(uint32_t ref, bool open, bool) override {
         if (auto i = where.find(ref); i != where.end())
             doors[i->second.first].setOpen(i->second.first->scene, i->second.first->collision, i->second.second, open, true);
+        else early[ref] = open;
     }
+    std::map<uint32_t, bool> early;  // las que empiezan abiertas se dicen antes de montar aquí las celdas
     bool terrain(float x, float y, float& h) const {
         auto it = cells.find({cellCoord(x), cellCoord(y)});
         if (it == cells.end() || !it->second->hasLand) return false;
@@ -309,6 +311,7 @@ int iaCommand(int argc, char** argv) {
                 if (c->scene.placements[i].refId) view.where.emplace(c->scene.placements[i].refId, std::make_pair(c.get(), int(i)));
             view.cells[{cx + dx, cy + dy}] = std::move(c);
         }
+    for (const auto& [id, open] : std::map<uint32_t, bool>(view.early)) view.setOpenState(id, open, true);
     float feet[3] = {(cx + 0.5f) * 4096, (cy + 0.5f) * 4096, 0};
     if (indoors) {
         for (const Placement& p : view.cells.begin()->second->scene.placements)
@@ -1084,6 +1087,13 @@ int iaCommand(int argc, char** argv) {
                         ++sum.drop;
                         if (verbose) std::printf("  %6.2f %s %08X cae %.0f de golpe en %.0f %.0f %.0f\n", view.t, c->edid.c_str(), o.ref, o.last[2] - c->pos[2], c->pos[0], c->pos[1], c->pos[2]);
                     }
+                    if (verbose && i == int(seconds * 72) - 1 && !o.arrived)  // qué tiene pegado el que no ha llegado
+                        for (const auto& [key, cell] : view.cells) {
+                            int pl = -1;
+                            float q[2];
+                            if (const float g = cell->collision.bodyGap(c->pos[0], c->pos[1], c->pos[2] + lo, c->pos[2] + hi, 45, q, pl); pl >= 0)
+                                std::printf("  FRENA %08X a %.0f: %s\n", o.ref, g, nameOf(*cell, pl).c_str());
+                        }
                     if (verbose && i == int(seconds * 72) - 1)
                         std::printf("  FIN %d %08X %s %s a %.0f, en %.0f %.0f %.0f, estado %d, radio %.0f alto %.0f, clip %d\n", k, o.ref, c->edid.c_str(), o.arrived ? "llegó" : "NO", std::hypot(c->pos[0] - feet[0], c->pos[1] - feet[1]),
                                     c->pos[0], c->pos[1], c->pos[2], int(c->state), c->radius, c->height, c->anim.clip);

@@ -52,7 +52,17 @@ void ExtraRefs::update(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<c
     std::vector<f3::RefPlace> places;
     for (auto it = wanted_.begin(); it != wanted_.end() && places.size() < 16;) {
         f3::RefPlace p;
-        if (noModel_.count(*it) || has(*it) || !describe(*it, p) || (inScene && inScene(*it))) {
+        // Ya montado de una visita anterior y escondido al irse: vuelve a enseñarse donde está ahora. Se daba por puesto y
+        // los que van y vienen (los comerciantes del mercado de Rivet City) no aparecían aunque la partida los tuviera ahí
+        if (const f3::Placement* old = find(*it)) {
+            if (old->hidden && describe(*it, p) && !(inScene && inScene(*it))) {
+                enableRef(*it, true);
+                moveRef(*it, p.pos, p.rot);
+            }
+            it = wanted_.erase(it);
+            continue;
+        }
+        if (noModel_.count(*it) || !describe(*it, p) || (inScene && inScene(*it))) {
             it = wanted_.erase(it);
             continue;
         }
