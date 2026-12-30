@@ -251,6 +251,14 @@ En PC salen en `f3info extrender` con `F3_RELIEVE=1` y horas; `F3_SIN_SOL=1` las
 - Acentos: `f3info acentos <Data>`. Las letras propias (`text_canvas.cpp`) solo sabían las españolas.
 - Servidor: sitio para una tercera persona (`/room/CODIGO/third`, `servidor/LEEME.md`). El juego todavía no lo usa.
 
+## Margen para texturas de mods (medido el 30-12-2026, sin hacer)
+
+`f3info texturas <Data> interiores i/n | <mundo> <x> <y> | archivos`, con los ajustes de Quality. Los topes de tamaño ya existen (1024 dentro; fuera,
+512 o 1024). Peor caso, si todas fueran DXT5 de un mod: hoy se piden 32 MB en el interior mediano y 152 en el mayor; con tope 1024, 179 y 900; con
+2048, 715 y 3600. Con el relieve a 512, bastante menos. Para hacerlo: tope 1024 y relieve 512, un presupuesto por escena que baje a 512 lo que no
+quepa, y leer del archivo solo los niveles que se usan (una de 4096 son 21 MB de lectura para quedarse con 1,3). Las que no traen niveles se
+saltan el tope (una de 4096 sin comprimir ocupa 85 MB y tarda medio segundo en el PC): hay que reducirlas al importar o rechazarlas.
+
 ## SpaceWarp (0.9, opcional)
 
 En Performance está activo durante el juego. En Custom se puede elegir en Settings > Display. Se pinta uno de cada dos fotogramas y las gafas calculan el otro con la
