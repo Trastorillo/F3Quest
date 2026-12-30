@@ -63,6 +63,7 @@ add_library(f3data STATIC
     src/world/exposure.cpp
     src/world/spot.cpp
     src/world/origami.cpp
+    src/world/new_year_decor.cpp
     src/world/wanderer.cpp
     src/world/whale.cpp
     src/world/quest.cpp

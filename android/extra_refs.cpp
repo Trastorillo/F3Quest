@@ -1,5 +1,7 @@
 #include "log.h"
 #include "extra_refs.h"
+#include "world/halo.h"
+#include "world/new_year_decor.h"
 #include "world/relief.h"
 
 
@@ -83,6 +85,7 @@ void ExtraRefs::update(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<c
         for (size_t i = 0; i < b->scene.textures.size(); ++i)
             if (data->read(b->scene.textures[i], buf)) f3::decodeSceneTexture(b->scene.textures[i], buf, b->images[i], 1024);
         b->collision.build(b->scene);
+        if (f3::nifRelief && places.front().ghost) f3::sceneHalos(*data, b->scene), f3::festiveHalos(b->scene);  // las bombillas de los adornos de Año Nuevo
         return b;
     });
 }

@@ -33,6 +33,7 @@
 
 #include "data/bsa.h"
 #include "world/new_year.h"
+#include "world/new_year_decor.h"
 #include "world/sun_shadow.h"
 #include "world/fx.h"
 #include "world/halo.h"
@@ -1631,6 +1632,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     if (std::sscanf(extra, "%x,%f,%f,%f,%f", &p.base, &p.pos[0], &p.pos[1], &p.pos[2], &p.rot[2]) == 5)
                         p.ref = 0xFF000001u, p.rot[2] *= 3.14159265f / 180, addPlaced(esm, gd, {p}, c.scene);
                 }
+                if (std::getenv("F3_NIEVE") && !dx && !dy) addPlaced(esm, gd, festivePlaces(ws.formId()), c.scene);
                 c.collision.build(c.scene);
                 placeActorsOnGround(c.scene, c.collision);
                 if (cmd == "extrender") layPlacedDead(esm, gd, c.scene);
@@ -1886,7 +1888,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 for (const auto& [k, n] : blame) std::printf("  %4d  lo tapa %s\n", n, k.c_str());
             }
             if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks), pfx.marks = &marks;
-            if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
+            if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), festiveHalos(all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
             if (std::getenv("F3_NIEVE")) {
                 CollisionWorld cw;
                 cw.build(all);

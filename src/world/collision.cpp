@@ -82,7 +82,7 @@ void CollisionWorld::build(const CellScene& scene) {
         building_[pi] = rock_[pi];
         if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
             for (const char* w : {"architecture", "dungeons", "door", "gate"}) building_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
-        if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
+        if (p.actor || p.ghost) continue;  // los personajes no hacen de suelo ni de pared (de momento)
         if (p.wall) { addWall(p, int(pi)); continue; }
         const bool ladder = size_t(p.model) < scene.modelKeys.size() &&
                             scene.modelKeys[p.model].find("rclgstairs01.nif") != std::string::npos;

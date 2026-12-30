@@ -63,6 +63,7 @@ struct Placement {
     bool disabled = false;  // personaje desactivado (al empezar o con Disable); Enable lo muestra
     bool anchored = false;  // criatura inmóvil, por ejemplo una torreta suspendida
     bool actor = false;   // personaje (NPC)
+    bool ghost = false;   // de adorno: se pinta y no choca
     // Pared invisible del juego (CollisionMarker): cierra los escombros y los bordes del mapa. No se pinta, y solo para a los
     // cuerpos: ni balas ni vista. wallHalf: medias medidas (en la esfera, el radio)
     enum Wall : uint8_t { kNoWall, kWallBox, kWallSphere, kWallPlane };
@@ -225,6 +226,8 @@ struct RefPlace {
     float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
     bool enabled = true;
     int look = 0;  // lo roto que está (Placement::look)
+    float scale = 0;     // 0: la de su registro
+    bool ghost = false;  // Placement::ghost
 };
 void addPlaced(const EsmFile& esm, const GameData& data, const std::vector<RefPlace>& refs, CellScene& out);
 // Lleva una colocación a otro sitio (los personajes solo giran sobre Z), con su escala

@@ -107,6 +107,7 @@
 #include "face_anim_vr.h"
 #include "exterior_gl.h"
 #include "world/new_year.h"
+#include "world/new_year_decor.h"
 
 #define LOGI(...) F3LOG(ANDROID_LOG_INFO, __VA_ARGS__)
 #define LOGE(...) F3LOG(ANDROID_LOG_ERROR, __VA_ARGS__)
@@ -683,6 +684,7 @@ struct App {
     f3::FxFrame fxFrame;
     f3::NewYear snow;
     GLuint snowTexture = 0;
+    float festiveAsk = -9;  // cuándo se pidieron los adornos (animTime)
     fxgl::Particles particles;
     SoftGl soft;     // sombras del suelo y resplandores del modo Quality (soft_gl.h)
     BurstGl bursts;  // fogonazos, impactos, sangre y explosiones (burst_gl.h)
@@ -4808,6 +4810,11 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
 // Las referencias sueltas: de dónde sale su estado y cómo se suben a la GPU
 void connectExtras(App& app) {
     app.extras.describe = [&app](uint32_t ref, f3::RefPlace& p) {
+        if (f3::isFestive(ref)) {  // un adorno de Año Nuevo
+            const f3::RefPlace* at = f3::newYearSeason ? f3::festiveRef(coopPlace(app), ref) : nullptr;
+            if (at) p = *at;
+            return at != nullptr;
+        }
         f3::GameWorld* w = app.game.world();
         if (!w || !w->enabled(ref) || !w->sameSpaceAsPlayer(ref) || !w->refPos(ref, p.pos)) return false;
         w->refRot(ref, p.rot);
@@ -5731,6 +5738,10 @@ void renderFrame(App& app) {
             app.exterior.setDays(w->daysPassed());
             app.exterior.setHour(float(w->hour()));  // el reloj es el de la partida, más el desfase del cielo
         }
+    }
+    if (app.game.active() && f3::newYearSeason && std::fabs(app.animTime - app.festiveAsk) >= 1) {
+        app.festiveAsk = app.animTime;
+        for (const f3::RefPlace& p : f3::festivePlaces(coopPlace(app))) app.extras.want(p.ref);
     }
     if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))
         app.extras.update(app.esm, app.gameData, app.exterior.active() ? nullptr : &app.loaded->scene, app.animTime - animBefore);

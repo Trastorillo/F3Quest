@@ -845,6 +845,8 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         p.model = mi;
         p.refId = ref->formId;
         p.baseId = baseId;
+        if (place && place->scale > 0) scale = place->scale;
+        p.ghost = place && place->ghost;
         refMatrix(pos, rot, scale, p.m);
         if (const Record* er = emit ? esm.byFormId(emit) : nullptr) {
             PointLight L{};

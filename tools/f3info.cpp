@@ -25,6 +25,7 @@
 #include "data/nif.h"
 #include "preview.h"
 #include "hit_boxes.h"
+#include "world/new_year_decor.h"
 #include "world/fx.h"
 #include "world/halo.h"
 #include "audio/mixer.h"
@@ -683,6 +684,7 @@ int main(int argc, char** argv) {
         if (!openGameArchives(esm, dir, gd, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CellScene sc;
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        if (const Record* own = std::getenv("F3_NIEVE") ? esm.byEditorId(sc.cellEditorId) : nullptr) addPlaced(esm, gd, festivePlaces(own->formId), sc);
         layPlacedDead(esm, gd, sc);
         if (std::getenv("F3_SUELO")) {  // cada personaje sobre el suelo, como al montar la celda en las gafas
             CollisionWorld ground;
@@ -778,7 +780,7 @@ int main(int argc, char** argv) {
         PreviewFx pfx{&fx, &fxFrame};
         FxFrame marks;
         if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(sc, cam, nullptr, imgs, marks), pfx.marks = &marks;
-        if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, sc), simulateHalos(sc, cam, nullptr, fx, imgs, fxFrame);
+        if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, sc), festiveHalos(sc), simulateHalos(sc, cam, nullptr, fx, imgs, fxFrame);
         setPreviewFx(&pfx);
         if (!renderPreview(sc, imgs, cam, 1280, 720, argv[4])) { std::fprintf(stderr, "no se pudo escribir\n"); return 1; }
         std::printf("%s (%.1f s)\n", argv[4], secs());
