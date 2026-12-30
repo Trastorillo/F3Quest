@@ -134,6 +134,11 @@ struct Halo {
     bool lit = false, flat = false;               // flat: solo da por delante
 };
 
+struct CellScene;
+const float* doorAimPoint(const CellScene& scene, const Door& d);
+int aimedInteriorDoor(const CellScene& scene, const float player[3], float yaw);
+void adjustDoorExit(const EsmFile& esm, uint32_t base, uint32_t destination, float pos[3], float yaw);
+
 struct CellScene {
     std::string cellEditorId;
     std::vector<NifModel> models;

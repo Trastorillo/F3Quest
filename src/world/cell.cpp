@@ -20,6 +20,43 @@
 
 namespace f3 {
 
+const float* doorAimPoint(const CellScene& scene, const Door& d) {
+    // LPipeDoor01 incluye el tubo detrás de la reja. El pivote está en la boca, incluso al invertirla.
+    if (d.placement < 0 || (d.teleport && d.baseId == 0x7f8fe)) return d.pos;
+    return scene.placements[size_t(d.placement)].center;
+}
+
+void adjustDoorExit(const EsmFile& esm, uint32_t base, uint32_t destination, float pos[3], float yaw) {
+    // AntMoundDoor01: los marcadores exteriores están sobre el hueco. Salir por la pendiente de enfrente.
+    if (base != 0x79f0d) return;
+    const Record* dest = esm.byFormId(destination);
+    if (!dest || !esm.inWorldspace(*dest)) return;
+    pos[0] += 192.f * std::sin(yaw);
+    pos[1] += 192.f * std::cos(yaw);
+}
+
+int aimedInteriorDoor(const CellScene& scene, const float player[3], float yaw) {
+    float fx = -std::sin(yaw), fy = std::cos(yaw);
+    int best = -1;
+    float bestCos = std::cos(0.6f);  // ±35°
+    for (size_t i = 0; i < scene.doors.size(); ++i) {
+        const Door& d = scene.doors[i];
+        const float* c = doorAimPoint(scene, d);
+        float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
+        float dist = std::sqrt(vx * vx + vy * vy);
+        // Las puertas muy grandes (la del Refugio) tienen el centro lejos de donde se puede estar
+        float radius = d.placement >= 0 ? scene.placements[size_t(d.placement)].radius : 0.0f;
+        float reach = std::max(160.0f, std::min(radius * 0.7f, 450.0f));
+        if (dist > reach || vz < -100.0f || vz > std::max(250.0f, std::min(radius, 450.0f))) continue;
+        float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
+        if (cosA > bestCos) {
+            bestCos = cosA;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
 bool GameData::addArchive(std::unique_ptr<BsaArchive> a) {
     if (!a) return false;
     archives_.push_back(std::move(a));
@@ -679,6 +716,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 for (const SubRecord& s : baseSubs)
                     if (s.type == fourcc("FULL") && s.size > 1)
                         d.name.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+            if (hasXtel) adjustDoorExit(esm, baseId, xtelRef, d.destPos, d.destRot[2]);
             doorIdx = int(out.doors.size());
             out.doors.push_back(std::move(d));
         }

@@ -24,6 +24,11 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.7.1
+
+- En Proyecto Pureza puedes apuntar a las rejas del conducto y pulsar **A** para salir. Se mantienen los requisitos de misión.
+- Al salir de un hormiguero apareces en la pendiente exterior, fuera del hueco.
+
 ## Estado de la versión 2.7
 
 - Las granadas conservan el impulso al soltar el gatillo y salen con un arco hacia delante aunque la mano ya esté bajando.

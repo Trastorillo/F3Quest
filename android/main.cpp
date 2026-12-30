@@ -2096,29 +2096,6 @@ void haptic(App& app, float amplitude, int ms, int hand = 1) {  // 0: izquierda,
     xrApplyHapticFeedback(app.session, &hi, reinterpret_cast<const XrHapticBaseHeader*>(&v));
 }
 
-// Puerta más centrada en la mirada (en horizontal) a menos de ~2,3 m
-int aimedDoor(const Loaded& L, const float player[3], float yaw) {
-    float fx = -std::sin(yaw), fy = std::cos(yaw);
-    int best = -1;
-    float bestCos = std::cos(0.6f);  // ±35°
-    for (size_t i = 0; i < L.scene.doors.size(); ++i) {
-        const f3::Door& d = L.scene.doors[i];
-        const float* c = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].center : d.pos;
-        float vx = c[0] - player[0], vy = c[1] - player[1], vz = c[2] - player[2];
-        float dist = std::sqrt(vx * vx + vy * vy);
-        // Las puertas muy grandes (la del Refugio) tienen el centro lejos de donde se puede estar
-        float radius = d.placement >= 0 ? L.scene.placements[size_t(d.placement)].radius : 0.0f;
-        float reach = std::max(160.0f, std::min(radius * 0.7f, 450.0f));
-        if (dist > reach || vz < -100.0f || vz > std::max(250.0f, std::min(radius, 450.0f))) continue;
-        float cosA = dist < 1.0f ? 1.0f : (vx * fx + vy * fy) / dist;
-        if (cosA > bestCos) {
-            bestCos = cosA;
-            best = int(i);
-        }
-    }
-    return best;
-}
-
 // Puerta normal: se abre o se cierra con su animación, y choca donde se la ve. Si su modelo no trae animación,
 // desaparece y deja pasar. instant: ya estaba así (al cargar una partida o volver a la celda), sin moverse ni sonar.
 void setDoorOpen(App& app, f3::Door& door, bool open, bool instant = false) {
@@ -2979,14 +2956,14 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         float eye[3];
         stageToWorld(app, headPos, eye);
         eye[2] = app.player[2];  // la altura se compara desde los pies
-        int aimed = aimedDoor(*app.loaded, eye, app.playerYaw + headYaw);
+        int aimed = f3::aimedInteriorDoor(app.loaded->scene, eye, app.playerYaw + headYaw);
         // Objetos de la partida que se activan (el libro de CG01) y personas
         uint32_t usable = aimedUsable(app, eye, headYaw, headPos);
         // Puerta y persona a la vez: la más cercana. Antes ganaba siempre la puerta (llega más lejos), y no se podía
         // hablar con quien estaba junto a una, como Butch en el pasillo del examen
         if (aimed >= 0 && usable) {
             const f3::Door& d = app.loaded->scene.doors[size_t(aimed)];
-            const float* c = d.placement >= 0 ? app.loaded->scene.placements[size_t(d.placement)].center : d.pos;
+            const float* c = f3::doorAimPoint(app.loaded->scene, d);
             float u[3];
             if (app.game.world() && app.game.world()->refPos(usable, u) &&
                 std::hypot(u[0] - eye[0], u[1] - eye[1]) < std::hypot(c[0] - eye[0], c[1] - eye[1]))

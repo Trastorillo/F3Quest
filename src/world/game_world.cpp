@@ -189,6 +189,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
         else if (sr.type == fourcc("XCNT") && sr.size >= 4) s.count = std::max(1, int(int32_t(rd32(sr.data))));
         else if (sr.type == fourcc("XOWN") && sr.size >= 4) s.ownerForm = rd32(sr.data);
     }
+    if (s.teleport) adjustDoorExit(esm_, s.base, s.teleport, s.teleportPos, s.teleportPos[5]);
     s.selfEnabled = (r->flags & 0x800) == 0;
     // Con "enable parent" manda el padre: si los dos empiezan desactivados, al activarlo aparecen los dos
     if (!s.selfEnabled && s.enableParent && s.enableParent != s.ref) {

@@ -1,3 +1,4 @@
+// f3info muros <Data> PPurity05 PPurity06 Wasteland --salidas: rejas y hormigueros
 // f3info muros <Data> <mundo o celda>...: las paredes invisibles del juego (Placement::wall) paran al jugador.
 //   En cada una, un jugador de mentira va contra su centro desde los dos lados, andando y a saltos, con el mismo andar que en las
 //   gafas. Solo cuenta si sin la pared habría pasado: si lo para otra cosa, no dice nada de ella. Y que ninguna puerta deje al
@@ -93,6 +94,7 @@ int murosCommand(int argc, char** argv) {
     GameData gd;
     std::string err;
     if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) return std::printf("%s\n", err.c_str()), 2;
+    const bool exits = std::find(argv + 3, argv + argc, std::string("--salidas")) != argv + argc;
     bool show = false;
     for (int i = 3; i < argc; ++i) show = show || std::string(argv[i]) == "--ver";
     int bad = 0;
@@ -121,7 +123,7 @@ int murosCommand(int argc, char** argv) {
                 float p[3];
                 for (const SubRecord& s : subs) {
                     uint32_t b;
-                    if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&b, s.data, 4), mark = b == 0x21;
+                    if (s.type == fourcc("NAME") && s.size >= 4) std::memcpy(&b, s.data, 4), mark = b == (exits ? 0x79f0d : 0x21);
                     if (s.type == fourcc("DATA") && s.size >= 12) std::memcpy(p, s.data, 12);
                 }
                 if (!mark) continue;
@@ -141,6 +143,45 @@ int murosCommand(int argc, char** argv) {
                 h = it->second->terrain.heightAt(x, y);
                 return true;
             };
+        }
+        if (exits) {
+            int tested = 0;
+            auto check = [&](const CellScene& sc) {
+                for (const Door& d : sc.doors) {
+                    if (!d.teleport || d.placement < 0 || (d.baseId != 0x79f0d && d.baseId != 0x7f8fe)) continue;
+                    const Record* other = esm.byFormId(d.destRef);
+                    std::vector<SubRecord> subs;
+                    std::vector<uint8_t> scratch;
+                    if (!other || !esm.subRecords(*other, subs, scratch)) { ++bad; continue; }
+                    for (const auto& s : subs) if (s.type == fourcc("XTEL") && s.size >= 28) {
+                        ++tested;
+                        float a[6];
+                        std::memcpy(a, s.data + 4, sizeof a);
+                        if (pl.room) {
+                            const int aim = aimedInteriorDoor(sc, a, std::atan2(a[0] - d.pos[0], d.pos[1] - a[1]));
+                            const bool ok = aim >= 0 && sc.doors[size_t(aim)].refId == d.refId && !d.inaccessible;
+                            std::printf("%08X reja a %.0f: %s\n", d.refId, std::hypot(a[0]-d.pos[0], a[1]-d.pos[1]), ok ? "OK" : "MAL");
+                            bad += !ok;
+                            continue;
+                        }
+                        adjustDoorExit(esm, d.baseId, d.refId, a, a[5]);
+                        const float x = std::sin(a[5]), y = std::cos(a[5]);
+                        float q[] = {a[0], a[1], a[2]}, vz = 0;
+                        bool ok = pl.ground(q, a[2]+64, a[2]-96, q[2]);
+                        for (int j = 0; j < 72; ++j) pl.step(q, 0, 0, vz);
+                        ok = ok && q[2] >= a[2]-96;
+                        for (int j = 0; j < 36; ++j) pl.step(q, 2*x, 2*y, vz);
+                        const float progress = (q[0]-a[0])*x + (q[1]-a[1])*y;
+                        ok = ok && progress > 48 && q[2] > a[2]-140;
+                        std::printf("%08X hormiguero, avance %.0f: %s\n", d.refId, progress, ok ? "OK" : "MAL");
+                        bad += !ok;
+                    }
+                }
+            };
+            if (pl.room) check(*pl.room);
+            else for (const auto& kv : pl.cells) check(kv.second->scene);
+            if (!tested) ++bad;
+            continue;
         }
         int count = 0, through = 0, open = 0;
         pl.walls([&](CollisionWorld& cw, int index, const Placement& p) {
