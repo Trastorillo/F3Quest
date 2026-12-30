@@ -16,7 +16,7 @@ namespace {
 constexpr float kSuppress = 2;  // segundos
 constexpr float kBlocked = 0.7f;
 constexpr float kStuck = 0.5f;    // con preciseMoves: segundos sin avanzar hasta rodear lo que haya delante
-constexpr int kDetours = 3;       // rodeos seguidos sin salir de ahí hasta pasar a través de los muebles
+constexpr int kDetours = 3;       // alternar rodeos sin atravesar la cobertura
 
 bool usesMelee(const Combatant& a) { return !a.hasWeapon || a.weapon.melee(); }
 
@@ -187,14 +187,15 @@ bool runPrecise(CombatWorld& w, Combatant& a, const float to[3], float speed, fl
         return false;
     }
     // Lleva un rato sin salir del sitio (contra algo, o yendo y viniendo): lo rodea, primero por un lado y luego por el otro, cada
-    // vez más rato. Si ni así, y va por el camino de la malla, es que lo que estorba es un mueble que el camino atraviesa
+    // vez más rato, sin saltarse las colisiones al agotar los intentos.
     const float gone = std::hypot(a.pos[0] - a.anchor[0], a.pos[1] - a.anchor[1]);
     if (gone > 90) a.detours = 0;
     if (gone > (a.detours ? 90.0f : 30.0f)) a.anchor[0] = a.pos[0], a.anchor[1] = a.pos[1], a.blockedFor = 0;
     else if (a.detourTime <= 0 && a.pushOn <= 0 && (a.blockedFor += dt) > kStuck) {
         a.blockedFor = a.blockedWait = 0;
-        if (path && a.detours >= kDetours) a.detours = 0, a.pushOn = 0.6f;
-        else ++a.detours, a.detourSide = -a.detourSide, a.detourTime = 0.4f * float(std::min(a.detours, 3));
+        a.detours = a.detours % kDetours + 1;
+        a.detourSide = -a.detourSide;
+        a.detourTime = 0.4f * float(a.detours);
     }
     a.squeeze = path && std::hypot(gx, gy) < 60, a.running = true;
     const bool moved = w.moveActor(a, gx, gy, speed, dt);

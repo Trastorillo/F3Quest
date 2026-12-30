@@ -759,6 +759,27 @@ int main(int argc, char** argv) {
         if (!buildCell(esm, gd, argv[3], sc, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         CollisionWorld cw;
         cw.build(sc);
+        if (argc > 4 && std::string(argv[4]) == "--stairs") {
+            int runs = 0, failed = 0;
+            for (const auto& p : sc.placements) {
+                if (p.model < 0 || sc.modelKeys[p.model].find("rclgstairs01.nif") == std::string::npos) continue;
+                for (float side : {-24.f, 4.f, 32.f}) for (int dir : {1, -1}) {
+                    float y = dir > 0 ? -115.f : 110.f;
+                    float at[3] = {p.m[12] + p.m[0]*side + p.m[4]*y, p.m[13] + p.m[1]*side + p.m[5]*y, p.m[14] + (dir > 0 ? 0 : 224)};
+                    float vz = 0;
+                    for (int n = 0; n < 118; ++n) cw.move(at, p.m[4]*dir*2, p.m[5]*dir*2, vz, 1.f/72);
+                    const float dz = at[2] - p.m[14];
+                    const float end = (at[0]-p.m[12])*p.m[4] + (at[1]-p.m[13])*p.m[5];
+                    ++runs;
+                    if (dir > 0 ? (dz < 218 || end < 90) : (std::fabs(dz) > 8 || end > -95)) {
+                        ++failed;
+                        std::printf("%08X lado %.0f dir %d: fin %.1f altura %.1f\n",p.refId,side,dir,end,dz);
+                    }
+                }
+            }
+            std::printf("%d tramos, %d fallos\n",runs,failed);
+            return !runs || failed;
+        }
         placeActorsOnGround(sc, cw);
         std::printf("colisiones: %zu triángulos (%.1f s)\n", cw.triangleCount(), secs());
         float start[3] = {sc.spawn[0], sc.spawn[1], sc.spawn[2]};

@@ -600,6 +600,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             Placement p;
             p.model = mi;
             p.actor = true;
+            p.anchored = rig.anchored;
             p.refId = ref->formId;
             p.baseId = baseId;
             p.animPhase = float(ref->formId % 997) * 0.37f;  // cada uno a su ritmo

@@ -94,7 +94,7 @@ const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, 
     if (info_.shown && combat) {
         info_.health = std::clamp(combat->playerHealth() / std::max(1.0f, combat->playerMaxHealth()), 0.0f, 1.0f);
         CombatWorld::Watched w;
-        if (eye && look && combat->watchedFoe(dt, eye, look, w)) info_.foe = true, info_.foeName = w.name, info_.foeHealth = w.health;
+        if (eye && look && combat->watchedFoe(dt, eye, look, w)) info_.foe = true, info_.foeName = w.name, info_.foeHealth = w.health, info_.foeHostile = w.hostile;
     }
     return info_;
 }
@@ -268,6 +268,7 @@ void CompassView::build(const CompassInfo& c, const float me[3], float yaw, std:
         meter(out, kHpMeterX, kHpY, 1, kHpTicks, c.health);
     }
     if (c.foe) {
+        const size_t firstFoe = out.size();
         float b[4];
         foeBox(b);
         const float k = kFoeBar.scale;
@@ -278,6 +279,7 @@ void CompassView::build(const CompassInfo& c, const float me[3], float yaw, std:
         // Un nombre muy largo se encoge hasta caber
         const float s = foeText_.w > 0 ? std::min(k, b[2] / float(foeText_.w)) : k, w = float(foeText_.w) * s;
         put(out, foeText_, b[0] + (b[2] - w) / 2, b[1] + kFoeNameY * k, w, float(foeText_.h) * s);
+        for (size_t i = firstFoe; i < out.size(); ++i) out[i].alt = c.foeHostile;
     }
 }
 

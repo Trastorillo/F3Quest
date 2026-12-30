@@ -387,7 +387,7 @@ public:
     std::vector<Sensed> sensed() const;
     // De qué enemigo enseñar la salud (world/compass.h): al que apunta el arma; si no, al que se mira; y un rato más, el
     // último al que se ha apuntado o herido. look: hacia dónde mira la cabeza (unitario). false: a ninguno
-    struct Watched { uint32_t ref = 0; std::string name; float health = 0; };  // health: 0 a 1
+    struct Watched { uint32_t ref = 0; std::string name; float health = 0; bool hostile = false; };  // health: 0 a 1
     bool watchedFoe(float dt, const float eye[3], const float look[3], Watched& out);
 
     // --- Para pintar

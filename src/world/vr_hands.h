@@ -35,6 +35,8 @@ struct VrHandsInput {
     // De quién lleva qué
     std::function<bool(uint32_t weapon)> has;     // la sigue llevando encima
     std::function<bool(uint32_t weapon)> isLong;  // va a la espalda
+    // Devuelve true solo si se ha administrado la dosis a un aliado.
+    std::function<bool(uint32_t, const float*)> helpCompanion;
     std::function<uint32_t()> stimpak;            // el que va a usar (0: no le queda ninguno)
 };
 

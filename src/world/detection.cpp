@@ -282,6 +282,7 @@ bool CombatWorld::watchedFoe(float dt, const float eye[3], const float look[3], 
         return false;
     }
     out.ref = c->ref, out.name = c->name;
+    out.hostile = redToPlayer(*c);
     out.health = std::clamp(c->health / std::max(1.0f, c->maxHealth), 0.0f, 1.0f);
     return true;
 }

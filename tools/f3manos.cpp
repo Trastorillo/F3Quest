@@ -212,6 +212,15 @@ void stimpak() {
     s.chest(0), s.in.hand[0].grip = true, s.step();
     s.away(0), s.step(), s.chest(0);
     check(s.step().inject == kStim, "apartándolo y volviendo al pecho, también se lo clava");
+    Sim ally;
+    int doses = 0;
+    ally.in.helpCompanion = [&](uint32_t item, const float*) { if (item != kStim) return false; ++doses; return true; };
+    ally.chest(0), ally.in.hand[0].grip = true;
+    for (int i = 0; i < 40; ++i) ally.step();
+    check(!doses, "no cura al compañero sin apartar la mano del pecho");
+    ally.away(0);
+    for (int i = 0; i < 40; ++i) ally.step();
+    check(doses == 1 && !ally.used && ally.h.stimHand() < 0, "una dosis al compañero sin inyectar al jugador");
 }
 
 void twoHands() {

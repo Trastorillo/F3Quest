@@ -58,6 +58,7 @@ void CollisionWorld::build(const CellScene& scene) {
     tris_.clear();
     grid_.clear();
     water_.clear();
+    stairs_.clear();
     hasWaterPlane_ = scene.hasWater;
     waterPlane_ = scene.waterHeight;
     std::memcpy(waterArea_, scene.waterArea, sizeof(waterArea_));
@@ -81,6 +82,10 @@ void CollisionWorld::build(const CellScene& scene) {
         if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
             for (const char* w : {"architecture", "dungeons", "door", "gate"}) building_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         if (p.actor) continue;  // los personajes no hacen de suelo ni de pared (de momento)
+        const bool ladder = size_t(p.model) < scene.modelKeys.size() &&
+                            scene.modelKeys[p.model].find("rclgstairs01.nif") != std::string::npos;
+        if (ladder && p.m[10] > 0.01f)
+            stairs_.push_back({int(pi), p.m[12], p.m[13], p.m[14], p.m[4] / p.m[10], p.m[5] / p.m[10], p.m[10]});
         const NifModel& model = scene.models[size_t(p.model)];
         for (size_t si = 0; si < model.shapes.size(); ++si) {
             const NifShape& s = model.shapes[si];
@@ -129,6 +134,7 @@ void CollisionWorld::build(const CellScene& scene) {
                 for (float& v : tr.n) v /= len;
                 tr.wall = std::fabs(tr.n[2]) < 0.7f;  // más de ~45°: pared
                 tr.surface = surface;
+                tr.ladder = ladder;
                 uint32_t idx = uint32_t(tris_.size());
                 tris_.push_back(tr);
                 toGrid(idx, true);
@@ -308,7 +314,17 @@ const CollisionWorld::Tri* CollisionWorld::floorAt(float x, float y, float zTop,
 }
 
 bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
-    return floorAt(x, y, zTop, zBottom, z) != nullptr;
+    bool found = floorAt(x, y, zTop, zBottom, z) != nullptr;
+    // RCLgStairs01: siete desniveles de 32, con ranuras entre las huellas. La rampa une sus bordes delanteros.
+    for (const Stair& s : stairs_) {
+        if (off_[s.placement] != kSolid) continue;
+        const float u = ((x - s.x) * s.fx + (y - s.y) * s.fy) / s.scale;
+        const float v = ((x - s.x) * s.fy - (y - s.y) * s.fx) / s.scale;
+        if (u < -88 || u > 90 || std::fabs(v - 4) > 54) continue;
+        const float h = s.z + s.scale * std::min(224.0f, (u + 88) * (224.0f / 156));
+        if (h >= zBottom && h <= zTop && (!found || h > z)) z = h, found = true;
+    }
+    return found;
 }
 
 bool CollisionWorld::groundSurface(float x, float y, float zTop, float zBottom, Surface& out) const {
@@ -457,6 +473,8 @@ void CollisionWorld::pushOut(float pos[3], const std::vector<int>* skip) const {
                 d[2] = 0;  // solo empuje horizontal
                 float dist2 = d[0] * d[0] + d[1] * d[1];
                 float dz = c[2] - q[2];
+                // El borde del siguiente peldaño no es una pared. Las barandillas sí.
+                if (t.ladder && q[2] <= pos[2] + 36) continue;
                 if (std::fabs(dz) > kRadius) continue;
                 if (dist2 >= kRadius * kRadius) continue;
                 float dist = std::sqrt(dist2);
@@ -658,7 +676,7 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
 
 void placeActorsOnGround(CellScene& scene, CollisionWorld& cw) {
     for (Placement& p : scene.placements) {
-        if (!p.actor) continue;
+        if (!p.actor || p.anchored) continue;
         float g;
         if (cw.groundHeight(p.m[12], p.m[13], p.m[14] + 40.0f, p.m[14] - 300.0f, g)) {
             p.center[2] += g - p.m[14];

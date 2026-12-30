@@ -1,4 +1,5 @@
 #include "actor.h"
+#include "weapon.h"
 
 #include <algorithm>
 #include <cctype>
@@ -340,7 +341,8 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
 
     // Ropa: lo primero de cada ranura en el inventario
     uint32_t taken = 0;
-    std::vector<std::pair<std::string, uint32_t>> armor;
+    struct WornPart { std::string model; uint32_t slots, id, overrides; };
+    std::vector<WornPart> armor;
     for (uint32_t item : info.items) {
         uint32_t id = firstOfLeveled(item, fourcc("ARMO"), 0);
         const Record* a = id ? esm_.byFormId(id) : nullptr;
@@ -359,7 +361,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         if (!slots || (slots & taken) || m.empty()) continue;
         if (headOnly && !(slots & (kSlotHead | kSlotHair | kSlotHat | kSlotMask | 0x800 | 0x200))) continue;
         taken |= slots;
-        armor.push_back({m, slots});
+        armor.push_back({m, slots, id, info.female && !female.empty() ? fourcc("MO3S") : fourcc("MODS")});
     }
     slots_ = taken;
 
@@ -387,12 +389,16 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
         bool hair;
         Attach attach;
         std::string shape, egmModel;
+        uint32_t armorId = 0, overrides = 0;
         Piece(std::string m, std::string t, bool h, Attach a, std::string s = {}, std::string e = {})
             : model(std::move(m)), texture(std::move(t)), hair(h), attach(a), shape(std::move(s)), egmModel(std::move(e)) {}
     };
     std::vector<Piece> pieces;
-    for (const auto& [m, slots] : armor)
+    for (const auto& [m, slots, id, field] : armor) {
         pieces.push_back({m, "", false, (slots & kSlotPipBoy) ? kForearm : (slots & kHeadSlots) ? kHeadSkin : kRoot});
+        pieces.back().armorId = id;
+        pieces.back().overrides = field;
+    }
     // La piel de cada uno, con su tono: cuerpo, manos y cabeza. La lleva también la que enseña la ropa, que trae sus propias formas de
     // piel dentro del NIF (los brazos y el escote de Three Dog) con la textura de una persona blanca. Se hace solo si hace falta
     enum Skin { kBody, kLeft, kRight, kFace, kSkins };
@@ -512,6 +518,7 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
 
     key = lower(info.skeleton);
     if (headOnly) key += "|cabeza";
+    for (const auto& part : armor) key += "|armor" + std::to_string(part.id) + ":" + std::to_string(part.overrides);
     for (const Piece& p : pieces) key += "|" + lower(p.model) + "#" + lower(p.texture) + (p.shape.empty() ? "" : "@" + p.shape);
     if (faceGen_ && info.hasFace) {
         // Cada cara es distinta: la geometría entra en la clave
@@ -535,6 +542,9 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
     for (const Piece& p : pieces) {
         NifModel m;
         if (!loadModel(p.model, m)) continue;
+        if (p.armorId)
+            if (const Record* armorRecord = esm_.byFormId(p.armorId))
+                alternateTextures(esm_, data_, *armorRecord, p.overrides, m);
         if (p.attach == kHeadBone) alignHeadPart(m);
         if (!p.shape.empty()) {
             // Una sola forma (si el modelo la trae; si no, todas)
@@ -665,17 +675,22 @@ bool ActorBuilder::resolveCreature(const Record& crea, CreatureInfo& info, int d
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;
     if (depth > 6 || !esm_.subRecords(crea, subs, scratch)) return false;
+    bool anchored = false;
     uint16_t tpl = 0;
     uint32_t tplId = 0;
     for (const SubRecord& s : subs) {
-        if (s.type == fourcc("ACBS") && s.size >= 24) tpl = rd16(s.data + 22);
-        else if (s.type == fourcc("TPLT") && s.size >= 4) tplId = rd32(s.data);
+        if (s.type == fourcc("ACBS") && s.size >= 24) {
+            tpl = rd16(s.data + 22);
+            anchored = (rd32(s.data) & 0x800000) != 0;
+        } else if (s.type == fourcc("TPLT") && s.size >= 4) tplId = rd32(s.data);
     }
+    info.anchored = anchored;
     // Plantilla con "usar modelo y animación": el cuerpo sale de otra criatura (o de una lista de criaturas)
     if (tplId && (tpl & kTplModel)) {
         uint32_t t = firstOfLeveled(tplId, fourcc("CREA"), 0);
         if (const Record* tr = t ? esm_.byFormId(t) : nullptr)
             if (resolveCreature(*tr, info, depth + 1)) {
+                if (!(tpl & 0x80)) info.anchored = anchored;
                 for (const SubRecord& s : subs)
                     if (s.type == fourcc("BNAM") && s.size >= 4 && !(tpl & kTplTraits)) info.scale = rdf(s.data);
                 return true;
@@ -740,6 +755,7 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
     rig = sk->rig;
     const auto* bones = &sk->frame0;
 
+    rig.anchored = info.anchored;
     key = "crea|" + lower(info.skeleton);
     for (const std::string& p : info.parts) key += "|" + lower(p);
 

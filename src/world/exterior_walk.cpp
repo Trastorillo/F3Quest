@@ -96,6 +96,12 @@ bool ExteriorWalk::move(float pos[3], float dx, float dy, float& velZ, float dt)
     bool has = ground(pos[0], pos[1], z0 + climb, z0 - 4096.0f, floor);
     // Una rendija más estrecha que el cuerpo no deja caer (CollisionWorld::bridge, lo mismo que en interiores): con suelo a
     // los dos lados, a menos de un radio, se pisa entre ellos
+    // Si se acaba el terreno cargado no dar un paso al vacío, tampoco durante un salto.
+    if (guard && !has && (dx != 0 || dy != 0) && ground(start[0], start[1], z0 + climb, z0 - 4096.0f, h)) {
+        pos[0] = start[0], pos[1] = start[1];
+        floor = h;
+        has = true;
+    }
     if (guard && wasOnGround && (!has || floor < z0 - CollisionWorld::kStepHeight))
         for (int k = 0; k < 4; ++k) {
             const float a = float(k) * 0.7853982f, x = std::cos(a) * CollisionWorld::kRadius, y = std::sin(a) * CollisionWorld::kRadius;
@@ -166,14 +172,17 @@ bool ExteriorWalk::move(float pos[3], float dx, float dy, float& velZ, float dt)
                 velZ = 0;
                 onGround = true;
             }
-        } else if (inside_ || wedged(pos)) {  // empujar de frente contra una pared no es estar atascado
+        } else if (wasOnGround && (inside_ || wedged(pos))) {  // empujar de frente contra una pared no es estar atascado
             // Encima de lo más cercano hacia donde va o, si no, hacia cualquier lado
             const float dir = std::atan2(dx, dy);
             bool up = false;
             for (int k = 0; k < 8 && !up; ++k)
                 for (float r = 0; r <= 56 && !up; r += 8) {
                     const float a = dir + float((k + 1) / 2) * (k % 2 ? 0.78539816f : -0.78539816f), x = pos[0] + std::sin(a) * r, y = pos[1] + std::cos(a) * r;
-                    if (!ground(x, y, pos[2] + kUnstuckClimb, pos[2] + 8, top)) continue;
+                    // Sin estar dentro de una roca, el rescate no debe trepar muros o cruzar escombros.
+                    if (!ground(x, y, pos[2] + (inside_ ? kUnstuckClimb : kStep), pos[2] + 8, top)) continue;
+                    const float goal[3] = {x, y, top + 1};
+                    if (crosses(pos, goal)) continue;
                     pos[0] = x, pos[1] = y, pos[2] = top + 1;
                     velZ = 0, up = onGround = true, ++held[3];
                 }

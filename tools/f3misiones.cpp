@@ -283,6 +283,23 @@ int misionesCommand(int argc, char** argv) {
         }
         return world.quests().call(k);
     };
+    // Probar los valores del ESM sin contaminar la partida proporcionada, que puede estar en MQ11.
+    {
+        GameWorld fresh(esm, db, view);
+        for (const char* id : {"PPBulkhead01Ref", "PPBulkhead02Ref"}) {
+            ScriptCall cmd;
+            cmd.op = op("GetOpenState");
+            cmd.explicitTarget = true;
+            cmd.target = F(id);
+            check(std::string(id) + " empieza abierta", cmd.target && fresh.call(cmd) == 1);
+            ScriptCall close = cmd;
+            close.op = op("SetOpenState");
+            close.args.emplace_back();
+            close.args.back().num = 0;
+            fresh.call(close);
+            check(std::string(id) + " se puede cerrar por guion", fresh.call(cmd) == 3);
+        }
+    }
     auto go = [&](uint32_t where) {
         call("MoveTo", P, {where});
         world.cellReady(true);

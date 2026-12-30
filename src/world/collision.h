@@ -180,11 +180,15 @@ private:
     struct Tri {
         float a[3], b[3], c[3];
         float n[3];
+        bool ladder = false;  // peldaños del tramo empinado del barco
         bool wall;  // casi vertical: frena el paso
         uint16_t shape = 0;  // forma del modelo (poseShapes)
         int placement;
         Surface surface = Surface::ConcSolid;
     };
+    // Superficie de apoyo de los tramos con peldaños separados. No tapa huecos bajo el tramo.
+    struct Stair { int placement; float x, y, z, fx, fy, scale; };
+    std::vector<Stair> stairs_;
     std::vector<Tri> water_;  // superficies de agua de los modelos
     bool hasWaterPlane_ = false;
     float waterPlane_ = 0, waterArea_[4] = {0, 0, 0, 0};

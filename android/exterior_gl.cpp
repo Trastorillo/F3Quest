@@ -2461,10 +2461,10 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
     if (!c) return false;
     f3::Placement& p = c->data->scene.placements[size_t(pi)];
     float to[3] = {pos[0], pos[1], pos[2]};
-    if (p.actor)
+    if (p.actor && !p.anchored)
         to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400,
                                [this](float x, float y, float top, float bottom, float& z) { return groundHeight(x, y, top, bottom, z); });
-    if (p.actor && waterLine) to[2] = waterLine(ref, to);
+    if (p.actor && !p.anchored && waterLine) to[2] = waterLine(ref, to);
     f3::movePlacement(p, to, rot);
     for (int i = 1; i <= p.looks; ++i) f3::movePlacement((&p)[i], to, rot);
     if (p.actor) c->data->collision.setActors(c->data->scene);

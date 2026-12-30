@@ -134,18 +134,24 @@ bool readExplosion(const EsmFile& esm, uint32_t formId, ExplosionStats& x) {
 }
 
 int closeTextures(const EsmFile& esm, const GameData& data, uint32_t weapon, NifModel& model) {
-    std::vector<SubRecord> subs, ts;
-    std::vector<uint8_t> scratch, tscratch;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
     const Record* r = esm.byFormId(weapon);
     if (!r || r->type != fourcc("WEAP") || !esm.subRecords(*r, subs, scratch)) return 0;
     uint32_t stat = 0;
     for (const SubRecord& s : subs)
         if (s.type == fourcc("WNAM") && s.size >= 4) stat = u32(s.data);
     r = stat ? esm.byFormId(stat) : nullptr;
-    if (!r || r->type != fourcc("STAT") || !esm.subRecords(*r, subs, scratch)) return 0;
+    return r && r->type == fourcc("STAT") ? alternateTextures(esm, data, *r, fourcc("MODS"), model) : 0;
+}
+
+int alternateTextures(const EsmFile& esm, const GameData& data, const Record& record, uint32_t field, NifModel& model) {
+    std::vector<SubRecord> subs, ts;
+    std::vector<uint8_t> scratch, tscratch;
+    if (!esm.subRecords(record, subs, scratch)) return 0;
     int changed = 0;
     for (const SubRecord& s : subs) {
-        if (s.type != fourcc("MODS") || s.size < 4) continue;
+        if (s.type != field || s.size < 4) continue;
         // Cuántas y, de cada una: largo del nombre, nombre de la forma, TXST y su número en el modelo
         size_t at = 4;
         for (uint32_t n = u32(s.data); n && at + 4 <= s.size; --n) {

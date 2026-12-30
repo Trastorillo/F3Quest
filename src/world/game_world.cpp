@@ -170,6 +170,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
                 s.pos[i] = rdf(sr.data + i * 4);
                 s.rot[i] = rdf(sr.data + 12 + i * 4);
             }
+        else if (sr.type == fourcc("ONAM") && !sr.size) s.open = true;  // REFR: empieza abierta hasta que la partida lo cambie
         else if (sr.type == fourcc("XPRM") && sr.size >= 12)
             for (int i = 0; i < 3; ++i) s.box[i] = rdf(sr.data + i * 4);  // medias medidas de la caja
         else if (sr.type == fourcc("XESP") && sr.size >= 5) {
@@ -204,6 +205,7 @@ GameWorld::RefState* GameWorld::ref(uint32_t id) {
     fillBase(s);
     if (s.actor && placedDead(esm_, *r)) s.bornDead = true, hooks_.combat->markBornDead(id);
     s.inaccessible = s.baseType == fourcc("DOOR") && doorToNowhere(*r);
+    if (s.inaccessible || (s.baseType != fourcc("DOOR") && s.baseType != fourcc("ACTI"))) s.open = false;
     s.pristine = refHash(s);
     if (s.enableParent) enableChildren_.emplace(s.enableParent, id);
     for (const auto& [parent, link] : activatedBy) activateChildren_.emplace(parent, link);

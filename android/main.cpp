@@ -4449,6 +4449,23 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
             if (const f3::Record* r = app.esm->byEditorId(id); r && c.itemCount(f3::CharacterSystem::kPlayerRef, r->formId) > 0) return r->formId;
         return 0;
     };
+    in.helpCompanion = [&](uint32_t item, const float* hand) {
+        auto* combat = app.combat.combat();
+        if (!combat || app.coop.guest() || !in.has(item)) return false;
+        for (const auto& a : combat->combatants()) {
+            if (a.off || a.state == f3::Combatant::kDead || a.health <= 0 || !w->isTeammate(a.ref)) continue;
+            const float dx = hand[0] - a.pos[0], dy = hand[1] - a.pos[1], dz = hand[2] - a.pos[2];
+            if (dz < 0.2f * a.height || dz > a.height || std::hypot(dx, dy) > a.radius + 5 * in.scale) continue;
+            if (!combat->canSee(a, in.head)) continue;
+            const double before = c.getAV(a.ref, f3::av::Health);
+            if (before <= 0 || before >= c.getPermanentAV(a.ref, f3::av::Health)) continue;
+            c.cast(a.ref, item, f3::CharacterSystem::kPlayerRef);
+            if (c.getAV(a.ref, f3::av::Health) <= before) return false;
+            c.removeItem(f3::CharacterSystem::kPlayerRef, item, 1, true);
+            return true;
+        }
+        return false;
+    };
     const f3::VrHandsOutput out = app.hands.update(in);
     if (out.change) {
         if (out.equip) c.useItem(out.equip);
@@ -4826,7 +4843,7 @@ void connectGame(App& app) {
         f3::CellScene& sc = app.loaded->scene;
         f3::Placement& p = sc.placements[size_t(pi)];
         float to[3] = {pos[0], pos[1], pos[2]};
-        if (p.actor) {
+        if (p.actor && !p.anchored) {
             f3::GameWorld* w = app.game.world();
             const float ground = f3::actorFloor(pos, w && w->sitting(ref), 40, 300, [&app](float x, float y, float top, float bottom, float& z) {
                 return app.loaded->collision.groundHeight(x, y, top, bottom, z);
@@ -5302,10 +5319,21 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
 // Partículas, haces y piezas que se mueven solas: una vez por fotograma, vistas desde entre los dos ojos
 // La linterna del Pip-Boy: sale de la mano izquierda, hacia donde apunta su mando (que es el derecho en espejo, HandAim). Sin
 // mando, de la muñeca hacia donde se mira
-void aimPipLight(App& app, const float look[3]) {
+bool hasHelmetLamp(f3::CharacterSystem& character) {
+    for (const auto& entry : character.playerInventory().items()) {
+        if (!entry.equipped) continue;
+        const auto* item = character.items().item(entry.form);
+        if (item && item->powerArmor && (item->slots & (0x1 | 0x400))) return true;
+    }
+    return false;
+}
+
+void aimPipLight(App& app, const float look[3], bool helmet) {
     float at[3], dir[3];
     const auto& hand = app.rawHand[0];
-    if (hand.valid) {
+    if (helmet) {
+        for (int i = 0; i < 3; ++i) at[i] = app.pipLamp.pos[i] + look[i] * 8 * app.playerScale, dir[i] = look[i];
+    } else if (hand.valid) {
         const float* a = app.handAim.dir;
         for (int i = 0; i < 3; ++i) dir[i] = -hand.rot[i * 3] * a[0] + hand.rot[i * 3 + 1] * a[1] + hand.rot[i * 3 + 2] * a[2];
         for (int i = 0; i < 3; ++i) at[i] = hand.pos[i] + dir[i] * 12;  // por delante de los dedos, que si no se los come la luz
@@ -5366,10 +5394,12 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     if (app.systemsUp) {  // primero lo de los disparos: si se llega al tope de partículas, que no falte
         f3::CombatWorld& c = *app.combat.combat();
         const bool lamp = app.pipLight && app.pipLamp.radius > 0 && app.game.active() && app.character && app.character->pipBoyAvailable();
-        std::memcpy(app.pipLamp.pos, app.pipLampAt, sizeof app.pipLamp.pos);
+        const bool helmet = lamp && hasHelmetLamp(*app.character);
+        std::memcpy(app.pipLamp.pos, helmet ? v.eye : app.pipLampAt, sizeof app.pipLamp.pos);
+        if (helmet) app.pipLamp.pos[2] += 6 * app.playerScale;
         c.bursts().setLamp(lamp ? &app.pipLamp : nullptr);
         app.pipSpotOn = lamp;
-        if (lamp) aimPipLight(app, v.fwd);
+        if (lamp) aimPipLight(app, v.fwd, helmet);
         app.exterior.setLamp(lamp ? &app.pipSpot : nullptr);
         c.bursts().update(v, app.fxFrame, from(app.bursts.textures));
         app.bursts.updateMarks(c.marks(), v, app.exterior.active() ? &app.exterior.lighting() : app.loaded ? &app.loaded->scene : nullptr);

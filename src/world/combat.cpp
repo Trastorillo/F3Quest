@@ -1009,7 +1009,7 @@ bool CombatWorld::wouldAttack(const Combatant& a, uint32_t other) const {
     if (r == 0 && other != kHookPlayerRef && query && query->isTeammate(other) && reaction(a, kHookPlayerRef) >= 2) return false;
     switch (a.aggression) {
         case 0: return guards(a) && !(query && query->isUnconscious(a.ref));  // los de radio de agresión; sin sentido, apagados
-        case 1: return r == 1 || (a.creature && other == kHookPlayerRef);  // las criaturas agresivas van a por el jugador
+        case 1: return r == 1;  // agresivo: inicia la pelea con enemigos, no con neutrales
         default: return true;
     }
 }
@@ -2125,7 +2125,7 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
                 // Lleva un rato parado contra algo que el camino atraviesa: pasa, como cuando anda por su cuenta. Las puertas, no
                 const uint32_t what = in && h.placement >= 0 && query ? query->refBase(in->placements[size_t(h.placement)].refId) : 0;
                 const Record* base = what ? esm_.byFormId(what) : nullptr;
-                if (a.pushOn <= 0 || tr != 0 || !base || base->type == fourcc("DOOR")) continue;
+                if (a.pushOn <= 0 || tr != 0 || !base || base->type == fourcc("DOOR") || base->type == fourcc("STAT") || base->type == fourcc("SCOL")) continue;
             }
         }
         float nx = a.pos[0] + mx * step, ny = a.pos[1] + my * step, nz = a.pos[2];
@@ -2245,7 +2245,8 @@ bool CombatWorld::movePrecise(Combatant& a, float dx, float dy, float speed, flo
     const float full = std::clamp(a.radius * 0.9f, 6.0f, 36.0f), tight = std::min(full, 12.0f), wide = a.squeeze ? std::min(full, 20.0f) : full;
     float near[2];
     // Lo sólido que hay cerca. Buscarlo es lo más caro: se coge con margen y sirve mientras no salga de ahí
-    const CollisionWorld::Which which = a.running && a.pushOn > 0 ? CollisionWorld::kBuilding : CollisionWorld::kClosed;
+    // Un desvío fallido no vuelve atravesable la cobertura del jugador.
+    const CollisionWorld::Which which = CollisionWorld::kClosed;
     uint64_t key = uint64_t(which) + 1;
     for (const Area& r : areas_) if (r.cw) key = key * 1099511628211ull + r.cw->version();
     const float need = wide + step * 2, gone = std::max(std::fabs(a.pos[0] - a.closeAt[0]), std::fabs(a.pos[1] - a.closeAt[1]));

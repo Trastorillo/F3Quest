@@ -167,13 +167,17 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
         const float toChest = dist(me.pos, at);
         if (toChest > (kChestReach + kStimAway) * in.scale) stimAway_ = true;
         const bool arm = other.valid && stimTime_ > 0.25f && toSegment(me.pos, other.elbow, other.wrist, t) < kStimReach * in.scale;
-        if (!gripWas_[stimHand_]) {
+        if (!gripWas_[stimHand_] || !me.valid) {
             stimHand_ = -1;  // la suelta sin clavarla: no se gasta
         } else if (arm || (stimAway_ && toChest < kStimReach * 1.3f * in.scale)) {
             out.inject = stim_;
             out.buzz[stimHand_] = 0.8f;
             if (arm) out.buzz[1 - stimHand_] = 0.5f;
             say(std::string("manos: estimulante en ") + (arm ? "el brazo" : "el pecho"));
+            stimHand_ = -1;
+        } else if (stimAway_ && stimTime_ > 0.25f && in.helpCompanion && in.helpCompanion(stim_, me.pos)) {
+            out.buzz[stimHand_] = 0.8f;
+            say("manos: estimulante a un compañero");
             stimHand_ = -1;
         }
     }

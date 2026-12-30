@@ -15,6 +15,7 @@ struct NifModel;
 
 // El arma que lleva el jugador se ve a un palmo: el juego le cambia las texturas por las de primera persona (el STAT de su
 // WNAM, forma a forma). Devuelve cuántas formas cambia; las que no están en los datos se quedan como estaban
+int alternateTextures(const EsmFile& esm, const GameData& data, const Record& record, uint32_t field, NifModel& model);
 int closeTextures(const EsmFile& esm, const GameData& data, uint32_t weapon, NifModel& model);
 
 // Las nudilleras y los puños de pinchos se ponen como la ropa: sus modelos son los ARMA de la lista de BIPL (vacío en las demás)

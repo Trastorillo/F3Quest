@@ -60,6 +60,7 @@ struct CompassInfo {
     bool foe = false;        // hay un enemigo del que enseñar la salud
     std::string foeName;     // UTF-8
     float foeHealth = 0;
+    bool foeHostile = false;
 };
 
 class Compass {

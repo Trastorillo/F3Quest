@@ -130,8 +130,8 @@ bool ExtraRefs::moveRef(uint32_t ref, const float pos[3], const float rot[3]) {
     f3::Placement* p = find(ref, &b);
     if (!p) return false;
     float to[3] = {pos[0], pos[1], pos[2]};
-    if (p->actor && ground) to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400, ground);
-    if (p->actor && waterLine) to[2] = waterLine(ref, to);
+    if (p->actor && !p->anchored && ground) to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400, ground);
+    if (p->actor && !p->anchored && waterLine) to[2] = waterLine(ref, to);
     f3::movePlacement(*p, to, rot);
     f3::relight(b->scene, *p);
     if (p->actor) b->collision.setActors(b->scene);

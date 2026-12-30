@@ -84,6 +84,7 @@ private:
     };
     bool resolveNpc(const Record& npc, NpcInfo& info, int depth);
     struct CreatureInfo {
+        bool anchored = false;
         std::string skeleton;            // MODL, p. ej. "Creatures\\Radroach\\Skeleton.nif"
         std::vector<std::string> parts;  // NIFZ: piezas, relativas a la carpeta del esqueleto
         std::vector<std::string> anims;  // KFFZ: animaciones especiales, relativas a la misma carpeta
