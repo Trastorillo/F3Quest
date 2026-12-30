@@ -161,8 +161,12 @@ int juguetesCommand(int argc, char** argv) {
         float g = 0;
         const bool floor = cw.groundHeight(end.center()[0], end.center()[1], end.center()[2] + 1, end.center()[2] - 200, g);
         const float over = floor ? end.lowest() - g : 999;
+        // En una pendiente lo grande baja más que el suelo de su centro: hundido está si se mete en el que tiene cada punto suyo
+        cw.setEnabled(pi, false);
+        const bool above = over > -3 || sunk(model, p.m) < 3;
+        cw.setEnabled(pi, true);
         if (gap >= 15) ++stopped;  // algo lo frena por el camino (la balda de encima de una estantería)
-        const bool ok = rested && passed && kept && grabs == events + 1 && (all || gap < 15) && turned < 0.01f && over > -3 && over < 60 && t < 16;
+        const bool ok = rested && passed && kept && grabs == events + 1 && (all || gap < 15) && turned < 0.01f && above && over < 60 && t < 16;
         if (!ok) ++bad;
         if (!all || !ok) {
             cw.setEnabled(pi, false);

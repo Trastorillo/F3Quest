@@ -571,10 +571,11 @@ public:
     Target targetOf(uint32_t ref) const;
     bool preferVisitor(const Combatant& a);
     // Una torreta de agresividad 0 no es pacífica: vigila lo que tiene cerca (RobCo, el Capitolio, las de 768 y 384)
-    // Radio de agresión (AIDT) de los que no buscan pelea (agresividad 0): avisan al neutral o enemigo que entra en él y, si
-    // no se va o se acerca a la mitad, lo atacan (combat_ai.cpp, warnThink)
-    static bool guards(const Combatant& a) { return a.aggression == 0 && a.aggroRadius > 0; }
-    bool wary(const Combatant& a, uint32_t other) const { return guards(a) && wouldAttack(a, other); }  // la brújula lo pinta hostil
+    // Radio de agresión (AIDT): los pacíficos (agresividad 0) avisan al neutral o enemigo que entra en él y, si no se va o se
+    // acerca a la mitad, lo atacan (combat_ai.cpp, warnThink). Los agresivos (1), igual con los neutrales: las cucarachas del
+    // Refugio 101 y las patrullas de los Outcasts; a sus enemigos los atacan nada más verlos. Los de más, a todos
+    static bool guards(const Combatant& a) { return a.aggression <= 1 && a.aggroRadius > 0; }
+    bool wary(const Combatant& a, uint32_t other) const;  // la brújula lo pinta hostil
     bool trespassed(const Combatant& a, uint32_t other) const;  // y además lo tiene dentro del radio
     uint32_t warningAt(uint32_t ref) override;
     bool wouldAttack(const Combatant& a, uint32_t other) const;  // por el trato y su agresividad, sin mirar la distancia

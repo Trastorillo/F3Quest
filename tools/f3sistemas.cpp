@@ -83,9 +83,12 @@ int sistemasCommand(int argc, char** argv) {
         for (float t = 0; t < secs; t += 0.1f) {
             world.tick(0.1f);
             cs.tick(0.1f);
-            if (world.menuOpen() && !world.hookMenuOpen()) world.pressButton(0);
+            // De una charla (la partida puede estar guardada en mitad de una), a la despedida: la última opción
+            if (world.menuOpen() && !world.hookMenuOpen())
+                world.pressButton(world.menu().kind == MessageBox::kDialogue ? int(world.menu().buttons.size()) - 1 : 0);
         }
     };
+    auto hangUp = [&] { for (int i = 0; i < 60 && (world.conversationWith() || (world.menuOpen() && !world.hookMenuOpen())); ++i) run(0.5f); };
     auto notices = [&] { for (const std::string& n : cs.takeNotices()) std::printf("    aviso: %s\n", n.c_str()); };
     CharacterMenus& menu = cs.menus();
     auto screen = [&](const char* what) {
@@ -98,6 +101,7 @@ int sistemasCommand(int argc, char** argv) {
         std::printf("    %s\n", s.footer.c_str());
     };
     run(1);
+    hangUp();
     while (cs.pendingLevels()) cs.autoLevelUp();
     if (menu.open()) cs.closeMenu();
     notices();
@@ -121,6 +125,7 @@ int sistemasCommand(int argc, char** argv) {
     check("guardar y cargar con efectos en marcha", world.loadGame(mid, &err) && world.saveGame().size() == mid.size());
     world.cellReady(true);
     run(1);
+    hangUp();
     check("el efecto sigue tras cargar", cs.getAV(P, av::Strength) > str, num(cs.getAV(P, av::Strength)));
     world.passHours(3, false);
     run(1);

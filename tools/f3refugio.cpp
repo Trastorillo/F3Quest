@@ -21,7 +21,7 @@ int refugioCommand(int argc, char** argv) {
     const bool log = argc > 3;
     auto F = [&](const std::string& e) { const Record* r = esm.byEditorId(e); return r ? r->formId : 0u; };
     const uint32_t quest = F("CG04"), only = argc > 4 ? uint32_t(std::strtoul(argv[4], nullptr, 16)) : 0;  // solo ese
-    int tried = 0, asleep = 0, harmless = 0;
+    int tried = 0, asleep = 0, harmless = 0, sent = 0;
     for (const char* cell : {"Vault101a", "Vault101b", "Vault101d", "Vault101Reactor"}) {
         CellScene sc;
         if (!buildCell(esm, gd, cell, sc, &err)) return std::fprintf(stderr, "sin celda %s: %s\n", cell, err.c_str()), 1;
@@ -122,6 +122,8 @@ int refugioCommand(int argc, char** argv) {
                 if (hurt < 0 && p.cs.getAV(P, av::Health) < was) hurt = t;
             }
             if (hurt < 0 && busy) { std::printf("  %-16s %08X %-22s pelea con otro\n", cell, ref, name.c_str()); continue; }
+            // Las que el juego manda a por los guardias o a por Andy: su paquete les quita el radio de agresión
+            if (seen < 0 && !static_cast<WorldQuery&>(*p.w).radiusApplies(ref, P)) { std::printf("  %-16s %08X %-22s va a por otro (su paquete)\n", cell, ref, name.c_str()), ++sent; continue; }
             ++tried, asleep += seen < 0, harmless += hurt < 0;
             const float left = float(p.cs.getAV(P, av::Health));
             std::printf("  %-16s %08X %-22s %s, %s; salud %.0f -> %.0f en %.0f s%s\n", cell, ref, name.c_str(),
@@ -130,6 +132,7 @@ int refugioCommand(int argc, char** argv) {
         }
     }
     std::printf("%d enemigos: %d no atacan, %d no hacen daño\n", tried, asleep, harmless);
+    if (!only) CHECK(sent <= 8, "y solo las suyas van a por otro: " + std::to_string(sent));
     CHECK(tried > 0 && !asleep && !harmless, "todos atacan y hacen daño");
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);
     return failures ? 1 : 0;

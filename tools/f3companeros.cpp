@@ -75,7 +75,7 @@ const Companion kAll[] = {
     {"Clover", "CloverREF", nullptr, {"dar:Caps001:2000", "karma:-1000", "var:EulogyJonesRef:4:1", "hablar:EulogyJonesRef:CloverREF"}},
     {"Butch", "ButchRef", nullptr, {"etapa:MS16:200", "karma:0"}},
     {"Cross", "StarPaladinCrossREF", nullptr, {"karma:1000"}},
-    {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "hablar:FFER54NPC1REF:RL3"}},
+    {"RL-3", "RL3REF", nullptr, {"dar:Caps001:2000", "karma:0", "hablar:FFER54NPC1REF:RL3"}},
     // Espera con "Espera aquí" (MS15TLSydneyWaitHere) y vuelve a seguirle al despedirse de ella (GOODBYE)
     {"Sydney", "MS15SydneyRef", "MS15MutantWaveActivatorRef", {"etapa:MS15:10"}, true, {"MS15TLSydneyWaitHere"},
      {"GOODBYE"}},

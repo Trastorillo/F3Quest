@@ -1016,6 +1016,13 @@ bool CombatWorld::wouldAttack(const Combatant& a, uint32_t other) const {
     }
 }
 
+bool CombatWorld::wary(const Combatant& a, uint32_t other) const {
+    if (!guards(a)) return false;
+    if (a.aggression == 0) return wouldAttack(a, other);
+    if (reaction(a, other) != 0 || (query && query->isUnconscious(a.ref))) return false;
+    return other == kHookPlayerRef || !query || !query->isTeammate(other) || reaction(a, kHookPlayerRef) < 2;
+}
+
 bool CombatWorld::hostileTo(const Combatant& a, uint32_t other) const {
     // Los de agresividad 0 no buscan pelea; lo de su radio, en warnThink (combat_ai.cpp)
     return a.grudges.count(other) || (a.aggression > 0 && wouldAttack(a, other));
