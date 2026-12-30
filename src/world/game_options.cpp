@@ -61,6 +61,7 @@ const std::vector<Option>& options(OptionsPage p) {
         {list("V.A.T.S. Mode", &G::vatsMode, {"Aim", "Classic"}), list("Target Size", &G::vatsSize, {"Small", "Medium", "Large"}),
          list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"}),
          list("Bullet Camera", &G::bulletCamera, {"Off", "Kill Shots", "All Shots"})},
+        {flag("Fly (B up, A down)", &G::rescueFlight, "Off", "On")},
     };
     return kAll[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
@@ -77,7 +78,7 @@ const std::vector<Named>& saved() {
     auto s = [](const char* k, int i) { return Named{k, [i](const G& o) { return o.volume[i]; }, [i](G& o, float v) { o.volume[i] = std::clamp(v, 0.0f, 1.0f); }}; };
     static const std::vector<Named> kSaved = {
         n("iDifficulty", &G::difficulty, 4), b("bSaveOnRest", &G::saveOnRest), b("bSaveOnWait", &G::saveOnWait),
-        b("bSaveOnTravel", &G::saveOnTravel), b("bSolidCombat", &G::solidNpcs), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
+        b("bSaveOnTravel", &G::saveOnTravel), b("bSolidCombat", &G::solidNpcs), b("rescueFlight", &G::rescueFlight), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
         n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1), b("pipBoyDelante", &G::pipFront),
         b("bDialogueSubtitles", &G::dialogueSubs), b("bGeneralSubtitles", &G::generalSubs),
         n("alturaSubtitulos", &G::subtitleHeight, 2), b("menusQuietos", &G::menusFixed), n("menusTamano", &G::menuSize, 3), n("menusDistancia", &G::menuDistance, 2),
@@ -141,7 +142,7 @@ bool GameOptions::save(const std::string& path) const {
 }
 
 const char* optionsPageName(OptionsPage p) {
-    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls", "V.A.T.S."};
+    static const char* const k[] = {"Gameplay", "Display", "Audio", "Controls", "V.A.T.S.", "Emergency Flight"};
     return k[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }
 

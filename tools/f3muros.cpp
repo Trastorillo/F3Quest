@@ -92,7 +92,7 @@ int murosCommand(int argc, char** argv) {
     EsmFile esm;
     GameData gd;
     std::string err;
-    if (!esm.load(std::string(argv[2]) + "/Fallout3.esm", &err) || !openGameData(esm, argv[2], gd, &err)) return std::printf("%s\n", err.c_str()), 2;
+    if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) return std::printf("%s\n", err.c_str()), 2;
     bool show = false;
     for (int i = 3; i < argc; ++i) show = show || std::string(argv[i]) == "--ver";
     int bad = 0;
@@ -111,7 +111,9 @@ int murosCommand(int argc, char** argv) {
             // Solo las celdas con paredes y sus vecinas: el Yermo entero no cabe
             std::set<std::pair<int, int>> want;
             for (const Record& r : esm.records()) {
-                if (r.type != fourcc("REFR") || !esm.inWorldspace(r) || esm.editorId(*esm.byFormId(esm.worldOf(r))) != pl.name) continue;
+                if (r.type != fourcc("REFR") || !esm.inWorldspace(r)) continue;
+                const Record* world = esm.byFormId(esm.worldOf(r));
+                if (!world || esm.editorId(*world) != pl.name) continue;
                 std::vector<SubRecord> subs;
                 std::vector<uint8_t> scratch;
                 if (!esm.subRecords(r, subs, scratch)) continue;
@@ -188,7 +190,8 @@ int murosCommand(int argc, char** argv) {
                 const Record* d = esm.byFormId(to);
                 if (!d) continue;
                 const Record* c = esm.cellOf(*d);
-                const std::string where = esm.inWorldspace(*d) ? esm.editorId(*esm.byFormId(esm.worldOf(*d))) : c ? esm.editorId(*c) : "";
+                const Record* space = esm.inWorldspace(*d) ? esm.byFormId(esm.worldOf(*d)) : c;
+                const std::string where = space ? esm.editorId(*space) : "";
                 if (where != pl.name) continue;
                 ++doors;
                 at[2] += 60;

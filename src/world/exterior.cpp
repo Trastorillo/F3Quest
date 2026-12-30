@@ -948,6 +948,13 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
             if (t.rfind("data\\", 0) == 0) t.erase(0, 5);
             if (t.rfind("textures\\", 0) != 0) t = "textures\\" + t;
             s.diffuse = t;
+            // Los bloques de edificios comparten atlas con celosías y cables sin NiAlphaProperty.
+            constexpr char suffix[] = ".buildings.dds";
+            if (id.kind == ExteriorKind::LodObjects && !s.alphaTest && !s.alphaBlend &&
+                t.size() >= sizeof(suffix) - 1 && t.compare(t.size() - (sizeof(suffix) - 1), sizeof(suffix) - 1, suffix) == 0) {
+                s.alphaTest = true;
+                s.alphaRef = 96;
+            }
             s.relief.clear(), s.tangents = {};  // de tan lejos no se nota
             addMapTextures(sc.textures, s);
             auto it = std::find(sc.textures.begin(), sc.textures.end(), t);

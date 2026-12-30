@@ -1308,6 +1308,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         // Los mismos radios que las gafas (android/exterior_gl.h)
         std::vector<LodBlockId> ids = selectLod(gd, ws.editorId(), cx, cy, 40, 12, 4, 2);
         std::map<int, size_t> perLevel;
+        std::map<std::string, size_t> materials;
         size_t tris = 0, objBlocks = 0, failed = 0, trees = 0;
         std::map<std::string, size_t> missing;
         CellScene all;
@@ -1328,6 +1329,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             for (size_t mi = 0; mi < c.scene.models.size(); ++mi)
                 for (const auto& sh : c.scene.models[mi].shapes) {
                     tris += sh.indices.size() / 3;
+                    if (id.kind == ExteriorKind::LodObjects && argc > 6 && std::string(argv[6]) == "alfa")
+                        ++materials[sh.diffuse + " recorte=" + std::to_string(sh.alphaTest ? int(sh.alphaRef) : -1)];
                     if (c.scene.modelKeys[mi] == "arboles lejanos") trees += sh.indices.size() / 12;
                     if (id.kind == ExteriorKind::LodTerrain)
                         for (size_t k = 2; k < sh.positions.size(); k += 3) { zSum += sh.positions[k]; ++zN; }
@@ -1365,6 +1368,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                         again);
             return n > 0 && again == n ? 0 : 1;
         }
+        for (const auto& m : materials) std::printf("%zu formas %s\n", m.second, m.first.c_str());
         if (cmd == "lodcheck") return 0;
         exteriorDaylight(all);
         std::vector<Image> imgs(all.textures.size());

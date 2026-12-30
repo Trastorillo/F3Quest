@@ -691,6 +691,8 @@ void CombatWorld::restWorld(const Combatant& c, std::vector<NifXform>& world) {
 bool CombatWorld::actorPose(const CellScene* scene, int placement, std::vector<NifXform>& world) {
     Combatant* cp = byPlacement(scene, placement);
     if (!cp || !cp->driven) return false;
+    // Mientras usa un mueble manda su animación, incluso al terminar de mezclar la marcha.
+    if (query && cp->state != Combatant::kDead && cp->state != Combatant::kDown && query->gettingUp(cp->ref)) return false;
     Combatant& c = *cp;
     CellScene* scene_ = c.scene;
     const Placement& p = scene_->placements[size_t(placement)];
@@ -1486,6 +1488,7 @@ bool CombatWorld::equipPlayerWeapon(uint32_t weap) {
     if (playerWeapon_.formId == weap) return true;
     if (playerWeapon_.usesAmmo()) clips_[playerWeapon_.formId] = clip_;
     playerWeapon_ = w;
+    holdThrow_ = false, gripN_ = 0, swingAge_ = 1;
     wantWeaponFx(w);
     wantCasing(w);
     clip_ = w.usesAmmo() ? std::min(w.clipSize, playerAmmoCount()) : 0;

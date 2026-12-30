@@ -109,6 +109,30 @@ int main(int argc, char** argv) {
         auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "bien" : "MAL ", what); bad += !ok; };
         const std::string file = std::string(argv[2]) + "/ajustes.txt";
         GameOptions o, back;
+        {
+            GameOptions g;
+            check(!g.rescueFlight && changeOption(g, OptionsPage::kFlight, 0, 1) && g.rescueFlight, "vuelo opcional");
+            resetOptions(g, OptionsPage::kFlight);
+            check(!g.rescueFlight, "vuelo apagado al restablecer");
+            FlyState flight;
+            float at[3] = {}, vel[3] = {};
+            auto walk = [](float* p, float, float, float& vz, float t) {
+                p[2] = std::max(0.f, p[2] + (vz - CollisionWorld::kGravity*t)*t);
+                return p[2] == 0;
+            };
+            auto step = [&](bool up, bool down) { return flyStep(flight, at, vel, up, down, 1.f/72, walk); };
+            check(!step(false, true), "A en tierra no despega");
+            for (int i=0; i<72; ++i) step(true, false);
+            check(at[2] > 150 && flight.flying, "B sube");
+            for (int i=0; i<180; ++i) step(false, true);
+            check(at[2] == 0 && !flight.flying, "A baja y aterriza");
+            const float look[2] = {0, 1}, aim[3] = {0, 0, -1};
+            for (float y : {0.f, -500.f, 260.f, 1200.f}) {
+                float v[3] = {0, y, -550};
+                grenadeVelocity(v, look, aim, 900);
+                check(v[1] > 550 && v[2] > 180 && std::hypot(v[1],v[2]) < 901, "granada con arco hacia delante");
+            }
+        }
         check(o.refreshRate() == 72, "de fábrica, la pantalla a 72 Hz");
         check(!back.load(file + ".no") && back.difficulty == 2, "sin fichero, los de fábrica");
         check(o.volumeGain(GameOptions::kMusic) == 1 && o.brightnessGain() == 1 && o.turnGain() == 1 && o.damageToPlayer() == 1,

@@ -13,6 +13,7 @@ struct GameOptions {
     // Los de fábrica, los de FalloutPrefs.ini del original (subtítulos generales aparte: allí vienen quitados)
     int difficulty = 2;  // 0 muy fácil ... 4 muy difícil
     bool saveOnRest = true, saveOnWait = true, saveOnTravel = true;
+    bool rescueFlight = false;  // solo vuelo, sin permisos de Port Dev
     bool solidNpcs = true;                    // peleando no atraviesan paredes ni muebles (CombatWorld::preciseMoves)
     float brightness = 0.5f, hudOpacity = 1;  // 0 a 1; el brillo, 0,5 es sin tocar
     int hudColor = 0, pipColor = 0;           // kColors
@@ -77,7 +78,7 @@ struct OptionRow {
     bool less = true, more = true;            // qué flechas se ven
 };
 
-enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kVats, kCount };
+enum class OptionsPage { kGameplay, kDisplay, kAudio, kControls, kVats, kFlight, kCount };
 const char* optionsPageName(OptionsPage p);
 std::vector<OptionRow> optionRows(const GameOptions& o, OptionsPage p);
 // Mueve la fila un paso (dir -1 o 1). true: ha cambiado

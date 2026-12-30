@@ -423,15 +423,15 @@ const char* surfaceFolder(Surface s) {
     return size_t(s) < sizeof(names) / sizeof(names[0]) ? names[size_t(s)] : "conc_solid";
 }
 
-bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, float dt, const WalkFn& walk) {
+bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, bool down, float dt, const WalkFn& walk) {
     if (!s.flying) {
         if (!up) return false;
         s.flying = true, s.vz = 0;
     }
     if (dt <= 0) return true;
-    const float target = up ? FlyState::kRise : vel[2];
+    const float target = down ? -FlyState::kRise : up ? FlyState::kRise : vel[2];
     s.vz += (target - s.vz) * std::min(1.0f, 5.0f * dt);
-    if (!up && std::fabs(vel[2]) < 1 && std::fabs(s.vz) < 3) s.vz = 0;
+    if (!up && !down && std::fabs(vel[2]) < 1 && std::fabs(s.vz) < 3) s.vz = 0;
     float vz = s.vz + CollisionWorld::kGravity * dt;  // la que quita walk, que es la de caer
     if (vz == 0) vz = 0.01f;                          // 0 es estar de pie
     const float before = pos[2];
@@ -727,11 +727,11 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
 void placeActorsOnGround(CellScene& scene, CollisionWorld& cw) {
     for (Placement& p : scene.placements) {
         if (!p.actor || p.anchored) continue;
-        float g;
-        if (cw.groundHeight(p.m[12], p.m[13], p.m[14] + 40.0f, p.m[14] - 300.0f, g)) {
-            p.center[2] += g - p.m[14];
-            p.m[14] = g;
-        }
+        const float g = actorFloor(p.m + 12, false, 40, 300, [&cw](float x, float y, float top, float bottom, float& z) {
+            return cw.groundHeight(x, y, top, bottom, z);
+        });
+        p.center[2] += g - p.m[14];
+        p.m[14] = g;
     }
     cw.setActors(scene);
 }

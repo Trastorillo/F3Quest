@@ -120,6 +120,45 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
 int armasPosesCommand(int argc, char** argv, const EsmFile& esm, const GameData& gd);  // f3armas.cpp
 
 int combatCommand(const std::string& cmd, int argc, char** argv) {
+    if (cmd == "escorpiones") {
+        if (argc < 3) return 2;
+        EsmFile esm;
+        GameData gd;
+        if (!openData(argv[2], esm, gd)) return 1;
+        int bad = 0;
+        for (const char* scorpion : {"CrRadscorpion1Small", "CrRadscorpion2Large"}) {
+            for (bool scripted : {false, true}) {
+                CellScene sc;
+                CombatWorld w(esm, gd);
+                for (const char* name : {scorpion, "Raider3RifleHM"}) {
+                    const Record* base = esm.byEditorId(name);
+                    if (!base) return 1;
+                    Placement p{};
+                    p.actor = true;
+                    p.baseId = base->formId;
+                    p.refId = 0xff001000u + uint32_t(sc.placements.size());
+                    p.m[0] = p.m[5] = p.m[10] = p.m[15] = 1;
+                    p.m[13] = sc.placements.empty() ? 0.f : 160.f;
+                    sc.placements.push_back(p);
+                }
+                w.setScene(&sc, nullptr);
+                PlayerCombatInput input{};
+                input.feet[1] = input.eye[1] = 1500;
+                input.eye[2] = 110;
+                w.playerInput(input);
+                if (w.combatants().size() != 2) return 1;
+                const auto& a = w.combatants()[0];
+                const uint32_t raider = sc.placements[1].refId;
+                if (scripted) w.startCombat(a.ref, kHookPlayerRef);
+                for (int i = 0; i < 60 && w.combatTarget(a.ref) != raider; ++i) w.tick(1.f / 30);
+                const bool ok = w.combatTarget(a.ref) == (scripted ? kHookPlayerRef : raider);
+                std::printf("%s %s agr=%d reaccion=%d objetivo=%08X %s\n", scorpion, scripted ? "guion" : "libre",
+                            a.aggression, w.reaction(a, raider), w.combatTarget(a.ref), ok ? "bien" : "MAL");
+                bad += !ok;
+            }
+        }
+        return bad ? 1 : 0;
+    }
     if (cmd != "armas" && cmd != "combate" && cmd != "capas" && cmd != "sigilo" && cmd != "cabeza" && cmd != "andar") return -1;
     if (cmd == "cabeza") {
         // f3info cabeza <Data>: piezas rígidas de la cabeza (boca, dientes, lengua, ojos), en números: giro de sus

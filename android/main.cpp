@@ -630,7 +630,7 @@ struct App {
     float talkHand[3] = {0, 0, 0};  // y dónde estaba la mano, desde los pies
     bool triggerUses = false;       // esta pulsación del gatillo derecho activa lo de delante; si no, dispara o pega
     bool fistShut[2] = {false, false};  // sin arma y con su gatillo apretado: puño cerrado
-    bool useLatched = false, aDown = false;
+    bool useLatched = false, aDown = false, descending = false;
     bool useTaken = false;  // esta pulsación ya ha saltado un vídeo o elegido en un menú: no activa hasta soltarla
     int aimedDoor = -1;
     const f3::OrigamiSpot* aimedOrigami = nullptr;  // figura que se tiene delante: A lee su nota
@@ -2416,15 +2416,16 @@ bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
 
 // La mochila de Port Dev (f3::flyStep). Devuelve true si vuela, y entonces ya se ha movido
 bool flyMove(App& app, float body[3], float dx, float dy, float dt) {
-    if (!app.jetpack) return app.fly = {}, false;
+    if (!app.jetpack && !app.options.rescueFlight) return app.fly = {}, false;
+    if (dt <= 0) return app.fly.flying;
     float vel[3] = {2 * dx / dt, 2 * dy / dt, 0};  // para cruzar la zona, el doble de deprisa
     if (!app.fly.flying) vel[0] /= 2, vel[1] /= 2;
     else if (std::fabs(app.headPitch) > 0.25f) {
         const float speed = std::hypot(vel[0], vel[1]), c = std::cos(app.headPitch);
         vel[0] *= c, vel[1] *= c, vel[2] = speed * std::sin(app.headPitch);
     }
-    const bool outside = app.exterior.active(), up = app.jumpHeld && !menuInFront(app) && !app.game.movementLocked();
-    if (!f3::flyStep(app.fly, body, vel, up, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
+    const bool outside = app.exterior.active(), free = !menuInFront(app) && !app.game.movementLocked();
+    if (!f3::flyStep(app.fly, body, vel, free && app.jumpHeld, free && app.descending, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
             return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
         })) return false;
     app.velZ = 0;
@@ -2719,7 +2720,12 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     if (trigger && !app.triggerDown) app.triggerUses = triggerIsForUse(app);
     const bool talk = talkWithTap(app, trigger && !app.triggerMarks, trigger && !app.triggerDown);
     app.triggerDown = trigger;
-    const bool aHeld = use.isActive && use.currentState;
+    // Reservar la pulsación completa para el descenso: al aterrizar no activa una puerta ni recoge objetos.
+    const bool rawA = use.isActive && use.currentState;
+    if (!rawA) app.descending = false;
+    else if (!app.aDown && app.fly.flying && (app.jetpack || app.options.rescueFlight) &&
+             !menuInFront(app) && !app.game.movementLocked()) app.descending = true;
+    const bool aHeld = rawA && !app.descending;
     const bool aPressed = aHeld && !app.aDown;
     app.aDown = aHeld;
     bool usePressed = aHeld || (trigger && !app.triggerMarks);
@@ -2916,7 +2922,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.player[2] = body[2] = ground;
                 app.exteriorSnap = false;
             }
-            if (!app.jetpack) jump(app);
+            if (!app.jetpack && !app.options.rescueFlight) jump(app);
             if (flyMove(app, body, dx, dy, dt)) {
             } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
             else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
@@ -2929,7 +2935,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Sentado: no se mueve ni cae
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        if (!app.jetpack) jump(app);
+        if (!app.jetpack && !app.options.rescueFlight) jump(app);
         if (flyMove(app, body, dx, dy, dt)) {
         } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
         else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
@@ -3486,7 +3492,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         std::memcpy(in.seatPos, app.cine.pos, sizeof(in.seatPos));
         in.seatYaw = -app.cine.yaw;
     }
-    in.air = app.jetpack && app.fly.flying && !app.sittingDown && !app.cine.on;  // las piernas cuelgan
+    in.air = (app.jetpack || app.options.rescueFlight) && app.fly.flying && !app.sittingDown && !app.cine.on;  // las piernas cuelgan
     // En el aire o nadando no hay suelo que buscar; si no, cada pie en el suyo
     if (app.onGround && !app.swim.swimming)
         in.ground = [&app](float x, float y, float top, float bottom, float& z) {

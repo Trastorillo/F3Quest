@@ -228,7 +228,37 @@ void CombatWorld::dropMine() {
 
 // ------------------------------------------------------------------ granadas
 
+void grenadeVelocity(float v[3], const float look[2], const float aim[3], float maxSpeed) {
+    // Con el puño quieto o al frenar al soltar, usar la mirada. El modelo no tiene cañón fiable.
+    const float gaze = std::hypot(look[0], look[1]);
+    const bool vr = gaze > 0.1f;
+    const float horizontal = std::hypot(v[0], v[1]);
+    if (vr) {
+        const float forward = (v[0]*look[0] + v[1]*look[1]) / gaze;
+        if (horizontal < 200 || forward < 0.15f * horizontal) {
+            v[0] = 720 * look[0] / gaze;
+            v[1] = 720 * look[1] / gaze;
+        } else {
+            const float scale = std::max(1.0f, 600.0f / horizontal);
+            v[0] *= scale;
+            v[1] *= scale;
+        }
+        // Un arco mínimo incluso si la muñeca ya bajaba al soltar el gatillo.
+        v[2] = std::clamp(v[2], 320.0f, 0.95f * std::hypot(v[0], v[1]));
+    } else if (len3(v) < 250) {
+        for (int k = 0; k < 3; ++k) v[k] = aim[k] * 650;
+        v[2] += 180;
+    }
+    const float speed = len3(v);
+    if (speed > maxSpeed)
+        for (int k = 0; k < 3; ++k) v[k] *= maxSpeed / speed;
+}
+
 void CombatWorld::playerThrow(float dt) {
+    if (!input_.weaponPose || input_.triggerBlocked) {
+        gripN_ = 0, holdThrow_ = false, swingAge_ = 1;
+        return;
+    }
     // Historial de la empuñadura para la velocidad de la mano
     for (int i = 3; i > 0; --i) {
         std::memcpy(gripHist_[i], gripHist_[i - 1], sizeof(gripHist_[i]));
@@ -240,25 +270,26 @@ void CombatWorld::playerThrow(float dt) {
     const WeaponStats& w = playerWeapon_;
     const bool pressed = input_.trigger > 0.55f && !input_.triggerBlocked && input_.weaponPose;
     const int have = actors ? actors->itemCount(kHookPlayerRef, w.formId) : ownThrown_;
-    if (pressed && !holdThrow_ && have != 0 && shotCd_ <= 0) holdThrow_ = true;
-    if (pressed || !holdThrow_) return;
-    // Al soltar el gatillo sale con la velocidad de la mano
-    holdThrow_ = false;
-    shotCd_ = 0.6f;
+    if (pressed && !holdThrow_ && have != 0 && shotCd_ <= 0) holdThrow_ = true, swingAge_ = 1;
+    if (!holdThrow_) return;
     float v[3] = {0, 0, 0};
     float span = 0;
     for (int i = 0; i + 1 < gripN_; ++i) span += gripDt_[i];
     if (gripN_ >= 2 && span > 1e-3f)
         for (int k = 0; k < 3; ++k) v[k] = (gripHist_[0][k] - gripHist_[gripN_ - 1][k]) / span * 1.6f;
-    float sp = len3(v);
-    if (sp < 250) {  // sin gesto (f3info o la mano quieta): hacia donde apunta, un poco hacia arriba
-        for (int k = 0; k < 3; ++k) v[k] = input_.aim[k] * 650;
-        v[2] += 180;
-        sp = len3(v);
+    // Conservar el impulso hacia delante durante los últimos 120 ms del gesto.
+    swingAge_ += dt;
+    auto forward = [&](const float* u) { return u[0]*input_.look[0] + u[1]*input_.look[1]; };
+    if (forward(v) > 200 && (swingAge_ > 0.12f || forward(v) > forward(swingVelocity_))) {
+        std::memcpy(swingVelocity_, v, sizeof v);
+        swingAge_ = 0;
     }
-    const float most = std::max(600.0f, w.projectile.speed * 1.5f);
-    if (sp > most)
-        for (float& c : v) c *= most / sp;
+    if (pressed) return;
+    holdThrow_ = false;
+    if (have == 0) return;
+    shotCd_ = 0.6f;
+    if (swingAge_ <= 0.12f) std::memcpy(v, swingVelocity_, sizeof v);
+    grenadeVelocity(v, input_.look, input_.aim, std::max(750.0f, w.projectile.speed * 1.5f));
     Projectile p;
     std::memcpy(p.pos, input_.weaponPose ? input_.grip : input_.eye, sizeof(p.pos));
     std::memcpy(p.vel, v, sizeof(p.vel));

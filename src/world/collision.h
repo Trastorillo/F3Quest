@@ -42,14 +42,14 @@ using GroundFn = std::function<bool(float x, float y, float zTop, float zBottom,
 bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, float& velZ, float dt, const WalkFn& walk,
               const GroundFn& ground);
 
-// Volar (la mochila de Port Dev). up: el botón de subir; al soltarlo se queda en el aire. vel: lo pedido, en unidades por segundo; hacia
+// Vuelo de emergencia y Port Dev. B sube, A baja en el aire; al soltarlo se queda en el aire. vel: lo pedido, en unidades por segundo; hacia
 // abajo o arriba, si se mira hacia allí andando. Choca como andando, y al tocar el suelo se acaba. false: no vuela, y pos no se toca
 struct FlyState {
     static constexpr float kRise = 240;
     bool flying = false;
     float vz = 0;
 };
-bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, float dt, const WalkFn& walk);
+bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, bool down, float dt, const WalkFn& walk);
 
 // Triángulo del escenario que choca (mundo)
 struct CollisionTri {

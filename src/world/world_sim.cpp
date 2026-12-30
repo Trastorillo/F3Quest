@@ -436,17 +436,28 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         const uint32_t dice = uint32_t(std::rand());
         r.at = 0;
         // Sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
-        if (p.type != kWander && dice % 3 == 0) {
-            std::vector<uint32_t> free;
+        if (!a.creature && (p.type == kSandbox || (p.type == kEat && dice % 3 == 0))) {
+            std::vector<uint32_t> free, work;
             for (uint32_t f : hereRefs_) {
                 const RefState* o = ref(f);
                 if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius ||
-                    std::fabs(o->pos[2] - a.pos[2]) >= 200 || a.creature)
+                    std::fabs(o->pos[2] - a.pos[2]) >= 200)
                     continue;
+                const uint32_t owner = refOwner(f);
+                const bool mine = owner && (owner == a.base || owner == id);
+                if (owner && !mine) {
+                    const Record* rec = esm_.byFormId(owner);
+                    if (!rec || rec->type != fourcc("FACT") || factionRank(id, owner) < 0) continue;
+                }
+                if (!mine && dice % 3 != 0) continue;
                 SeatSpot s;  // las camas no: para dormir hay otro paquete
-                if (seatSpot(f, freePlace(f, id), s) && !s.bed() && reachable(a, f, s)) free.push_back(f);
+                if (!seatSpot(f, freePlace(f, id), s) || s.bed() || !reachable(a, f, s)) continue;
+                // En su zona de trabajo prefiere las marcas de pie que le pertenecen.
+                if (mine && p.type == kSandbox && s.type > 20) work.push_back(f);
+                else if (dice % 3 == 0) free.push_back(f);
             }
-            if (!free.empty()) {
+            if (!work.empty()) r.at = work[dice % work.size()];
+            else if (!free.empty()) {
                 r.at = free[dice / 3 % free.size()];
             }
         }

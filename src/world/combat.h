@@ -62,6 +62,9 @@ struct HeldWeapon {
 bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, std::string* why = nullptr);
 
 // Lo que hace el jugador en este fotograma (las gafas o la simulación de f3info)
+// Tiro de mano en VR. look es la dirección horizontal de la cabeza, aim el eje del arma.
+void grenadeVelocity(float velocity[3], const float look[2], const float aim[3], float maxSpeed);
+
 struct PlayerCombatInput {
     float feet[3] = {0, 0, 0};
     float eye[3] = {0, 0, 0};
@@ -1040,6 +1043,7 @@ private:
     bool explosiveHit_ = false;            // el daño que se aplica ahora viene de una explosión
     bool holdThrow_ = false;
     float gripHist_[4][3] = {};
+    float swingVelocity_[3] = {}, swingAge_ = 1;
     float gripDt_[4] = {};
     int gripN_ = 0;
     int ownThrown_ = -1;  // granadas o minas propias sin ActorHooks (f3info): -1 sin límite

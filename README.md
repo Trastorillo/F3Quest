@@ -24,6 +24,13 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 2.7
+
+- Las granadas conservan el impulso al soltar el gatillo y salen con un arco hacia delante aunque la mano ya esté bajando.
+- Los personajes buscan el suelo más próximo a sus pies al aparecer y mantienen la animación del asiento. Gob usa sus puestos de barra tras la escena de la radio.
+- Los objetos lejanos del atlas de edificios, incluidas las torres eléctricas, usan la transparencia de la textura.
+- Para salir de un atasco, activa **Settings > Emergency Flight**, sube con **B** y baja con **A**. Desactiva el vuelo al aterrizar.
+
 ## Estado de la versión 2.6.6
 
 - Rivet City: los comerciantes que se iban a dormir y volvían con el jugador delante podían quedarse invisibles. Ahora vuelven a verse. También se suben bien las escaleras del portaaviones.
@@ -139,6 +146,9 @@ Si aparece **LIVE REPORT**, puedes invitar al autor a observar un fallo. Al conf
   viento, los grillos y demás sonidos de la región y la música de explorar. Sale por AAudio.
 
 ## Controles
+
+- **Granadas**. Equipa una granada, mantén pulsado el gatillo derecho y suéltalo al mover la mano hacia delante. Si sueltas tarde, el juego conserva el impulso reciente del gesto.
+- **Vuelo de emergencia**. Si te quedas atascado, activa **Settings > Emergency Flight > Fly (B up, A down)**. Mantén **B** para subir y **A** para bajar. Suelta ambos para mantener la altura. Aterriza antes de desactivarlo. La opción queda guardada. Los mismos botones funcionan en el vuelo de desarrollador.
 
 Casi como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
 los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha es más cómodo). Lo que aún no existe en el port queda reservado.
