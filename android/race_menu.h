@@ -18,6 +18,7 @@
 #include <memory>
 
 #include "world/hooks.h"
+#include "world/menu_pointer.h"
 
 namespace f3 {
 class EsmFile;
@@ -50,10 +51,15 @@ public:
     void update(float dt, const XrPosef& head, const RaceMenuInput& in);
     // eyeVp: proyección · vista del ojo en el espacio STAGE
     void draw(const float eyeVp[16]);
+    // Con un puntero (world/menu_pointer.h)
+    bool pointPanel(f3::MenuPointer::Panel& p) const;
+    void point(const f3::MenuPointer::Out& o);
     void setMenus(float size, float distance) { size_ = size, distance_ = distance; }  // menú Ajustes
 
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
+    void panelModel(float m[16]) const;
     float size_ = 1, distance_ = 1;
+    mutable float model_[16] = {};
 };

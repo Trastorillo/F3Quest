@@ -15,6 +15,7 @@
 
 #include "world/front_paint.h"
 #include "world/menu_place.h"
+#include "world/menu_pointer.h"
 
 namespace f3 { class CharacterSystem; class GameData; class PauseView; class PipboyView; }
 
@@ -47,6 +48,9 @@ struct PipBoy {
     bool acceptLatched = false, prevLatched = false, nextLatched = false;
     double pauseSince = -1;  // el botón de menú, como moreSince
     uint32_t drawnRevision = 0;
+    // Lo que se puede señalar en cada panel, de lo que se ve; y desde qué revisión vale otra pulsación
+    f3::MenuHits textHits, viewHits, frontHits;
+    uint32_t frontRevision = 0, pointWait = 0;
     // Páginas del Pip-Boy pintadas con los menús del juego (src/world/pipboy_view.h), en otro hilo. Si la copia del
     // jugador no los trae, se queda el panel de texto.
     std::shared_ptr<f3::GameData> data;
@@ -115,6 +119,9 @@ void pipboyInitGl(PipBoy& pb);
 void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTime, double now, const PipInfo& info);
 // Hay un menú del personaje abierto: main.cpp no debe usar el stick derecho, A ni el gatillo derecho para el juego
 bool pipboyCapturesInput(const PipBoy& pb);
+// Con un puntero (world/menu_pointer.h): el panel que se ve, y lo que ha hecho en él
+bool pipboyPointPanel(const PipBoy& pb, f3::MenuPointer::Panel& p);
+void pipboyPoint(PipBoy& pb, const f3::MenuPointer::Out& o);
 // Cada fotograma, antes de pipboyFollow: pose de la cabeza (vista -> STAGE, en columnas)
 void pipboySetHead(PipBoy& pb, const float headStage[16]);
 // viewProj: proyección · vista del ojo, en el espacio STAGE (sin el paso del mundo del juego)

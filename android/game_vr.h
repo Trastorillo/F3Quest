@@ -14,6 +14,7 @@
 
 #include "world/furniture.h"
 #include "world/hooks.h"
+#include "world/menu_pointer.h"
 #include "world/savegame.h"
 
 namespace f3 {
@@ -102,6 +103,9 @@ public:
     bool textPose(XrPosef& pose) const;  // con los menús quietos, desde dónde se ponen los demás textos. false: desde la cabeza
     void setHud(const float rgb[3], float opacity, bool dialogueSubs, bool generalSubs, float subtitleY);
 
+    // Con un puntero (world/menu_pointer.h): el menú o el teclado que hay delante, y lo que ha hecho en él
+    bool pointPanel(f3::MenuPointer::Panel& p) const;
+    void point(const f3::MenuPointer::Out& o);
     bool menuOpen() const;       // hay que elegir: el gatillo y A no abren puertas
     void standUp();              // el jugador se levanta del mueble (el stick, empujado un rato)
     bool movementLocked() const; // DisablePlayerControls mientras duran CG00 y CG01: el stick no anda

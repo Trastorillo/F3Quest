@@ -20,6 +20,7 @@ public:
     bool ready() { return doc_.lineHeight(kFont) > 0 && doc_.lineHeight(kSmall) > 0; }  // false: le faltan las letras
     // Lienzo RGBA, fila 0 arriba. rgb: color de los menús. Devuelve las filas a la vista, para las pruebas
     int render(const MenuScreen& m, const float rgb[3], std::vector<uint8_t>& out);
+    const MenuHits& hits() const { return hits_; }  // las zonas de lo último pintado
 
 private:
     static constexpr int kFont = 4, kSmall = 2;  // la grande y la normal, las dos sin brillo alrededor: se leen mejor
@@ -27,6 +28,8 @@ private:
     std::string fit(int font, std::string s, float width);  // cortado con puntos si no cabe
     std::vector<std::string> wrap(int font, const std::string& s, float width);
     MenuDoc doc_;
+    MenuHits hits_;
+    KeptScroll kept_;
 };
 
 }  // namespace f3

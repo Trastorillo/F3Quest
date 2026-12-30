@@ -230,6 +230,42 @@ void CompassView::foeBox(float out[4]) {
     out[0] = x - kFoeW * k / 2, out[1] = y - kFoeH * k / 2, out[2] = kFoeW * k, out[3] = kFoeH * k;
 }
 
+void CompassView::healthBox(float out[4]) {
+    out[0] = kHpX, out[1] = kHpY, out[2] = kHpMeterX + float(kHpTicks) * 8 - kHpX, out[3] = kTickH;
+}
+
+bool HandHealth::place(const float elbow[3], const float wrist[3], const float eye[3], float dt, float out[16]) {
+    float f[3], to[3], l = 0;
+    for (int i = 0; i < 3; ++i) f[i] = wrist[i] - elbow[i], l += f[i] * f[i];
+    l = std::sqrt(l);
+    // Encima de la mano; con los dedos hacia arriba, por encima de ellos
+    float at[3];
+    for (int i = 0; i < 3; ++i) at[i] = wrist[i] + (l > 1e-4f ? f[i] / l * 0.08f : 0);
+    at[1] += 0.075f + 0.06f * std::max(l > 1e-4f ? f[1] / l : 0.0f, 0.0f);
+    const float k = on_ ? 1 - std::exp(-std::max(dt, 0.0f) * 22) : 1;
+    float jump = 0;
+    for (int i = 0; i < 3; ++i) jump += (at[i] - at_[i]) * (at[i] - at_[i]);
+    for (int i = 0; i < 3; ++i) at_[i] += (at[i] - at_[i]) * (jump > 0.09f ? 1 : k);
+    on_ = true;
+    l = 0;
+    for (int i = 0; i < 3; ++i) to[i] = eye[i] - at_[i], l += to[i] * to[i];
+    l = std::sqrt(l);
+    const float flat = std::hypot(to[0], to[2]);
+    if (l < 0.14f || flat < 0.03f) return false;
+    // Nunca de lado: su horizontal es la del suelo
+    const float z[3] = {to[0] / l, to[1] / l, to[2] / l}, x[3] = {to[2] / flat, 0, -to[0] / flat};
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    float b[4];
+    CompassView::healthBox(b);
+    const float s = kWide / b[2], cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = x[i] * s, out[4 + i] = -y[i] * s, out[8 + i] = z[i];
+        out[12 + i] = at_[i] - x[i] * s * cx + y[i] * s * cy;
+    }
+    out[3] = out[7] = out[11] = 0, out[15] = 1;
+    return true;
+}
+
 void CompassView::put(std::vector<CompassQuad>& out, const Piece& p, float x, float y, float w, float h) const {
     const float W = float(atlas_.width), H = float(atlas_.height);
     if (p.w > 0) out.push_back({x, y, w, h, float(p.x) / W, float(p.y) / H, float(p.x + p.w) / W, float(p.y + p.h) / H});
@@ -264,8 +300,10 @@ void CompassView::build(const CompassInfo& c, const float me[3], float yaw, std:
             add(out, icon_[kind], icon_[kind].x + at + (kind == CompassMark::kActor ? 2.0f : 0.0f), alpha, m.hostile);
         }
     if (c.health >= 0) {
+        const size_t first = out.size();
         put(out, hp_, kHpX, kHpY + (kTickH - float(hp_.h)) / 2, float(hp_.w), float(hp_.h));
         meter(out, kHpMeterX, kHpY, 1, kHpTicks, c.health);
+        for (size_t i = first; i < out.size(); ++i) out[i].hand = true;
     }
     if (c.foe) {
         const size_t firstFoe = out.size();

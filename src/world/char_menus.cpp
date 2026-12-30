@@ -294,6 +294,7 @@ MenuScreen CharacterMenus::screen() const {
             if (k == sel_) s.selected = int(i);
             ++k;
         }
+    s.pointing = pointing_, s.scroll = dragged_;
     return s;
 }
 

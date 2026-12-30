@@ -108,6 +108,7 @@ PipState CharacterMenus::pipState() const {
     const Row* row = sel_ >= 0 && size_t(sel_) < rows.size() ? &rows[size_t(sel_)] : nullptr;
     const int sub = subtab_[tab_];
     o.tab = tab_, o.sub = sub, o.selected = sel_;
+    o.pointing = pointing_, o.dragged = dragged_;
     o.reading = reading_, o.scroll = reading_ ? scroll_ : 0;
     for (const MenuLine& l : scr.lines) {
         if (!l.selectable) continue;
@@ -309,7 +310,7 @@ PipState CharacterMenus::pipState() const {
                 continue;
             }
             q.kind = d.kind == 4 ? PipDot::kQuest : d.kind == 5 ? PipDot::kDoor : d.kind == 6 ? PipDot::kMarker : d.kind == 7 ? PipDot::kFriend : d.known ? PipDot::kPlace : PipDot::kHidden;
-            q.type = d.type, q.name = d.name;
+            q.type = d.type, q.name = d.name, q.row = d.row;
             o.dots.push_back(std::move(q));
         }
         float at[3];

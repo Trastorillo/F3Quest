@@ -134,6 +134,28 @@ void holsters() {
     check(!s.press(1).change, "con un menú delante, nada");
     s.in.enabled = true, s.in.holsters = false;
     check(!s.press(1).change, "con la opción quitada, nada");
+    // Sin mandos: el gesto la saca y la guarda sin llevar la mano al cuerpo
+    {
+        Sim q;
+        const auto gesture = [&](bool draw) { q.in.draw = draw, q.in.stow = !draw; const VrHandsOutput did = q.step(); q.in.draw = q.in.stow = false; q.step(); return did; };
+        q.in.weapon = kPistol, q.step();
+        check(gesture(false).change && !q.in.weapon && q.h.slot(VrHands::kRightHip) == kPistol, "el gesto de guardar la deja en la cadera");
+        check(!gesture(false).change, "sin arma, no hace nada");
+        check(gesture(true).equip == kPistol && !q.h.slot(VrHands::kRightHip), "el de sacar, de vuelta a la mano");
+        check(!gesture(true).change, "con ella ya en la mano, nada");
+        q.in.weapon = kRifle, q.in.weaponLong = true, q.step();
+        gesture(false);
+        check(gesture(true).equip == kRifle, "saca la última que tuvo");
+        gesture(false), q.bag.erase(kRifle), q.step();
+        check(gesture(true).equip == kPistol, "y si ya no la lleva, otra de las del cuerpo");
+        q.in.locked = true;
+        check(!gesture(false).change && q.in.weapon == kPistol, "la que no se puede quitar no se guarda");
+        q.in.locked = false, gesture(false), q.in.hand[1].busy = true;
+        check(!gesture(true).change, "con otra cosa en la mano no se saca");
+        Sim none;
+        none.in.draw = true;
+        check(!none.step().change, "sin armas, nada");
+    }
     // Con todos los sitios llenos
     {
         constexpr uint32_t kGrenade = 0x12, kNew = 0x13;

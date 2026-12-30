@@ -64,27 +64,24 @@ void HandInput::init(XrInstance instance, XrSystemId system, XrSession session) 
 
 void HandInput::createActions(XrInstance instance, XrActionSet set) {
     if (!extThumb_) return;
-    static const char* const kName[5] = {"izquierda", "derecha", "adelante", "atras", "toque"};
-    static const char* const kLabel[5] = {"Swipe left", "Swipe right", "Swipe forward", "Swipe backward", "Thumb tap"};
-    static const char* const kPath[5] = {"swipe_left_meta", "swipe_right_meta", "swipe_forward_meta", "swipe_backward_meta", "tap_thumb_meta"};
     std::vector<XrActionSuggestedBinding> b;
-    for (int h = 0; h < 2; ++h)
-        for (int i = 0; i < 5; ++i) {
-            XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};
-            ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
-            std::strcpy(ac.actionName, (std::string(h ? "pulgar_der_" : "pulgar_izq_") + kName[i]).c_str());
-            std::strcpy(ac.localizedActionName, (std::string(h ? "Right thumb: " : "Left thumb: ") + kLabel[i]).c_str());
-            if (XR_FAILED(xrCreateAction(set, &ac, &thumb_[h][i]))) { thumb_[h][i] = XR_NULL_HANDLE; continue; }
-            XrPath p;
-            xrStringToPath(instance, (std::string(h ? "/user/hand/right/input/" : "/user/hand/left/input/") + kPath[i] + "/click").c_str(), &p);
-            b.push_back({thumb_[h][i], p});
-        }
+    for (int h = 0; h < 2; ++h) {
+        XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};
+        ac.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+        std::strcpy(ac.actionName, h ? "pulgar_der_toque" : "pulgar_izq_toque");
+        std::strcpy(ac.localizedActionName, h ? "Right thumb: Thumb tap" : "Left thumb: Thumb tap");
+        XrAction tap;
+        if (XR_FAILED(xrCreateAction(set, &ac, &tap))) continue;
+        XrPath p;
+        xrStringToPath(instance, h ? "/user/hand/right/input/tap_thumb_meta/click" : "/user/hand/left/input/tap_thumb_meta/click", &p);
+        b.push_back({tap, p});
+    }
     XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     xrStringToPath(instance, "/interaction_profiles/ext/hand_interaction_ext", &sb.interactionProfile);
     sb.suggestedBindings = b.data();
     sb.countSuggestedBindings = uint32_t(b.size());
     if (const XrResult r = xrSuggestInteractionProfileBindings(instance, &sb); XR_FAILED(r)) {
-        LOGE("manos: sin gestos del pulgar (%d)", int(r));
+        LOGE("manos: el sistema no acepta jugar con las manos (%d)", int(r));
         extThumb_ = false;
     }
 }
@@ -92,6 +89,7 @@ void HandInput::createActions(XrInstance instance, XrActionSet set) {
 bool HandInput::update(XrSession session, const HandInputFrame& f) {
     if (!locateJoints_) return false;
     f3::HandGesturesInput in;
+    ray_ = false;
     bool seen = false, menuPressed = false;
     for (int h = 0; h < 2; ++h) {
         held_[h] += f.dt;
@@ -122,9 +120,16 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
             const XrQuaternionf& q = p.orientation;
             t.pos[j][0] = p.position.x, t.pos[j][1] = p.position.y, t.pos[j][2] = p.position.z;
             t.side[j][0] = 1 - 2 * (q.y * q.y + q.z * q.z), t.side[j][1] = 2 * (q.x * q.y + q.w * q.z), t.side[j][2] = 2 * (q.x * q.z - q.w * q.y);
+            t.radius[j] = joint[j].radius;
         }
         seen = true;
         if (!extAim_) continue;
+        if (h == 1 && (aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) && !(aim.status & XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB)) {
+            const XrQuaternionf& q = aim.aimPose.orientation;
+            from_[0] = aim.aimPose.position.x, from_[1] = aim.aimPose.position.y, from_[2] = aim.aimPose.position.z;
+            dir_[0] = -2 * (q.x * q.z + q.w * q.y), dir_[1] = -2 * (q.y * q.z - q.w * q.x), dir_[2] = -(1 - 2 * (q.x * q.x + q.y * q.y));
+            ray_ = true;
+        }
         in.systemGesture[h] = (aim.status & XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB) != 0;
         if (h == 0) menuPressed = (aim.status & XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB) != 0;
     }
@@ -149,29 +154,50 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
 
     in.dt = f.dt;
     std::memcpy(in.head, f.head, sizeof in.head);
+    std::memcpy(in.look, f.look, sizeof in.look);
     in.headYaw = f.headYaw;
-    in.menu = menu_ = f.menu, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed;
+    right_ = in.hand[1], std::memcpy(head_, f.head, sizeof head_), yaw_ = f.headYaw;
+    in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed;
     in.menuPressed = menuPressed && !menuWas_;
     menuWas_ = menuPressed;
-    for (int h = 0; h < 2 && extThumb_; ++h) {
-        bool now[5];
-        for (int i = 0; i < 5; ++i) {
-            XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
-            gi.action = thumb_[h][i];
-            XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
-            const bool down = thumb_[h][i] != XR_NULL_HANDLE && XR_SUCCEEDED(xrGetActionStateBoolean(session, &gi, &st)) && st.isActive && st.currentState;
-            now[i] = down && !thumbWas_[h][i];
-            thumbWas_[h][i] = down;
-        }
-        in.thumb[h] = {now[0], now[1], now[2], now[3], now[4]};
-    }
     for (int h = 0; h < 2; ++h) {
         if (f3::HandShape s; handShape(in.hand[h], s)) shape_[h] = s, held_[h] = 0;
         have_[h] = held_[h] < f3::HandGestures::kLost;
     }
     if (f.focused) out_ = gestures_.update(in);
     else gestures_.reset(), out_ = {};
+    if ((logTime_ += f.dt) > 30) {
+        logTime_ = 0;
+        auto& s = gestures_.stats;
+        LOGI("manos: pulgares apoyados %d y %d veces, toques %d y %d, recorrido %.0f y %.0f mm, hueco mínimo %.0f y %.0f mm", s.touches[0], s.touches[1], s.taps[0],
+             s.taps[1], s.reach[0] * 1000, s.reach[1] * 1000, s.gap[0] * 1000, s.gap[1] * 1000);
+        s = {};
+    }
     return on_ != was;
+}
+
+bool HandInput::ray(float from[3], float dir[3]) const {
+    if (!on_ || !right_.valid) return false;
+    const float* knuckle = right_.pos[f3::kIndex1];
+    if (ray_) {
+        std::memcpy(dir, dir_, sizeof dir_);
+    } else {
+        const float shoulder[3] = {head_[0] + 0.17f * std::cos(yaw_), head_[1] - 0.22f, head_[2] - 0.17f * std::sin(yaw_)};
+        for (int k = 0; k < 3; ++k) dir[k] = knuckle[k] - shoulder[k];
+    }
+    const float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (!(l > 1e-4f)) return false;
+    for (int k = 0; k < 3; ++k) dir[k] /= l, from[k] = ray_ ? from_[k] : knuckle[k];
+    return true;
+}
+
+bool HandInput::finger(float tip[3], float dir[3]) const {
+    if (!on_ || !right_.valid) return false;
+    float l = 0;
+    for (int k = 0; k < 3; ++k) tip[k] = right_.pos[f3::kIndexTip][k], dir[k] = tip[k] - right_.pos[f3::kIndex1][k], l += dir[k] * dir[k];
+    if (!(l > 1e-6f)) return false;
+    for (int k = 0; k < 3; ++k) dir[k] /= std::sqrt(l);
+    return true;
 }
 
 void HandInput::quit() {

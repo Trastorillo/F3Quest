@@ -14,6 +14,7 @@
 #include "data/dds.h"
 #include "world/game_options.h"
 #include "world/menu_font.h"
+#include "world/menu_pointer.h"
 
 namespace f3 {
 class GameData;
@@ -71,6 +72,8 @@ public:
     void setOverlay(bool on) { overlay_ = on; }
     // El menú entero encima de out (RGBA, del tamaño del lienzo)
     void draw(std::vector<uint8_t>& out);
+    // Dónde ha quedado en el último dibujo, recortado por su ventana (x0, y0, x1, y1 en el lienzo). false: no se ve
+    bool where(MenuTile* t, float out[4]);
     // Una textura del juego estirada a toda la pantalla / una línea de texto suelta con una de sus fuentes
     bool drawTexture(std::vector<uint8_t>& out, const std::string& path);
     void drawText(std::vector<uint8_t>& out, int font, float x, float y, const std::string& s);
@@ -102,6 +105,8 @@ private:
     bool console_ = false, overlay_ = false, transparent_ = false;
     uint32_t round_ = 1;
     bool memo_ = false;
+    struct Placed { float x, y; Clip clip; };
+    std::unordered_map<const MenuTile*, Placed> placed_;
     std::unordered_map<std::string, MenuTile*> byName_;  // solo mientras se dibuja
     struct Piece { std::string file; float u, v, w, h; };
     std::unordered_map<std::string, Piece> atlas_;  // por nombre de fichero, sin carpeta (InterfaceShared.tai)
@@ -125,6 +130,7 @@ public:
         std::vector<std::string> categories;
         int category = 0;
         std::vector<OptionRow> options;
+        int optionFirst = -1;            // la primera a la vista (-1: la de siempre)
         // En Ajustes, la fila Ajustes del menú principal
         int settingsItem = 0;
         int mainSelected() const { return page == Page::kMain ? selected : page == Page::kLoad ? loadItem : settingsItem; }
@@ -144,6 +150,7 @@ public:
     StartMenuView(const GameData& data, std::vector<std::string> slides) : doc_(data), slides_(std::move(slides)) {}
     bool load(std::string* error = nullptr) { return doc_.load("options\\start_menu.xml", error); }
     void render(const State& s, std::vector<uint8_t>& out);
+    const MenuHits& hits() const { return hits_; }  // las zonas de lo último pintado
     float fadeSeconds() { return doc_.number(doc_.find("StartMenu"), "explorefade"); }  // el fundido de sus listas
 
 private:
@@ -151,6 +158,8 @@ private:
     void list(const char* box, const std::vector<std::string>& items, int selected, int first, int rows, bool enabled);
     void options(const State& s);
     void confirm(const State& s);
+    void collect(const State& s);
+    MenuHits hits_;
     MenuDoc doc_;
     std::vector<std::string> slides_;
 };

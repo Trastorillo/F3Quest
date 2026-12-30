@@ -24,6 +24,7 @@
 #include "data/game_files.h"
 #include "data/nif.h"
 #include "preview.h"
+#include "hit_boxes.h"
 #include "world/fx.h"
 #include "world/halo.h"
 #include "audio/mixer.h"
@@ -388,6 +389,8 @@ int main(int argc, char** argv) {
             std::printf("%s: %.0f ms\n", name, 1000 * std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count());
             for (size_t i = 0; i < px.size(); ++i) if (i % 4 != 3) rgb.push_back(px[i]);
             writePng(out + "_" + name + ".png", MenuDoc::kW, MenuDoc::kH, rgb);
+            drawHits(rgb, MenuDoc::kW, MenuDoc::kH, view.hits());
+            writePng(out + "_zonas_" + name + ".png", MenuDoc::kW, MenuDoc::kH, rgb);
         };
         StartMenuView::State s;
         s.page = StartMenuView::Page::kLogo;
@@ -1714,6 +1717,7 @@ int correrCommand(int argc, char** argv);  // tools/f3correr.cpp
 int pipboyCommand(int argc, char** argv);  // tools/f3pipboy.cpp
 int dedosCommand(int argc, char** argv);  // tools/f3dedos.cpp
 int libresCommand(int argc, char** argv);  // tools/f3libres.cpp
+int punteroCommand(int argc, char** argv);  // tools/f3puntero.cpp
 int alturaCommand(int argc, char** argv);  // tools/f3altura.cpp
 int peloCommand(int argc, char** argv);  // tools/f3pelo.cpp
 int paintedCommand(int argc, char** argv);  // tools/f3pintado.cpp
@@ -1825,6 +1829,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "libres") { const int r = libresCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "puntero") { const int r = punteroCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dedos") { const int r = dedosCommand(argc, argv); return r == 2 ? usage() : r; }
 
     if (cmd == "nadan") { const int r = nadanCommand(argc, argv); return r == 2 ? usage() : r; }

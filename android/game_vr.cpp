@@ -240,7 +240,25 @@ struct GameVr::Impl : public f3::GameView {
         }
         menuDirty = true;
     }
+    // La opción elegida del menú del mundo
+    void choose() {
+        f3::GameWorld& w = *world;
+        // En un ordenador, el menú siguiente sale donde estaba este, y al volver a uno, en la opción en la que se dejó
+        const bool screen = w.menu().kind == f3::MessageBox::kTerminal;
+        if (screen) termAt[w.menu().id] = box.selected;
+        w.pressButton(box.selected);
+        if (screen && w.menuOpen() && w.menu().kind == f3::MessageBox::kTerminal) {
+            anchor.keep();
+            if (const auto at = termAt.find(w.menu().id); at != termAt.end()) box.selected = std::min(at->second, int(w.menu().buttons.size()) - 1);
+        } else {
+            termAt.clear();
+        }
+        nextScreen = screen && w.visiting() && w.menuOpen();
+        menuDirty = true;
+    }
+    f3::MenuHits keyHits;
     void drawName() {
+        keyHits = {};
         menuCanvas.fill(0, 0, kMenuW, kMenuH, kMenuPaper);
         menuCanvas.fill(0, 0, kMenuW, 3, kInk);
         menuCanvas.fill(0, kMenuH - 3, kMenuW, kMenuH, kInk);
@@ -253,6 +271,7 @@ struct GameVr::Impl : public f3::GameView {
                 if (metaName && keys()[r][c] == ' ') continue;
                 const bool sel = keyRow == r && keyCol == c;
                 const int x = 14 + c * cw, y = top + r * rh;
+                keyHits.add(float(x) / kMenuW, float(y) / menubox::kH, float(x + cw) / kMenuW, float(y + rh - 4) / menubox::kH, f3::MenuHit::kKey, r * 16 + c);
                 if (sel) menuCanvas.fill(x + 2, y, x + cw - 2, y + rh - 8, kInk);
                 const char k = keys()[r][c];
                 menuCanvas.text(x + cw / 2 - 6, y + 14, k == ' ' ? std::string("_") : std::string(1, k), sel ? kMenuPaper : kInk);
@@ -261,6 +280,7 @@ struct GameVr::Impl : public f3::GameView {
         for (int c = 0; c < 3; ++c) {
             const bool sel = keyRow == keyRows() && keyCol == c;
             const int x = 14 + c * ww;
+            keyHits.add(float(x) / kMenuW, float(y) / menubox::kH, float(x + ww) / kMenuW, float(y + rh - 4) / menubox::kH, f3::MenuHit::kKey, keyRows() * 16 + c);
             if (sel) menuCanvas.fill(x + 2, y, x + ww - 2, y + rh - 8, kInk);
             const std::string t = coding && c == 1 ? "CANCEL" : kWide[c];
             menuCanvas.text(x + ww / 2 - int(t.size()) * 6, y + 14, t, sel ? kMenuPaper : kInk);
@@ -858,20 +878,7 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
             s.box.page = std::clamp(s.box.page + p.page, 0, s.box.pages - 1);
             s.menuDirty = true;
         }
-        if (p.accept) {
-            // En un ordenador, el menú siguiente sale donde estaba este, y al volver a uno, en la opción en la que se dejó
-            const bool screen = w.menu().kind == f3::MessageBox::kTerminal;
-            if (screen) s.termAt[w.menu().id] = s.box.selected;
-            w.pressButton(s.box.selected);
-            if (screen && w.menuOpen() && w.menu().kind == f3::MessageBox::kTerminal) {
-                s.anchor.keep();
-                if (const auto at = s.termAt.find(w.menu().id); at != s.termAt.end()) s.box.selected = std::min(at->second, int(w.menu().buttons.size()) - 1);
-            } else {
-                s.termAt.clear();
-            }
-            s.nextScreen = screen && w.visiting() && w.menuOpen();
-            s.menuDirty = true;
-        }
+        if (p.accept) s.choose();
     }
     if (!w.menuOpen()) s.nextScreen = false;
     if (s.exitAsked && !w.menuOpen()) {
@@ -928,6 +935,41 @@ void GameVr::placeText(f3::TextDepth& depth, float dt, float pitch, std::vector<
     for (const auto& p : s.shown) all.push_back(p.at);
     depth.update(dt, all);
     for (auto& p : s.shown) depth.model(p.at, p.model);
+}
+
+bool GameVr::pointPanel(f3::MenuPointer::Panel& p) const {
+    const Impl& s = *d;
+    for (const auto& m : s.shown)
+        if (m.panel == &s.menuPanel) {
+            if (!s.naming && s.world->hookMenuOpen()) return false;
+            p.id = &s.menuPanel, p.model = m.model, p.hits = s.naming ? &s.keyHits : &s.box.hits, p.busy = s.menuDirty;
+            return true;
+        }
+    return false;
+}
+
+void GameVr::point(const f3::MenuPointer::Out& o) {
+    Impl& s = *d;
+    if (!s.world || s.menuDirty) return;
+    if (s.naming) {
+        if (!(o.hover || o.click) || o.hit.kind != f3::MenuHit::kKey) return;
+        const int r = o.hit.index / 16, c = o.hit.index % 16;
+        if (r != s.keyRow || c != s.keyCol) s.keyRow = r, s.keyCol = c, s.menuDirty = true;
+        if (o.click) s.pressKey();
+        return;
+    }
+    const int n = int(s.world->menu().buttons.size());
+    if (!s.world->menuOpen() || !n) return;
+    if (o.settled >= 0 && o.settled < n && o.settled != s.box.selected) s.box.selected = o.settled, s.menuDirty = true;
+    if (o.scroll) s.box.first = std::clamp(s.box.first + o.scroll, 0, n - 1), s.box.selected = std::clamp(s.box.selected + o.scroll, 0, n - 1), s.menuDirty = true;
+    if (!o.click) return;
+    if (o.hit.kind == f3::MenuHit::kPage) {
+        s.box.page = std::clamp(s.box.page + o.hit.index, 0, s.box.pages - 1);
+        s.menuDirty = true;
+    } else if (o.hit.kind == f3::MenuHit::kRow && o.hit.index < n) {
+        s.box.selected = o.hit.index;
+        s.choose();
+    }
 }
 
 void GameVr::draw(const float eyeVp[16]) {

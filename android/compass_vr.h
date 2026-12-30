@@ -23,6 +23,8 @@ struct CompassVr {
     bool foeShown() const { return count_ > 0 && foe_; }  // la salud del enemigo, que va aparte
     f3::TextPanel foePanel() const;
     void setDistance(float metres);
+    // La salud va junto a la mano izquierda (metros, en STAGE). elbow null: no se ve la mano, y ella tampoco
+    void setHand(const float* elbow, const float wrist[3], const float eye[3], float dt);
     // viewProj: proyección · vista del ojo, en el espacio STAGE
     void draw(const float viewProj[16]) const;
 
@@ -34,7 +36,11 @@ private:
     std::vector<float> verts_;
     float model_[16] = {}, head_[16] = {};
     bool tried_ = false, foe_ = false;
-    GLuint program_ = 0, vao_ = 0, vbo_ = 0, tex_ = 0;
+    f3::HandHealth health_;
+    float handModel_[16] = {};
+    bool handOn_ = false;
+    GLsizei handCount_ = 0;
+    GLuint program_ = 0, vao_[2] = {0, 0}, vbo_[2] = {0, 0}, tex_ = 0;  // [1]: la salud
     GLint uMvp_ = -1, uTex_ = -1;
     GLsizei count_ = 0;
 };

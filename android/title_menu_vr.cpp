@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <random>
+#include <utility>
 
 #include "data/esm.h"
 #include "world/text_canvas.h"
@@ -226,6 +228,8 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         anchor_[2] = head.position.z;
         anchored_ = true;
     }
+    // Lo pulsado con el puntero cuenta como su botón, una vez
+    const bool tap = std::exchange(pointPick_, false), leave = std::exchange(pointBack_, false), other = std::exchange(pointMore_, false);
     if (!haveData_) return;  // hasta tener los rótulos de la copia del jugador no se elige nada
     const double now = this->now();
     if (gl_) redraw(), screen_.frame(now, sound_);
@@ -248,7 +252,7 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         dirty_ = true;
     }
     if (page_ == Page::kSettings || page_ == Page::kOptions) {
-        const bool pick = select && !selLatched_, goBack = back && !backLatched_, reset = more && !moreLatched_;
+        const bool pick = (select && !selLatched_) || tap, goBack = (back && !backLatched_) || leave, reset = (more && !moreLatched_) || other;
         selLatched_ = select, backLatched_ = back, moreLatched_ = more;
         // En diagonal manda el eje que más se empuja
         const bool side = std::fabs(stickX) > std::fabs(stickY);
@@ -286,7 +290,7 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         dirty_ = true;
     }
     stickLatched_ = up || down;
-    const bool pick = select && !selLatched_, goBack = back && !backLatched_, extra = more && !moreLatched_;
+    const bool pick = (select && !selLatched_) || tap, goBack = (back && !backLatched_) || leave, extra = (more && !moreLatched_) || other;
     selLatched_ = select;
     backLatched_ = back;
     moreLatched_ = more;
@@ -365,6 +369,7 @@ void TitleMenuVr::redraw() {
         const float fade = inGame_ && !shown_ ? 0.0f : logo && (drawnPage_ != shownPage_ || drawnLogo_ != shownLogo_) ? screen_.menuFade()
             : drawnPage_ != shownPage_ ? view_->fadeSeconds() : 0.0f;
         screen_.show(drawing_.get(), fade, now());
+        hits_ = view_->hits();
         shownPage_ = drawnPage_, shownLogo_ = drawnLogo_;
         shown_ = true;
     }
@@ -381,6 +386,10 @@ void TitleMenuVr::redraw() {
         s.categories = categories();
         s.category = category_;
         if (page_ == Page::kOptions) s.options = f3::optionRows(*options_, f3::OptionsPage(category_)), s.selected = option_;
+        if (page_ == Page::kOptions && pointing_) {
+            const int n = int(s.options.size()), rows = f3::StartMenuView::kRows;
+            s.optionFirst = kept_.place(std::to_string(category_), option_, rows, n, dragged_, std::max(0, option_ - rows + 1));
+        }
     }
     if (settings && !inGame_)
         for (int i : mainItems()) {
@@ -434,12 +443,8 @@ f3::TextPanel TitleMenuVr::panel() const {
 
 void TitleMenuVr::draw(const float eyeVp[16]) {
     if (!open_ || !gl_ || !anchored_ || !shown_) return;
-    // Pantalla de 2,4 m de ancho a 2,5 m, a la altura de los ojos; más cerca, más pequeña
-    const f3::TextPanel at = panel();  // con el tamaño y la distancia de los ajustes
-    const float dist = inGame_ ? std::min(dist_, at.dist) : at.dist, width = 2 * at.halfW * dist, height = width * float(kH) / float(kW);
-    const float fx = -std::sin(yaw_), fz = -std::cos(yaw_), rx = -fz, rz = fx;
-    const float c[3] = {anchor_[0] + fx * dist, anchor_[1], anchor_[2] + fz * dist};
-    const float model[16] = {rx * width, 0, rz * width, 0, 0, height, 0, 0, -fx, 0, -fz, 0, c[0], c[1], c[2], 1};
+    float model[16];
+    this->model(model);
     float mvp[16];
     for (int col = 0; col < 4; ++col)
         for (int r = 0; r < 4; ++r) {
@@ -448,4 +453,59 @@ void TitleMenuVr::draw(const float eyeVp[16]) {
             mvp[col * 4 + r] = s;
         }
     screen_.draw(mvp);
+}
+
+// Pantalla de 2,4 m de ancho a 2,5 m, a la altura de los ojos; más cerca, más pequeña
+void TitleMenuVr::model(float m[16]) const {
+    const f3::TextPanel at = panel();  // con el tamaño y la distancia de los ajustes
+    const float dist = inGame_ ? std::min(dist_, at.dist) : at.dist, width = 2 * at.halfW * dist, height = width * float(kH) / float(kW);
+    const float fx = -std::sin(yaw_), fz = -std::cos(yaw_), rx = -fz, rz = fx;
+    const float c[3] = {anchor_[0] + fx * dist, anchor_[1], anchor_[2] + fz * dist};
+    const float model[16] = {rx * width, 0, rz * width, 0, 0, height, 0, 0, -fx, 0, -fz, 0, c[0], c[1], c[2], 1};
+    std::memcpy(m, model, sizeof model);
+}
+
+bool TitleMenuVr::pointPanel(f3::MenuPointer::Panel& p) const {
+    if (!open_ || !gl_ || !anchored_ || !shown_ || !haveData_ || page_ == Page::kLogo || shownPage_ == Page::kLogo) return false;
+    model(model_);
+    p.id = this, p.model = model_, p.hits = &hits_;
+    p.busy = shownPage_ != page_ || pointPick_ || pointBack_ || pointMore_;
+    return true;
+}
+
+void TitleMenuVr::point(const f3::MenuPointer::Out& o) {
+    using Hit = f3::MenuHit;
+    if (!open_ || shownPage_ != page_) return;
+    pointing_ = true;
+    int& at = page_ == Page::kSettings ? category_ : page_ == Page::kOptions ? option_ : sel_;
+    const int n = page_ == Page::kSettings ? int(categories().size()) : page_ == Page::kOptions ? int(f3::optionRows(*options_, f3::OptionsPage(category_)).size())
+                : page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : page_ == Page::kConfirm ? 2 : 0;
+    const auto select = [&](int i) {
+        if (i < 0 || i >= n || i == at) return;
+        at = i, dirty_ = true;
+        play("UIMenuFocus");
+    };
+    if (o.settled >= 0) select(o.settled);
+    if (o.scroll && page_ == Page::kCredits) {
+        first_ = std::clamp(first_ + o.scroll, 0, std::max(0, int(credits_.size()) - f3::StartMenuView::kCreditRows)), dirty_ = true;
+    } else if (o.scroll && n > 0) {
+        if (page_ == Page::kLoad) first_ = std::clamp(first_ + o.scroll, 0, std::max(0, n - f3::StartMenuView::kLoadRows));
+        dragged_ += o.scroll;
+        at = std::clamp(at + o.scroll, 0, n - 1), dirty_ = true;
+        if (page_ == Page::kLoad) at = std::clamp(at, first_, first_ + f3::StartMenuView::kLoadRows - 1);
+    }
+    if (!o.click) return;
+    switch (o.hit.kind) {
+    case Hit::kRow: select(o.hit.index), pointPick_ = true; break;
+    case Hit::kText: pointPick_ = true; break;
+    case Hit::kLess:
+    case Hit::kMore: select(o.hit.index), updateSettings(o.hit.kind == Hit::kMore ? 1 : -1, 0, false, false, false); break;
+    case Hit::kTab:  // otro apartado, sin volver atrás
+        if (o.hit.index >= int(f3::OptionsPage::kCount)) page_ = Page::kSettings;
+        category_ = o.hit.index, option_ = 0, dirty_ = true;
+        play("UIMenuOK");
+        break;
+    case Hit::kButton: (o.hit.index == 5 ? pointBack_ : pointMore_) = true; break;
+    default: break;
+    }
 }

@@ -31,8 +31,8 @@ struct MenuLine {
     bool mark = false;   // marcado (habilidad destacada, objeto puesto, objetivo cumplido)
     bool dim = false;    // apagado (objetivo cumplido, opción que aún no se puede elegir)
     int indent = 0;
-    enum Icon { kNoIcon, kOnline };
-    int icon = kNoIcon;  // kOnline: la señal de wifi, en lo que va por internet (world/pause_view.h)
+    enum Icon { kNoIcon, kOnline, kRuler };
+    int icon = kNoIcon;  // kOnline: la señal de wifi, en lo que va por internet (world/pause_view.h). kRuler: la regla de la ganzúa
 };
 
 // Punto del mapa, en unidades del juego
@@ -66,6 +66,8 @@ struct MenuScreen {
     std::shared_ptr<const Image> picture;  // una foto a la izquierda de info
     std::vector<MapDot> map;           // si no está vacío, se pinta un mapa con ellos junto a la lista
     std::string footer;                // ayuda de los botones / puntos que quedan
+    bool pointing = false;             // se señala con un puntero (menu_pointer.h): la lista no se mueve sola
+    int scroll = 0;                    // y renglones que se ha arrastrado
 };
 
 class CharacterMenus {
@@ -112,6 +114,15 @@ public:
     // En las misiones, ese stick baja y sube sus objetivos: con muchos, no caben a la derecha
     bool questsShown() const { return kind_ == kPipBoy && !item_ && tab_ == 2 && subtab_[2] == kSubQuests; }
     void pan(float x, float y, float dt);
+    // Con un puntero (menu_pointer.h). line: renglón de screen(); row: renglón elegible (los de pipState)
+    void setPointing(bool on) { if (on != pointing_) pointing_ = on, touch(); }
+    void pointLine(int line);
+    void pointRow(int row);
+    void pointLimb(int limb);              // la enciende; ya encendida, la cura
+    void pointScroll(int rows, bool text); // arrastrar la lista, o el texto de lo elegido
+    void pointPin(float at);               // la ganzúa, a ese punto de su regla (0 a 1)
+    void pointTab(int top, int sub);       // pestañas que hay que pasar, con signo
+    void pointMap(float du, float dv);     // arrastrar el mapa, en partes de su dibujo
     void tick(float dt);  // lo que se mueve solo: la onda de la radio, y la holocinta que acaba
     MenuScreen screen() const;
     // El Pip-Boy como lo pintan los menús del juego (pipboy_view.h); src/world/pipboy_state.cpp
@@ -171,6 +182,7 @@ private:
     bool inputPipBoy(MenuInput in, const Row* row);
     bool inputCursor(MenuInput in);                   // moviendo el mapa para poner el marcador
     bool inputLimb(MenuInput in);
+    void moveMap(float dx, float dy, const MenuScreen& s, const std::vector<Row>& rows);
     void selectRow(int kind);                         // elige la primera línea de ese tipo (si no hay, la primera)
     uint32_t aid(const char* edid) const;             // una medicina que lleva encima (0: no le queda)
     // Páginas del Pip-Boy: ESTADO y DATOS
@@ -244,6 +256,8 @@ private:
     // Con el mapa arrastrado: lo de siempre sigue a mano, y lo que cae en el centro queda elegido (snap_)
     bool free_ = false, snap_ = false;
     float panWait_ = 0;
+    bool pointing_ = false;
+    int dragged_ = 0;
     // Curando una parte del cuerpo (0 cabeza, 1 torso, 2 y 3 brazos, 4 y 5 piernas); -1: no
     int limb_ = -1;
     bool contacts_ = false;

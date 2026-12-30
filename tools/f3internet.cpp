@@ -19,6 +19,7 @@
 #include "relay_pc.h"
 #include "world/cell.h"
 #include "preview.h"
+#include "hit_boxes.h"
 #include "world/compass.h"
 #include "world/front_paint.h"
 #include "world/pause_view.h"
@@ -345,6 +346,8 @@ int pauseShots(const std::string& dir, const std::string& to) {
         worst = std::max(worst, seconds() - from);
         for (size_t i = 0; i < px.size(); i += 4) rgb.insert(rgb.end(), {px[i], px[i + 1], px[i + 2]});
         CHECK(writePng(to + "_" + name + ".png", PauseView::kW, PauseView::kH, rgb), std::string(name) + ": " + std::to_string(s.lines.size()) + " líneas, " + std::to_string(rows) + " a la vista");
+        drawHits(rgb, PauseView::kW, PauseView::kH, view.hits());
+        CHECK(writePng(to + "_zonas_" + name + ".png", PauseView::kW, PauseView::kH, rgb), "zonas");
         return s;
     };
     auto select = [&](Friend& p, const std::string& text) {

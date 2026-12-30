@@ -31,6 +31,7 @@ struct VrHandsInput {
     // tocar el modelo de la empuñadura hacia delante (0: dentro)
     bool hasFore = false;
     float fore[3] = {0, 0, 0}, gap = 1e9f;
+    bool draw = false, stow = false;  // el gesto de sacar o guardar el arma, sin ir a la funda
     bool holsters = true, chest = true, twoHands = true;  // las opciones
     // De quién lleva qué
     std::function<bool(uint32_t weapon)> has;     // la sigue llevando encima
@@ -86,9 +87,11 @@ public:
 private:
     void sync(const VrHandsInput& in);
     void stow(uint32_t weapon, const VrHandsInput& in);
+    bool quick(const VrHandsInput& in, VrHandsOutput& out);
     void say(const std::string& s) { if (log) log(s); }
     uint32_t slots_[kSlots] = {0, 0, 0, 0};
     uint32_t seen_ = 0;           // el arma que llevaba en la mano
+    uint32_t last_ = 0;           // la última que tuvo en ella
     bool synced_ = false;
     bool gripWas_[2] = {false, false}, taken_[2] = {false, false};
     int zoneWas_[2] = {-1, -1};

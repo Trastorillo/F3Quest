@@ -157,7 +157,11 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     px.resize(size_t(kTexW) * kTexH * 4);
     fill(px, 0, 0, kTexW, kTexH, kPaper);
     int row = 0;
-    auto tabRow = [&](const std::vector<std::string>& tabs, int sel) {
+    pb.textHits = {};
+    using Hit = f3::MenuHit;
+    const auto cols = [&](float c) { return c * kCellW / kTexW; };
+    const auto line = [&](int r) { return float(r * kCellH) / kTexH; };
+    auto tabRow = [&](const std::vector<std::string>& tabs, int sel, int kind) {
         int col = 1;
         // Si no caben todas, desde la primera que deja ver la elegida
         int wide = 1;
@@ -171,13 +175,14 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
             std::string name = std::string(" ") + tabs[t] + " ";
             if (col + int(plain(name).size()) > kCols) break;
             text(px, col, row, name, int(t) == sel);
+            pb.textHits.add(cols(float(col)), line(row), cols(float(col + int(plain(name).size()))), line(row + 1), kind, int(t) - sel);
             col += int(plain(name).size());
         }
         ++row;
     };
     if (!m.title.empty()) text(px, 1, row++, m.title);
-    if (!m.tabs.empty()) tabRow(m.tabs, m.tab);
-    if (!m.subtabs.empty()) tabRow(m.subtabs, m.subtab);
+    if (!m.tabs.empty()) tabRow(m.tabs, m.tab, Hit::kTab);
+    if (!m.subtabs.empty()) tabRow(m.subtabs, m.subtab, Hit::kSub);
     fill(px, 0, row * kCellH - 2, kTexW, row * kCellH, kInk);
     // Información: hasta 4 filas, partida por palabras y por saltos de línea
     std::vector<std::string> info;
@@ -203,16 +208,33 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     int visible = std::max(1, listEnd - row);
     int first = 0;
     if (m.selected >= visible) first = m.selected - visible + 1;
+    static f3::KeptScroll kept;
+    if (m.pointing) first = kept.place(m.title + std::to_string(m.tab) + std::to_string(m.lines.size()), m.selected, visible, int(m.lines.size()), m.scroll, first);
+    else kept.of.clear();
+    if (int(m.lines.size()) > visible) pb.textHits.step = line(1);
     for (int i = first; i < int(m.lines.size()) && row < listEnd; ++i, ++row) {
         const f3::MenuLine& l = m.lines[size_t(i)];
+        if (l.icon == f3::MenuLine::kRuler) {  // la regla, entera: con los dos espacios de las demás se cortaba el final
+            text(px, 1, row, l.text);
+            pb.textHits.add(cols(1), line(row) - 0.02f, cols(1 + float(l.text.size())), line(row + 1) + 0.02f, Hit::kSlide, i);
+            continue;
+        }
         std::string v = plain(l.value);
         std::string t = std::string(l.mark ? "* " : "  ") + plain(l.text);
         int room = kCols - 2 - int(v.size()) - 1;
         if (int(t.size()) > room) t.resize(size_t(std::max(0, room)));
         while (int(t.size()) < room) t += ' ';
-        std::string line = t + " " + v;
+        const std::string whole = t + " " + v;
         bool sel = i == m.selected;
-        text(px, 1, row, line, sel);
+        text(px, 1, row, whole, sel);
+        if (l.selectable) {
+            pb.textHits.add(0, line(row), 1, line(row + 1), Hit::kRow, i);
+            if (v.size() > 2 && v.front() == '<' && v.back() == '>') {
+                const float mid = float(kCols - 1) - float(v.size()) / 2;
+                pb.textHits.add(cols(mid - std::max(4.0f, float(v.size()) / 2 + 1)), line(row), cols(mid), line(row + 1), Hit::kLess, i);
+                pb.textHits.add(cols(mid), line(row), 1, line(row + 1), Hit::kMore, i);
+            }
+        }
         if (l.dim && !sel)  // apagado: tinta a media luz
             for (int y = row * kCellH; y < (row + 1) * kCellH; ++y)
                 for (int x = 0; x < kTexW; ++x) {
@@ -240,6 +262,7 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     }
     fill(px, 0, kTexH - kCellH - 2, kTexW, kTexH - kCellH, kInk);
     text(px, 1, kRows - 1, m.footer);
+    pb.textHits.footer(m.footer, line(kRows - 1), 1, [&](size_t i) { return cols(float(1 + int(i))); });
     for (int y = 0; y < kTexH; y += 3)
         for (int x = 0; x < kTexW; ++x) {
             uint8_t* p = &px[size_t(y * kTexW + x) * 4];
@@ -269,6 +292,7 @@ bool updateView(PipBoy& pb, double now, bool opened) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, View::kW, View::kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         glGenerateMipmap(GL_TEXTURE_2D);
         pb.viewShown = true;
+        pb.viewHits = pb.view->hits(), pb.viewHits.revision = pb.viewRevision;
         menus.setTextEnd(pb.view->textEnd());
     }
     const bool touched = opened || menus.revision() != pb.viewRevision;
@@ -314,10 +338,11 @@ bool updateFront(PipBoy& pb, bool opened) {
             glBindTexture(GL_TEXTURE_2D, pb.frontTex);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, View::kW, View::kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             glGenerateMipmap(GL_TEXTURE_2D);
+            pb.frontHits = pb.front->hits(), pb.frontHits.revision = pb.frontRevision;
         }
     }
     if (pb.frontDrawing.valid() || !pb.frontPaint.stale(menus.revision())) return true;
-    pb.frontPaint.start(menus.revision());
+    pb.frontPaint.start(menus.revision()), pb.frontRevision = menus.revision();
     pb.frontDrawing = std::async(std::launch::async, [&pb, data = pb.data, s = menus.screen(), color = pb.color]() {
         std::vector<uint8_t> px;
         if (!pb.front) {
@@ -572,6 +597,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         cs->openPauseMenu();
     }
     pb.pauseLatched = down;
+    if (cs) cs->menus().setPointing(HandInput::get().on());
     // Menús del personaje: stick (con repetición al mantenerlo) y aceptar
     if (cs && cs->menus().open()) {
         XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -644,7 +670,7 @@ void pipboyUpdate(PipBoy& pb, XrSession session, XrSpace space, XrTime displayTi
         pb.showFront = front;
         if (pb.open && !front && !(pip && pb.viewShown) && (!was || cs->menus().revision() != pb.drawnRevision)) {
             redrawMenu(pb, cs->menus().screen());
-            pb.drawnRevision = cs->menus().revision();
+            pb.drawnRevision = pb.textHits.revision = cs->menus().revision();
         }
         if (!pb.open) pb.floatingSet = false;
     } else if (pb.open && (changed || now >= pb.nextRedraw)) {
@@ -892,6 +918,43 @@ void pipboyDraw(const PipBoy& pb, const float viewProj[16]) {
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
+}
+
+bool pipboyPointPanel(const PipBoy& pb, f3::MenuPointer::Panel& p) {
+    const bool view = pb.showView && pb.viewShown;
+    if (!pb.character || !pb.open || !pb.anchorValid || pb.grabbing || (pb.showFront ? !pb.frontPaint.shown() : pb.pixels.empty() && !view)) return false;
+    p.hits = pb.showFront ? &pb.frontHits : view ? &pb.viewHits : &pb.textHits;
+    p.id = p.hits, p.model = pb.anchor, p.halfW = kAspect / 2, p.halfH = 0.5f, p.near = !pb.floatingSet;
+    p.busy = int32_t(p.hits->revision - pb.pointWait) < 0;
+    return true;
+}
+
+void pipboyPoint(PipBoy& pb, const f3::MenuPointer::Out& o) {
+    using Hit = f3::MenuHit;
+    using In = f3::MenuInput;
+    if (!pb.character || !pb.character->menus().open()) return;
+    f3::CharacterMenus& m = pb.character->menus();
+    const bool view = !pb.showFront && pb.showView && pb.viewShown;  // sus renglones van contados; los de los otros, por línea
+    const auto select = [&](int i) { view ? m.pointRow(i) : m.pointLine(i); };
+    if (o.settled >= 0) select(o.settled);
+    if (o.scroll) m.pointScroll(o.scroll, o.text);
+    if (o.pan[0] != 0 || o.pan[1] != 0) m.pointMap(o.pan[0], o.pan[1]);
+    if (o.slide >= 0) m.pointPin(o.slide);
+    if (!o.click) return;
+    const int i = o.hit.index;
+    switch (o.hit.kind) {
+    case Hit::kRow: select(i), m.input(In::Accept); break;
+    case Hit::kPick:
+    case Hit::kDot: m.pointRow(i); break;
+    case Hit::kButton: m.input(In(i)); break;
+    case Hit::kTab: m.pointTab(i, 0); break;
+    case Hit::kSub: m.pointTab(0, i); break;
+    case Hit::kLess: select(i), m.input(In::Left); break;
+    case Hit::kMore: select(i), m.input(In::Right); break;
+    case Hit::kLimb: m.pointLimb(i); break;
+    default: break;
+    }
+    pb.pointWait = m.revision();
 }
 
 bool pipboyCapturesInput(const PipBoy& pb) { return pb.character && pb.character->menus().open(); }

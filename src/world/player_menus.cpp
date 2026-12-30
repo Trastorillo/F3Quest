@@ -483,13 +483,23 @@ void CharacterMenus::pan(float x, float y, float dt) {
         cursor_ = free_ = true;
     }
     travel_ = 0;
-    const bool big = subtab_[2] == kSubMap;
     static const float kStep[3] = {2, 1, 0.5f};
     // Se cruza lo que se ve en segundo y medio, con cualquier ampliación
     const float w = mapHi_[0] - mapLo_[0], h = mapHi_[1] - mapLo_[1];
     if (w <= 0 || h <= 0 || w > 1e8f) return;  // aún no se ha pintado
     const float speed = 0.28f * std::max(w, h) * kStep[zoom_] * dt;
-    curX_ = std::clamp(curX_ + x * speed, mapLo_[0], mapHi_[0]), curY_ = std::clamp(curY_ + y * speed, mapLo_[1], mapHi_[1]);
+    moveMap(x * speed, y * speed, s, rows);
+    if ((panWait_ -= dt) > 0) return;  // repintar la página cuesta: veinte veces por segundo sobran
+    panWait_ = 0.05f;
+    touch();
+}
+
+// El centro, a otro sitio del mapa
+void CharacterMenus::moveMap(float dx, float dy, const MenuScreen& s, const std::vector<Row>& rows) {
+    const bool big = subtab_[2] == kSubMap;
+    static const float kStep[3] = {2, 1, 0.5f};
+    const float w = mapHi_[0] - mapLo_[0], h = mapHi_[1] - mapLo_[1];
+    curX_ = std::clamp(curX_ + dx, mapLo_[0], mapHi_[0]), curY_ = std::clamp(curY_ + dy, mapLo_[1], mapHi_[1]);
     if (free_) {
         snap_ = false;
         float best = 0.012f * kStep[zoom_];
@@ -501,8 +511,90 @@ void CharacterMenus::pan(float x, float y, float dt) {
                 if (const float far = std::hypot((d.x - curX_) / w, (d.y - curY_) / h); far < best) best = far, sel_ = d.row, snap_ = true;
             }
     }
-    if ((panWait_ -= dt) > 0) return;  // repintar la página cuesta: veinte veces por segundo sobran
-    panWait_ = 0.05f;
+}
+
+void CharacterMenus::pointMap(float du, float dv) {
+    if (!mapShown() || (du == 0 && dv == 0)) return;
+    MenuScreen s;
+    std::vector<Row> rows;
+    build(s, &rows);
+    const float w = mapHi_[0] - mapLo_[0], h = mapHi_[1] - mapLo_[1];
+    if (s.map.empty() || w <= 0 || h <= 0 || w > 1e8f) return;
+    reading_ = false, travel_ = 0;
+    if (!cursor_) {
+        const MapDot* at = &s.map[0];
+        for (const MapDot& d : s.map)
+            if (d.row == sel_) at = &d;
+        curX_ = at->x, curY_ = at->y;
+        cursor_ = free_ = true;
+    }
+    // El dibujo del mapa del mundo tiene un margen alrededor de lo que cuentan mapLo_ y mapHi_
+    const float k = subtab_[2] == kSubMap ? 1 / (1 - 2 * 104.0f / 1024) : 1;
+    moveMap(-du * w * k, dv * h * k, s, rows);
+    touch();
+}
+
+void CharacterMenus::pointRow(int row) {
+    if (kind_ == kNone || row < 0 || row >= selectableCount() || (row == sel_ && !cursor_ && !reading_ && limb_ < 0)) return;
+    if (row == sel_ && reading_) return;  // leyendo lo suyo: pasar por encima no lo cierra
+    cursor_ = free_ = snap_ = reading_ = false;
+    if (row != sel_) travel_ = 0, scroll_ = 0;
+    limb_ = -1;
+    sel_ = row;
+    touch();
+}
+
+void CharacterMenus::pointLine(int line) {
+    MenuScreen s;
+    build(s, nullptr);
+    if (line < 0 || size_t(line) >= s.lines.size() || !s.lines[size_t(line)].selectable) return;
+    int k = 0;
+    for (int i = 0; i < line; ++i) k += s.lines[size_t(i)].selectable;
+    pointRow(k);
+}
+
+void CharacterMenus::pointPin(float at) {
+    const int to = std::clamp(int(std::lround(at * 90)) * 2, 0, 180);
+    if (kind_ != kLockpick || to == pin_) return;
+    pin_ = to, turned_ = -1;
+    touch();
+}
+
+void CharacterMenus::pointTab(int top, int sub) {
+    // Lo que esté a medias en la página se deja: si no, las pestañas serían para ello
+    cursor_ = free_ = snap_ = reading_ = false;
+    limb_ = -1, travel_ = 0;
+    for (int i = 0; i < std::abs(top); ++i) input(top > 0 ? MenuInput::NextTab : MenuInput::PrevTab);
+    if (item_ && sub) item_ = 0, sel_ = itemSel_;
+    for (int i = 0; i < std::abs(sub); ++i) input(sub > 0 ? MenuInput::Right : MenuInput::Left);
+}
+
+void CharacterMenus::pointLimb(int limb) {
+    if (kind_ != kPipBoy || tab_ != 0 || subtab_[0] != kSubStatus || limb < 0 || limb > 5) return;
+    if (limb_ == limb) return input(MenuInput::Accept);
+    sel_ = 0, limb_ = limb;
+    touch();
+}
+
+void CharacterMenus::pointScroll(int rows, bool text) {
+    if (!rows || kind_ == kNone) return;
+    if (!text) {
+        const int was = sel_, n = selectableCount();
+        sel_ = std::clamp(sel_ + rows, 0, std::max(0, n - 1));
+        dragged_ += rows;
+        if (was != sel_) travel_ = 0;
+    } else if (questsShown()) {
+        MenuScreen s;
+        std::vector<Row> all;
+        build(s, &all);
+        if (sel_ < 0 || size_t(sel_) >= all.size() || all[size_t(sel_)].kind != kRowQuest) return;
+        if (const uint32_t id = all[size_t(sel_)].id; goalsOf_ != id) goalsOf_ = id, goals_ = 0;
+        goals_ = std::clamp(goals_ + float(rows), 0.0f, float(std::max(0, textEnd_)));
+    } else {
+        if (textEnd_ <= 0) return;
+        if (!reading_) reading_ = true, scroll_ = 0;
+        scroll_ = std::clamp(scroll_ + rows, 0, textEnd_);
+    }
     touch();
 }
 
@@ -771,6 +863,7 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
             std::string bar(31, '-');
             bar[size_t(pin_ * 30 / 180)] = '|';
             s.lines.push_back({bar, "", false});
+            s.lines.back().icon = MenuLine::kRuler;
             s.lines.push_back({"TURN", turned_ < 0 ? "" : pad(turned_) + "%", false});
             s.lines.push_back({"BOBBY PIN", pad(std::max(0, int(pinLife_ * 100))) + "%", false});
             s.lines.push_back({"PINS LEFT", pad(cs_.playerInventory().count(CharacterSystem::kLockpick)), false});

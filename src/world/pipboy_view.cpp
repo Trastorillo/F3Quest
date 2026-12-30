@@ -79,6 +79,18 @@ void PipboyView::list(MenuDoc& d, MenuTile* box, const char* templ, const char* 
     float scroll = any ? std::clamp((top[size_t(selected)] + top[size_t(selected) + 1] - height) / 2, 0.0f, room) : 0;
     if (!any) textEnd_ = int(std::ceil(room / kStep)), scroll = float(std::clamp(steps, 0, textEnd_.load())) * kStep;
     scroll = std::ceil(scroll / kStep) * kStep;
+    if (any && pointing_) {
+        const std::string list = box->name + std::to_string(rows.size());
+        if (list != keptOf_) keptOf_ = list, kept_ = scroll;
+        else kept_ += float(dragged_ - draggedSeen_) * (total / float(rows.size()));
+        kept_ = std::clamp(kept_, top[size_t(selected) + 1] - height, std::max(top[size_t(selected)], top[size_t(selected) + 1] - height));
+        kept_ = std::clamp(kept_, 0.0f, std::ceil(room / kStep) * kStep);
+        scroll = std::floor(kept_ / kStep) * kStep;
+        if (top[size_t(selected) + 1] - scroll > height) scroll = std::ceil(kept_ / kStep) * kStep;
+        draggedSeen_ = dragged_;
+    } else if (any) {
+        keptOf_.clear();
+    }
     MenuTile* bar = box->find("lb_scrollbar");
     MenuDoc::set(bar, "_number_of_items", rows.empty() ? 0.0f : std::max(1.0f, std::ceil(total / kStep)));
     MenuDoc::set(bar, "_number_of_visible_items", std::floor(height / kStep));
@@ -394,14 +406,98 @@ void PipboyView::data(const PipState& s) {
     put(d, "MM_Waveform", "visible", s.tuned ? 1.0f : 0.0f);
 }
 
+// Lo que se puede señalar en lo que se acaba de pintar
+void PipboyView::collect(const PipState& s) {
+    hits_ = {};
+    MenuDoc& d = doc_[std::clamp(s.tab, 0, 2)];
+    float r[4];
+    const auto add = [&](MenuTile* t, int kind, int index, float pad = 0) {
+        if (t && d.where(t, r)) hits_.add((r[0] - pad - kCropX) / kW, (r[1] - pad - kCropY) / kH, (r[2] + pad - kCropX) / kW, (r[3] + pad - kCropY) / kH, kind, index);
+    };
+    const auto press = [&](const char* name, int input) { if (MenuTile* t = d.find(name); t && d.number(t, "visible") != 0) add(t, MenuHit::kButton, input, 6); };
+    constexpr int kAccept = 4, kBack = 5, kAlt = 8;
+    const auto rows = [&](const char* name, const char* item) {
+        MenuTile* box = d.find(name);
+        float b[4];
+        if (!box || !d.where(box, b)) return;
+        for (auto& k : box->kids)
+            if (k->name == item && d.where(k.get(), r)) {
+                const int i = int(d.number(k.get(), "listindex"));
+                const float y0 = (r[1] - kCropY) / kH, y1 = (r[3] - kCropY) / kH;
+                hits_.add((std::min(b[0], r[0]) - kCropX) / kW, (r[1] - kCropY) / kH, (std::max(b[2], r[2]) - kCropX) / kW, (r[3] - kCropY) / kH, MenuHit::kRow, i);
+                // "SOLTAR < 1 DE 4 >": sus flechas
+                if (size_t(i) >= s.rows.size() || !s.rows[size_t(i)].action || s.rows[size_t(i)].value.compare(0, 1, "<")) continue;
+                const std::string t = cp(s.rows[size_t(i)].text + " " + s.rows[size_t(i)].value);
+                const size_t from = t.find('<');
+                if ( !d.where(k->find("ListItemText"), r)) continue;
+                const float x0 = r[0] + d.textWidth(2, t.substr(0, from)), x1 = r[0] + d.textWidth(2, t), mid = (x0 + x1) / 2;
+                hits_.add((x0 - 14 - kCropX) / kW, y0, (mid - kCropX) / kW, y1, MenuHit::kLess, i), hits_.add((mid - kCropX) / kW, y0, (x1 + 20 - kCropX) / kW, y1, MenuHit::kMore, i);
+            }
+        hits_.step = std::max(hits_.step, (d.lineHeight(2) + 20) / kH);
+    };
+    const auto text = [&](MenuTile* t) {
+        if (textEnd_ <= 0) return;
+        add(t, MenuHit::kText, 0);
+        if (hits_.step <= 0) hits_.step = (d.lineHeight(2) + 20) / kH;
+    };
+    if (s.tab == PipState::kStats) {
+        static const char* const kSub[5] = {"status", "SPECIAL", "skills", "perks", "general"};
+        for (int i = 0; i < 5; ++i) add(d.find(std::string("stats_tailline_") + kSub[i]), MenuHit::kSub, i - s.sub, 4);
+        add(d.find("stats_title"), MenuHit::kTab, 1, 8);
+        static const char* const kBox[5] = {"", "stats_special_container", "stats_skills_container", "stats_perks_container", "stats_general_container"};
+        if (s.sub > 0 && s.sub < 5) rows(kBox[s.sub], "stats_list_template_item"), text(d.find("stats_description"));
+        if (s.sub) return;
+        static const char* const kPick[3] = {"stats_CND_button", "stats_RAD_button", "stats_EFF_button"};
+        for (int i = 0; i < 3; ++i) add(d.find(kPick[i]), MenuHit::kPick, i, 6);
+        if (s.status == 0) {
+            static const char* const kPart[6] = {"head", "torso", "leftarm", "rightarm", "leftleg", "rightleg"};
+            for (int i = 0; i < 6; ++i) add(d.find(std::string("stats_player_") + kPart[i]), MenuHit::kLimb, i);
+        }
+        press("stats_stimpak_button", kAccept), press("stats_healing_mode", kAlt), press("stats_radaway_button", kAccept), press("stats_radx_button", kAlt);
+    } else if (s.tab == PipState::kItems) {
+        add(d.find("IM_Headline_Title"), MenuHit::kTab, 1, 8);
+        int i = 0;
+        if (MenuTile* line = d.find("IM_Tabline"))
+            for (auto& k : line->kids) if (k->name == "TabButton") add(k.get(), MenuHit::kSub, i++ - s.sub, 4);
+        rows("IM_InventoryList", "IM_InventoryListTemplateRect");
+        press("IM_EquipButton", kAccept), press("IM_DropButton", kAlt), press("IM_CancelButton", kBack);
+    } else {
+        add(d.find("MM_Headline_Title"), MenuHit::kTab, 1, 8);
+        int i = 0;
+        if (MenuTile* line = d.find("MM_Tabline"))
+            for (auto& k : line->kids) if (k->name == "TabButton") add(k.get(), MenuHit::kSub, i++ - s.sub, 4);
+        press("MM_ButtonA", kAccept), press("MM_ButtonX", kAlt);
+        static const char* const kBox[3] = {"MM_QuestsList", "MM_NotesList", "MM_RadioStationList"};
+        if (s.sub >= PipState::kQuests && s.sub <= PipState::kRadio) {
+            rows(kBox[s.sub - PipState::kQuests], "MM_ListItem");
+            text(!s.objectives.empty() ? d.find("MM_QuestObjectivesList") : s.image.empty() ? d.find("MM_DataTextRect") : nullptr);
+            return;
+        }
+        MenuTile* map = d.find(s.sub == PipState::kWorldMap ? "MM_WorldMap_ParentImage" : "MM_LocalMap_ParentImage");
+        if (!map) return;
+        hits_.map[0] = d.number(map, "width") / kW, hits_.map[1] = d.number(map, "height") / kH;
+        // Las marcas, en el mismo orden en que se pusieron
+        size_t at = 0;
+        for (auto& k : map->kids) {
+            if (k->name != "MapMarker" && k->name != "WorldMapQuestMarker" && k->name != "LocalMapQuestMarker") continue;
+            while (at < s.dots.size() && (s.dots[at].u < 0 || s.dots[at].v < 0 || s.dots[at].u > 1 || s.dots[at].v > 1)) ++at;
+            if (at >= s.dots.size()) break;
+            if (s.dots[at].row >= 0) add(k.get(), MenuHit::kDot, s.dots[at].row, 8);
+            ++at;
+        }
+    }
+}
+
 void PipboyView::render(const PipState& s, std::vector<uint8_t>& out) {
     canvas_.assign(size_t(kCanvasW) * kCanvasH * 4, 0);
     textEnd_ = 0;
+    pointing_ = s.pointing, dragged_ = s.dragged;
     const int tab = std::clamp(s.tab, 0, 2);
     if (tab == PipState::kStats) stats(s);
     else if (tab == PipState::kItems) items(s);
     else data(s);
     doc_[tab].draw(canvas_);
+    collect(s);
     // Recorte con la proporción de la pantalla del modelo; donde se sale del lienzo se repite su borde
     out.resize(size_t(kW) * kH * 4);
     for (int y = 0; y < kH; ++y)

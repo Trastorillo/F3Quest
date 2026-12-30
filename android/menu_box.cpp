@@ -42,6 +42,8 @@ void cup(vrtext::Canvas& c, int x, int y) {
 void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
           const std::vector<std::string>& buttons, State& s) {
     c.resize(kW, kH);
+    s.hits = {};
+    using Hit = f3::MenuHit;
     const std::vector<std::string> head = vrtext::wrap(vrtext::plain(title), kTextCols);
     const std::vector<std::string> body = vrtext::wrap(vrtext::plain(text), kTextCols);
     std::vector<std::vector<std::string>> opts;
@@ -95,6 +97,7 @@ void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
             last = i;
             const bool sel = i == s.selected;
             int oy = top + at[size_t(i)] - at[size_t(s.first)] + kGap / 2;
+            s.hits.add(8.0f / kW, float(oy - 5) / kH, float(kW - 8) / kW, float(std::min(bottom, oy + int(opts[size_t(i)].size()) * kLine + 5)) / kH, Hit::kRow, i);
             if (sel) c.fill(8, oy - 5, kW - 8, std::min(bottom, oy + int(opts[size_t(i)].size()) * kLine + 1), kInk);
             for (const std::string& l : opts[size_t(i)]) {
                 if (oy + 14 > bottom) break;
@@ -104,8 +107,14 @@ void draw(vrtext::Canvas& c, const std::string& title, const std::string& text,
         }
         if (s.first > 0) arrow(c, kW / 2, top - 8, true);
         if (last + 1 < n) arrow(c, kW / 2, bottom + 1, false);
+        if (s.first > 0 || last + 1 < n) s.hits.step = float(kLine + kGap) / kH;
     }
     std::string help = "STICK: SELECT   A OR TRIGGER: ACCEPT";
+    if (s.pages > 1) {  // las flechas de la página, y el texto entero para la siguiente
+        const float x = float(14 + 12 * int(help.size() + 3)), w = 12 * 7, top1 = float(y1 - 34) / kH, end = float(y1) / kH;
+        s.hits.add(x / kW, top1, (x + w / 2) / kW, end, Hit::kPage, -1), s.hits.add((x + w / 2) / kW, top1, (x + w + 12) / kW, end, Hit::kPage, 1);
+        s.hits.add(0, float(y) / kH, 1, float(y + bodyH) / kH, Hit::kPage, s.page + 1 < s.pages ? 1 : -1);
+    }
     if (s.pages > 1) help += "   < " + std::to_string(s.page + 1) + "/" + std::to_string(s.pages) + " >";
     c.text(14, y1 - 22, help, kInk);
 }

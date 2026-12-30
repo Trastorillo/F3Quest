@@ -533,12 +533,14 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
     changed();
     memo_ = true;
     byName_.clear();
+    placed_.clear();
     struct Walk {
         MenuDoc& d;
         std::vector<Item>& list;
         void run(MenuTile* t, float ox, float oy, float depth, Clip clip) {
             if (!truth(d.number(t, "visible"))) return;
             const float x = ox + d.number(t, "x"), y = oy + d.number(t, "y");
+            d.placed_[t] = {x, y, clip};
             depth += d.number(t, "depth");
             // Rectángulos: con dibujo propio, o lisos si traen brillo (el fondo de lo elegido)
             const bool box = t->type == "rect" || t->type == "hotrect";
@@ -622,6 +624,7 @@ void MenuDoc::draw(std::vector<uint8_t>& out) {
 
 void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
     out.assign(size_t(MenuDoc::kW) * MenuDoc::kH * 4, 0);
+    hits_ = {};
     const bool overlay = s.overlay && !s.plain && s.page != Page::kLogo;
     doc_.setOverlay(overlay);
     if (!overlay)
@@ -640,6 +643,7 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
             const std::string line = utf8ToGameText(s.items[size_t(s.first + i)]);
             doc_.drawText(out, 7, (MenuDoc::kW - doc_.textWidth(7, line)) / 2, 60 + i * 42.0f, line);
         }
+        hits_.add(0, 0, 1, 1, MenuHit::kText, 0), hits_.step = 42.0f / MenuDoc::kH;
         return;
     }
     // Lo que en el juego pone el código y no el XML: opacidades, filas de las listas y cuál está elegida
@@ -653,9 +657,65 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
     list("settings_container", settings ? s.categories : std::vector<std::string>{}, s.category, 0, int(s.categories.size()), s.page == Page::kSettings);
     options(s);
     doc_.draw(out);
+    collect(s);
 }
 
 // Cargar partida: lb_saveload_template (AUTO o nada, y el sitio) y los tres textos de encima con los datos de la elegida
+bool MenuDoc::where(MenuTile* t, float o[4]) {
+    const auto it = placed_.find(t);
+    if (it == placed_.end()) return false;
+    const Placed& p = it->second;
+    o[0] = std::max(p.x, p.clip.x0), o[1] = std::max(p.y, p.clip.y0);
+    o[2] = std::min(p.x + number(t, "width"), p.clip.x1), o[3] = std::min(p.y + number(t, "height"), p.clip.y1);
+    return o[2] > o[0] && o[3] > o[1];
+}
+
+// Lo que se puede señalar. Los renglones, tan anchos como su lista
+void StartMenuView::collect(const State& s) {
+    const float w = MenuDoc::kW, h = MenuDoc::kH;
+    const auto rows = [&](const char* name, const char* item, int kind, int from) {
+        MenuTile* box = doc_.find(name);
+        float b[4], r[4];
+        const bool wide = doc_.where(box, b);
+        int i = from;
+        if (!box) return;
+        for (auto& k : box->kids) {
+            if (k->name != item) continue;
+            if (doc_.where(k.get(), r)) hits_.add((wide ? std::min(b[0], r[0]) : r[0]) / w, r[1] / h, (wide ? std::max(b[2], r[2]) : r[2]) / w, r[3] / h, kind, i);
+            ++i;
+        }
+    };
+    const auto button = [&](const char* name, int input) {
+        float r[4];
+        if (MenuTile* t = doc_.find(name); t && doc_.where(t, r)) hits_.add(r[0] / w, r[1] / h, r[2] / w, r[3] / h, MenuHit::kButton, input);
+    };
+    const float row = doc_.number(doc_.find("StartMenu"), "_item_height") / h;
+    if (s.page == Page::kMain) rows("main_container", "lb_item_hotrect", MenuHit::kRow, 0);
+    if (s.page == Page::kConfirm) rows("confirm_container", "lb_item_hotrect", MenuHit::kRow, 0);
+    if (s.page == Page::kSettings) rows("settings_container", "lb_item_hotrect", MenuHit::kRow, 0);
+    if (s.page == Page::kLoad) {
+        rows("saveload_container", "lb_saveload_template_item", MenuHit::kRow, s.first);
+        if (int(s.saves.size()) > kLoadRows) hits_.step = row;
+    }
+    if (s.page == Page::kOptions) {
+        rows("settings_container", "lb_item_hotrect", MenuHit::kTab, 0);
+        for (const char* item : {"lb_toggle_template_item", "lb_meter_template_item"})
+            for (auto& k : doc_.find("options_container")->kids) {
+                float r[4];
+                if (k->name != item || !doc_.where(k.get(), r)) continue;
+                const int i = int(doc_.number(k.get(), "listindex"));
+                hits_.add(r[0] / w, r[1] / h, r[2] / w, r[3] / h, MenuHit::kRow, i);
+                // Las flechas del valor: de la mitad hacia cada lado
+                const float mid = r[0] + doc_.number(doc_.find("StartMenu"), "_center_x"), reach = doc_.number(k.get(), "user4") + 60 + (k->name[3] == 'm' ? 80 : 0);
+                if (doc_.number(k.get(), "user2") < 2) hits_.add((mid - reach) / w, r[1] / h, mid / w, r[3] / h, MenuHit::kLess, i);
+                if (doc_.number(k.get(), "user2") > 0) hits_.add(mid / w, r[1] / h, (mid + reach) / w, r[3] / h, MenuHit::kMore, i);
+            }
+        if (int(s.options.size()) > kRows) hits_.step = row;
+    }
+    if (s.page == Page::kOptions || s.page == Page::kSettings || s.page == Page::kLoad) button("main_back_button", 5);
+    if (s.page == Page::kOptions || (s.page == Page::kLoad && !s.saves.empty())) button("main_defaults_button", 8);
+}
+
 void StartMenuView::saves(const State& s) {
     MenuTile* box = doc_.find("saveload_container");
     if (!box) return;
@@ -776,7 +836,7 @@ void StartMenuView::options(const State& s) {
     MenuDoc::set(menu, "_center_x", doc_.number(menu, "user" + std::to_string(std::clamp(s.category, 0, 3) + 1)));
     const float row = doc_.number(menu, "_item_height");
     MenuDoc::set(box, "height", float(kRows) * row);
-    const int first = std::max(0, s.selected - kRows + 1);
+    const int first = s.optionFirst >= 0 ? s.optionFirst : std::max(0, s.selected - kRows + 1);
     MenuDoc::set(box, "_highlight_y", float(s.selected - first) * row);
     MenuDoc::set(box, "_selected_height", row);
     MenuDoc::set(box->find("lb_scrollbar"), "_number_of_items", float(s.options.size()));

@@ -82,6 +82,20 @@ struct CompassQuad {
     float x, y, w, h, u0, v0, u1, v1;
     float alpha = 1;
     bool alt = false;        // con el color de aviso (enemigos)
+    bool hand = false;       // la salud del jugador: va junto a la mano (HandHealth)
+};
+
+// La salud del jugador, en pequeño encima de la mano izquierda: derecha, mire como mire la muñeca, y de cara a los ojos
+class HandHealth {
+public:
+    static constexpr float kWide = 0.105f;  // metros
+    // Metros, y arriba. false: con la mano pegada a la cara no se pinta. out: del lienzo de la brújula a ese espacio, en columnas
+    bool place(const float elbow[3], const float wrist[3], const float eye[3], float dt, float out[16]);
+    void reset() { on_ = false; }
+
+private:
+    bool on_ = false;
+    float at_[3] = {0, 0, 0};
 };
 
 class CompassView {
@@ -98,6 +112,7 @@ public:
     int foeRow() const { return foeRow_; }    // desde aquí hasta el final del atlas
     // Lo que ocupa la salud del enemigo en el lienzo de la brújula (se sale de él: x, y, ancho y alto)
     static void foeBox(float out[4]);
+    static void healthBox(float out[4]);      // y lo que ocupa la del jugador
     // me, yaw: dónde está y hacia dónde mira (0 al +Y, a derechas)
     void build(const CompassInfo& c, const float me[3], float yaw, std::vector<CompassQuad>& out) const;
     float centre() const { return left_ + kNorthAt * 1024; }  // x del rumbo al que se mira

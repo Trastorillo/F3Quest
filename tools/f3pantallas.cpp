@@ -16,6 +16,7 @@
 #include "data/bsa.h"
 #include "data/esm.h"
 #include "preview.h"
+#include "hit_boxes.h"
 #include "world/cell.h"
 #include "world/character.h"
 #include "world/collision.h"
@@ -46,7 +47,7 @@ int pantallasCommand(int argc, char** argv) {
         if (!a->open(dir + "/Fallout - " + n + ".bsa", &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         gd.addArchive(std::move(a));
     }
-    std::filesystem::create_directories(out);
+    std::filesystem::create_directories(out + "/zonas");
     int bad = 0;
     auto check = [&](const char* what, bool ok) {
         std::printf("%-4s %s\n", ok ? "OK" : "MAL", what);
@@ -202,6 +203,8 @@ int pantallasCommand(int argc, char** argv) {
         char file[80];
         std::snprintf(file, sizeof file, "/%02d_%s.png", ++n, name);
         writePng(out + file, PipboyView::kW, PipboyView::kH, rgb);
+        drawHits(rgb, PipboyView::kW, PipboyView::kH, view.hits());
+        writePng(out + "/zonas" + file, PipboyView::kW, PipboyView::kH, rgb);
         std::printf("%-24s datos %5.1f ms, dibujo %5.0f ms, %zu líneas\n", name, a, b, s.rows.size());
         return s;
     };
@@ -271,6 +274,51 @@ int pantallasCommand(int argc, char** argv) {
     go(I::Down, 3);
     shot("general");
 
+    // Con el láser: señalar un renglón lo elige sin mover la lista, y los demás botones hacen lo suyo
+    const auto hit = [&](int kind, int index) -> const MenuHit* {
+        for (const MenuHit& b : view.hits().all) if (b.kind == kind && b.index == index) return &b;
+        return nullptr;
+    };
+    {
+        m.setPointing(true);
+        shot("laser_general");
+        int seen = 0, moved = 0, wrong = 0;
+        const std::vector<MenuHit> all = view.hits().all;
+        for (const MenuHit& b : all) {
+            if (b.kind != MenuHit::kRow) continue;
+            ++seen;
+            m.pointRow(b.index);
+            const PipState s = m.pipState();
+            std::vector<uint8_t> px;
+            view.render(s, px);
+            wrong += s.selected != b.index;
+            const MenuHit* now = hit(MenuHit::kRow, b.index);
+            moved += !now || std::fabs(now->y0 - b.y0) > 0.03f;
+        }
+        std::printf("     %d renglones a la vista\n", seen);
+        check("señalar cada renglón lo elige, y se queda donde estaba", seen > 5 && !wrong && !moved);
+        const float y = all.empty() ? 0 : hit(MenuHit::kRow, m.pipState().selected)->y0;
+        const int was = m.pipState().selected;
+        m.pointScroll(2, false);
+        shot("laser_arrastrado");
+        const MenuHit* now = hit(MenuHit::kRow, was + 2);
+        check("arrastrar pasa la lista", m.pipState().selected == was + 2 && now && std::fabs(now->y0 - y) < 0.04f);
+        m.pointTab(0, hit(MenuHit::kSub, -4) ? -4 : 0);
+        check("la pestaña de abajo que se pulsa", m.pipState().sub == PipState::kStatus);
+        shot("laser_estado");
+        check("las seis partes del cuerpo y las tres páginas se pueden señalar", hit(MenuHit::kLimb, 0) && hit(MenuHit::kLimb, 5) && hit(MenuHit::kPick, 0) && hit(MenuHit::kPick, 2) && hit(MenuHit::kButton, int(I::Accept)));
+        cs.damageAV(P, av::LeftAttackCondition, 60);
+        m.pointLimb(2);
+        const int n0 = cs.playerInventory().count(stim);
+        const double arm = cs.getAV(P, av::LeftAttackCondition);
+        check("la primera vez se elige la parte", m.pipState().limb == 2 && n0 > 0);
+        m.pointLimb(2);
+        check("y la segunda se cura", cs.getAV(P, av::LeftAttackCondition) > arm && cs.playerInventory().count(stim) == n0 - 1);
+        m.pointRow(1);
+        check("señalar otra página lo deja", m.pipState().limb < 0 && m.pipState().status == 1);
+        m.pointTab(0, 4);
+        m.setPointing(false);
+    }
     go(I::NextTab);
     shot("armas");
     const uint32_t before1 = cs.playerWeapon();
@@ -338,6 +386,7 @@ int pantallasCommand(int argc, char** argv) {
         go(I::Alt);
         go(I::Down);
         shot("armas_reparar");
+        check("la cantidad que se suelta tiene sus flechas", hit(MenuHit::kLess, 2) && hit(MenuHit::kMore, 2));
         const int n2 = cs.playerInventory().count(gun);
         go(I::Accept);
         check("se repara desde el Pip-Boy", cs.playerInventory().count(gun) == n2 - 1 && cs.itemCondition(P, gun) > 0.4f);
@@ -484,6 +533,25 @@ int pantallasCommand(int argc, char** argv) {
     shot("mapa_mundial_cerca");
     go(I::Alt);
     shot("mapa_mundial_lejos");
+    {
+        m.setPointing(true);
+        shot("laser_mapa");
+        const PipState s0 = m.pipState();
+        m.pointMap(0.1f, 0.05f);
+        const PipState s1 = m.pipState();
+        std::printf("     centro del mapa: %.3f %.3f -> %.3f %.3f, zoom %.1f\n", s0.atU, s0.atV, s1.atU, s1.atV, s1.zoom);
+        check("arrastrar el mapa lo lleva con el dedo", s1.atU < s0.atU - 0.05f && s1.atV < s0.atV - 0.02f);
+        const MenuHit* dot = nullptr;
+        for (const MenuHit& b : view.hits().all) if (b.kind == MenuHit::kDot) dot = &b;
+        check("las marcas se señalan", dot != nullptr);
+        if (dot) {
+            const int row = dot->index;
+            m.pointRow(row);
+            check("y pulsar una la elige", m.pipState().selected == row);
+        }
+        m.pointRow(s0.selected);
+        m.setPointing(false);
+    }
     go(I::Right);
     go(I::Down);
     shot("misiones");

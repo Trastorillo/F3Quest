@@ -26,6 +26,7 @@ struct PipDot {
     std::string name;
     bool selected = false;
     float light = 1;
+    int row = -1;                    // el renglón que la elige
 };
 
 // Geometría de alrededor del jugador para el mapa local
@@ -48,6 +49,8 @@ struct PipState {
     int selected = 0;
     int scroll = 0;                  // renglones del texto que se han pasado
     bool reading = false;
+    bool pointing = false;           // con un puntero (menu_pointer.h): la lista se queda quieta
+    int dragged = 0;
     // Cabecera
     std::string level, hp, ap, xp, weight, dr, caps, place, date;
     // Estado: 0 CND, 1 RAD, 2 EFF
@@ -90,6 +93,7 @@ public:
     void render(const PipState& s, std::vector<uint8_t>& out);  // RGBA, kW × kH
     // Cuántos pasos se puede bajar el texto de lo último pintado
     int textEnd() const { return textEnd_; }
+    const MenuHits& hits() const { return hits_; }  // las zonas de lo último pintado
     bool cardFits() const { return cardFits_; }  // DAM y DR de lo último pintado caben en su casilla con el signo
 
 private:
@@ -103,11 +107,17 @@ private:
     void map(const PipState& s, bool world);
     void tabs(MenuDoc& d, const char* line, const std::vector<std::string>& names, int current);
     void button(MenuDoc& d, const char* name, const std::string& text, int icon);
+    void collect(const PipState& s);
 
     const GameData& data_;
     MenuDoc doc_[3];
     std::shared_ptr<const PipLocal> drawn_;  // mapa local que ya está en la textura
     std::vector<uint8_t> canvas_;
+    MenuHits hits_;
+    bool pointing_ = false;
+    int dragged_ = 0, draggedSeen_ = 0;
+    std::string keptOf_;
+    float kept_ = 0;
     std::atomic<int> textEnd_{0};
     std::atomic<bool> cardFits_{true};
 };

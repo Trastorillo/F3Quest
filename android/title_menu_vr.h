@@ -69,12 +69,16 @@ public:
     // Lo elegido desde la última llamada (y la partida, con kLoad/kContinue)
     Choice take(std::string* save);
 
+    // Con un puntero (world/menu_pointer.h)
+    bool pointPanel(f3::MenuPointer::Panel& p) const;
+    void point(const f3::MenuPointer::Out& o);
     void initGl();
     void draw(const float eyeVp[16]);
 
 private:
     using Page = f3::StartMenuView::Page;
     void redraw();
+    void model(float m[16]) const;
     void backToMain();
     void confirm(bool yes);
     double now() const;
@@ -93,6 +97,11 @@ private:
     int category_ = 0, option_ = 0;
     int heldX_ = 0, heldY_ = 0;
     double againX_ = 0, againY_ = 0;
+    f3::MenuHits hits_;  // de lo que se ve
+    bool pointing_ = false, pointPick_ = false, pointBack_ = false, pointMore_ = false;
+    int dragged_ = 0;
+    f3::KeptScroll kept_;
+    mutable float model_[16] = {};
     bool anchored_ = false;
     static constexpr float kDist = 2.5f, kWidth = 2.4f;  // metros
     float dist_ = kDist;

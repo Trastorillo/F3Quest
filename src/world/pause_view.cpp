@@ -94,7 +94,10 @@ int PauseView::render(const MenuScreen& m, const float rgb[3], std::vector<uint8
     text(out, kFont, kEdge, 28, fit(kFont, utf8ToGameText(m.title), kW - 2 * kEdge), ink);
     fill(out, kEdge, kHead - 4, kW - kEdge, kHead - 2, bar);
     fill(out, kEdge, kH - kFoot, kW - kEdge, kH - kFoot + 2, bar);
-    text(out, kSmall, kEdge, float(kH - kFoot + 20), fit(kSmall, utf8ToGameText(m.footer), kW - 2 * kEdge), ink);
+    const std::string foot = fit(kSmall, utf8ToGameText(m.footer), kW - 2 * kEdge);
+    text(out, kSmall, kEdge, float(kH - kFoot + 20), foot, ink);
+    hits_ = {};
+    hits_.footer(foot, float(kH - kFoot + 4) / kH, float(kH - 4) / kH, [&](size_t i) { return (kEdge + doc_.textWidth(kSmall, foot.substr(0, i))) / kW; });
 
     // Lo elegido, debajo de la lista
     const bool photo = m.picture && m.picture->width > 0 && m.picture->rgba.size() == size_t(m.picture->width) * size_t(m.picture->height) * 4;
@@ -120,6 +123,9 @@ int PauseView::render(const MenuScreen& m, const float rgb[3], std::vector<uint8
 
     int first = n > rows ? std::clamp(m.selected - rows + 2, 0, n - rows) : 0;
     if (n > rows && m.selected < first) first = std::max(0, m.selected);
+    if (m.pointing) first = kept_.place(m.title + std::to_string(n), m.selected, rows, n, m.scroll, first);
+    else kept_.of.clear();
+    if (n > rows) hits_.step = float(kRow) / kH;
     const int last = std::min(n, first + rows);
     for (int i = first; i < last; ++i) {
         const MenuLine& l = m.lines[size_t(i)];
@@ -133,6 +139,14 @@ int PauseView::render(const MenuScreen& m, const float rgb[3], std::vector<uint8
         if (l.mark) text(out, kFont, 34, float(top + 15), "*", c);
         text(out, kFont, x, float(top + 15), fit(kFont, utf8ToGameText(l.text), right - valueW - x), c);
         if (!value.empty()) text(out, kFont, right - valueW + 24, float(top + 15), value, c);
+        if (!l.selectable) continue;
+        const float y0 = float(top) / kH, y1 = float(top + kRow) / kH;
+        hits_.add(float(kEdge - 8) / kW, y0, float(kW - kEdge - 10) / kW, y1, MenuHit::kRow, i);
+        if (value.size() > 2 && value.front() == '<' && value.back() == '>') {
+            const float mid = right - (valueW - 24) / 2;
+            hits_.add((right - valueW - 10) / kW, y0, mid / kW, y1, MenuHit::kLess, i);
+            hits_.add(mid / kW, y0, float(kW - kEdge - 10) / kW, y1, MenuHit::kMore, i);
+        }
     }
     if (first > 0) arrow(out, kW - kEdge, kHead + 8, true, bar);
     if (last < n) arrow(out, kW - kEdge, infoY - 14, false, bar);

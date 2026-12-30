@@ -38,6 +38,28 @@ bool axes(const TrackedHand& h, float f[3], float t[3], float n[3]) {
     return true;
 }
 
+// De un punto a un tramo; k: a qué altura de él
+float toSegment(const float* p, const float* a, const float* b, float& k) {
+    float d[3], v[3], q[3];
+    sub(b, a, d), sub(p, a, v);
+    const float l = dot(d, d);
+    k = l > 1e-9f ? std::clamp(dot(v, d) / l, 0.0f, 1.0f) : 0;
+    for (int i = 0; i < 3; ++i) q[i] = a[i] + d[i] * k;
+    return dist(p, q);
+}
+
+// Aire entre la yema del pulgar y el índice
+float thumbGap(const TrackedHand& h) {
+    const auto r = [&](int j) { return h.radius[j] > 0.003f && h.radius[j] < 0.02f ? h.radius[j] : 0.008f; };
+    float best = 1;
+    for (int j = kIndex1; j < kIndexTip; ++j) {
+        float k;
+        const float d = toSegment(h.pos[kThumbTip], h.pos[j], h.pos[j + 1], k);
+        best = std::min(best, d - r(j) * (1 - k) - r(j + 1) * k);
+    }
+    return best - r(kThumbTip);
+}
+
 }  // namespace
 
 bool handShape(const TrackedHand& in, HandShape& out) {
@@ -78,12 +100,146 @@ void HandGestures::step(int dx, int dy) {
     queue_[1] = std::clamp(queue_[1] + dy, -4, 4);
 }
 
+bool HandGestures::thumb(int h, const HandGesturesInput& in, const HandShape& s, float shut, float dt, HandGesturesOutput& o) {
+    Thumb& T = thumb_[h];
+    const TrackedHand& H = in.hand[h];
+    // Puño: con el índice estirado, el pulgar es para el arma
+    const bool fist = shut > (T.fist > 0 ? 0.45f : 0.55f) && s.curl[0] > (T.fist > 0 ? 0.34f : HandGestures::kStraight) && !pinch_[h].on;
+    if (!fist || in.systemGesture[h] || (h == 1 && in.armed && ready_[1] > 0)) {
+        T = Thumb();
+        return false;
+    }
+    T.fist += dt;
+    float f[3], t[3], n[3], v[3];
+    axes(H, f, t, n);
+    sub(H.pos[kThumbTip], H.pos[kIndex1], v);
+    const float now[3] = {dot(v, f), dot(v, t), dot(v, n)}, gap = thumbGap(H);
+    stats.gap[h] = std::min(stats.gap[h], gap);
+    if (!T.on) {
+        if (gap > kOn) return false;
+        const float held = T.fist;
+        T = Thumb();
+        T.on = true, T.fist = held;
+        std::memcpy(T.from, now, sizeof now), std::memcpy(T.at, now, sizeof now);
+        ++stats.touches[h];
+        // Cerrar el puño ya deja el pulgar encima: eso no es un toque
+        if (held < 0.15f) T.time = 1;
+        return false;
+    }
+    T.time += dt;
+    const float k = 1 - std::exp(-dt / 0.02f);
+    float d[3];
+    for (int i = 0; i < 3; ++i) T.at[i] += (now[i] - T.at[i]) * k, d[i] = T.at[i] - T.from[i];
+    if (gap > kOff || now[1] - T.from[1] > kLift) {
+        const bool tap = !T.dead && T.time < 0.3f && T.far < kThumbDead;
+        const float held = T.fist;
+        T = Thumb();
+        T.fist = held;
+        if (tap) {
+            ++stats.taps[h];
+            if (h == 1) { if (useWait_ <= 0) use_.hit(), useWait_ = 0.25f; }
+            else if (!in.menu) reload_.hit();
+            else if (backWait_ <= 0) back_.hit(), backWait_ = 0.25f;
+        }
+        return false;
+    }
+    // Como el stick de un mando cogido así: adelante es hacia donde va la mano, y los lados, en horizontal aunque esté girada
+    float side[3] = {-f[2], 0, f[0]};
+    if (std::sqrt(side[0] * side[0] + side[2] * side[2]) < 0.35f) side[0] = std::cos(in.headYaw), side[2] = -std::sin(in.headYaw);
+    norm(side);
+    float w[3];
+    for (int i = 0; i < 3; ++i) w[i] = f[i] * d[0] + t[i] * d[1] + n[i] * d[2];
+    const float x = dot(w, side), y = d[0], len = std::sqrt(x * x + y * y);
+    T.far = std::max(T.far, len), stats.reach[h] = std::max(stats.reach[h], len);
+    // Quieto cerca del centro, el centro se va con él (nadie deja el pulgar clavado); y si se pasa de largo, lo sigue: volver ya frena
+    const float drift = len < kThumbDead ? 1 - std::exp(-dt / 1.5f) : len > 0.024f ? 1 - 0.024f / len : 0;
+    for (int i = 0; i < 3; ++i) T.from[i] += d[i] * drift;
+    if (T.dead) return false;
+    const bool ahead = std::fabs(y) > std::fabs(x) * 1.2f;
+    if (len < kFlick * 0.6f) T.spent = false, T.again = 0;
+    if (in.menu) {
+        if (len < kFlick) return false;
+        T.again -= dt;
+        if (h == 1 && T.again <= 0) step(ahead ? 0 : x > 0 ? 1 : -1, !ahead ? 0 : y > 0 ? 1 : -1), T.again = T.spent ? 0.16f : 0.4f;
+        if (h == 0 && !T.spent) ahead ? (y > 0 ? more_.hit() : void()) : x > 0 ? next_.hit() : prev_.hit();
+        T.spent = true;
+        return true;
+    }
+    if (len < kThumbDead) return false;
+    const float much = std::min(1.0f, (len - kThumbDead) / (kThumbFull - kThumbDead)) / len;
+    if (h == 0) {
+        if (!in.still) o.move[0] = x * much, o.move[1] = y * much, o.run = len > kThumbRun;
+    } else if (!ahead) {
+        o.turn[0] = x * much;
+    } else if (len > kFlick && !T.spent) {
+        T.spent = true;
+        y > 0 ? jump_.hit() : crouch_.hit();
+    }
+    return true;
+}
+
+// La mano de pistola: tres dedos cerrados y el índice estirado
+void HandGestures::pistol(const HandGesturesInput& in, const HandShape& s, float shut, bool have, float dt, HandGesturesOutput& o) {
+    if (!have || in.systemGesture[1]) {
+        upTime_ = downTime_ = 0, drawn_ = true, upSeen_ = false;
+        return;
+    }
+    if (shut < 0.45f) upSeen_ = false;
+    // Señalar en un menú es la misma mano: al cerrarlo hay que deshacerla para que cuente
+    if (in.menu) drawn_ = true, upSeen_ = false, upTime_ = downTime_ = 0;
+    else if (shut < 0.45f || s.curl[0] > 0.55f || downTime_ > 0.1f) drawn_ = false;
+    if (in.menu || shut < 0.55f || pinch_[1].on) {
+        upTime_ = downTime_ = 0;
+        return;
+    }
+    const TrackedHand& H = in.hand[1];
+    float f[3], t[3], n[3], v[3];
+    axes(H, f, t, n);
+    sub(H.pos[kThumbTip], H.pos[kThumb1], v);
+    norm(v);
+    const float up = dot(v, t);
+    if (s.curl[0] > kStraight) {
+        if (up < kThumbDown) upSeen_ = false;  // lo ha bajado disparando: es sujetarla, no guardarla
+        upTime_ = downTime_ = 0;
+        return;
+    }
+    upTime_ = up > kThumbUp ? upTime_ + dt : 0;
+    downTime_ = up < kThumbDown ? downTime_ + dt : 0;
+    if (upTime_ > 0.1f) upSeen_ = true;
+    if (!in.armed && !drawn_ && upTime_ > 0.12f) o.draw = drawn_ = true;
+    if (in.armed && upSeen_ && downTime_ > 0.25f) o.stow = true, upSeen_ = false;
+}
+
+// Mirarse la muñeca como quien mira la hora: el antebrazo cruzado por delante, su dorso hacia la cara y los ojos en él
+void HandGestures::wristLook(const HandGesturesInput& in, bool have, const float right[3], float dt, HandGesturesOutput& o) {
+    bool looks = false, gone = false;
+    if (have && !in.systemGesture[0] && !pinch_[0].on && !(thumb_[0].on && thumb_[0].far > kThumbDead)) {
+        float f[3], t[3], n[3], to[3];
+        axes(in.hand[0], f, t, n);  // en la izquierda n sale por la palma
+        sub(in.hand[0].pos[kWrist], in.head, to);
+        const float away = std::sqrt(dot(to, to));
+        norm(to);
+        gone = away > 0.7f || dot(to, in.look) < 0.6f;
+        const float ease = looked_ ? 0.15f : 0;  // para deshacerlo hay que apartarla de verdad
+        looks = away > 0.12f && away < 0.65f && dot(to, in.look) > 0.87f - ease && dot(n, to) > 0.5f - ease && dot(f, right) > 0.45f - ease;
+    }
+    awayTime_ = looks ? 0 : awayTime_ + dt;
+    lookTime_ = looks ? lookTime_ + dt : 0;
+    if (awayTime_ > 0.25f) looked_ = false;
+    goneTime_ = gone && in.menu && in.pip && in.pipWrist ? goneTime_ + dt : 0;
+    if (goneTime_ > 0.5f) o.closePip = true, goneTime_ = 0;
+    if (looked_ || lookTime_ < 0.3f) return;
+    looked_ = true;
+    if (!in.menu) more_.hit();
+    else if (in.pip && !in.pipWrist) o.closePip = true;
+}
+
 HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
     HandGesturesOutput o;
     const float dt = std::clamp(in.dt, 0.0f, 0.1f);
     const float right[3] = {std::cos(in.headYaw), 0, -std::sin(in.headYaw)}, ahead[3] = {-std::sin(in.headYaw), 0, -std::cos(in.headYaw)};
     useWait_ -= dt, backWait_ -= dt, pauseWait_ -= dt;
-    // Un toque del pulgar y un pellizco se parecen: el sistema puede avisar de los dos por el mismo gesto
+    // Un toque del pulgar y un pellizco se parecen: un gesto no cuenta por los dos
     const auto use = [&] { if (useWait_ <= 0) use_.hit(), useWait_ = 0.25f; };
     const auto back = [&] { if (backWait_ <= 0) back_.hit(), backWait_ = 0.25f; };
     const auto pause = [&] { if (pauseWait_ <= 0) pause_.hit(), pauseWait_ = 0.6f; };
@@ -92,23 +248,20 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         // Se ha abierto o cerrado un menú: lo que esté a medias no es para lo de ahora
         menuWas_ = in.menu;
         for (Pinch& p : pinch_) p.dead = p.on;
+        for (Thumb& t : thumb_) t.dead = t.on;
         queue_[0] = queue_[1] = 0;
-        nudgeLeft_ = turnLeft_ = 0;
-        walk_ = 0;
     }
-    if (in.still) walk_ = 0, nudgeLeft_ = 0;
-    // Sin ver la izquierda un rato no hay forma de pararlo
-    lost_ = in.hand[0].valid ? 0 : lost_ + dt;
-    if (lost_ > kLost) walk_ = 0;
 
     HandShape shape[2];
     bool have[2], facing[2] = {false, false};
+    float closed[2] = {0, 0};
     for (int h = 0; h < 2; ++h) {
         have[h] = handShape(in.hand[h], shape[h]);
         Pinch& p = pinch_[h];
         if (!have[h]) {
             // Mano perdida: suelta todo, y no cuenta como un toque
             p = Pinch();
+            thumb_[h] = Thumb();
             grab_[h] = trigger_[h] = false;
             ready_[h] = 0;
             continue;
@@ -120,7 +273,7 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         norm(eye);
         // n sale por el dorso en la derecha y por la palma en la izquierda
         facing[h] = dot(n, eye) * (h ? -1.0f : 1.0f) > 0.65f;
-        const float shut = (shape[h].curl[1] + shape[h].curl[2] + shape[h].curl[3]) / 3;
+        const float shut = closed[h] = (shape[h].curl[1] + shape[h].curl[2] + shape[h].curl[3]) / 3;
         if (!grab_[h] && shut > 0.68f && !p.on) grab_[h] = true;
         else if (grab_[h] && shut < 0.45f) grab_[h] = false;
         o.grab[h] = grab_[h];
@@ -131,7 +284,8 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         else if (index > kPull && ready_[h] >= kReady) trigger_[h] = true;
 
         const float gap = dist(H.pos[kThumbTip], H.pos[kIndexTip]);
-        if (!p.on && gap < kPinch && shut < 0.68f && !grab_[h]) {
+        const bool points = in.pointer && h == 1;  // señalando se pellizca con los demás dedos cerrados
+        if (!p.on && gap < kPinch && (points ? index < 0.8f : shut < 0.68f && !grab_[h])) {
             p = Pinch();
             p.on = true;
             for (int k = 0; k < 3; ++k) p.from[k] = (H.pos[kThumbTip][k] + H.pos[kIndexTip][k]) * 0.5f;
@@ -151,13 +305,15 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         const float drag[2] = {dot(d, right), in.menu ? d[1] : dot(d, ahead)};
         const float len = std::sqrt(drag[0] * drag[0] + drag[1] * drag[1]);
         if (open) {
-            if (!p.dead && !p.moved && p.time < kTap) h ? use() : in.menu ? back() : void();
+            if (!p.dead && !p.moved && p.time < kTap && !points && !p.laser) h ? use() : in.menu ? back() : void();
             p = Pinch();
             continue;
         }
         if (len > kDead) p.moved = true;
         if (p.dead) continue;
-        if (in.menu && in.map && h == 1) {
+        if (points) {
+            o.press = p.laser = true;
+        } else if (in.menu && in.map && h == 1) {
             if (len > kDead) for (int k = 0; k < 2; ++k) o.pan[k] = std::clamp(drag[k] / kFull, -1.0f, 1.0f);
         } else if (in.menu) {
             for (int k = 0; k < 2; ++k)
@@ -166,7 +322,6 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         } else if (len > kDead) {
             const float much = std::min(1.0f, (len - kDead) / (kFull - kDead)) / len;
             if (h == 0) {
-                walk_ = 0;
                 if (!in.still) o.move[0] = drag[0] * much, o.move[1] = drag[1] * much, o.run = len > kRun;
             } else if (std::fabs(drag[0]) > kDead) {
                 o.turn[0] = std::clamp((drag[0] > 0 ? drag[0] - kDead : drag[0] + kDead) / (kFull - kDead), -1.0f, 1.0f);
@@ -193,7 +348,7 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         // Señalando: con la mano cerrada o abierta es cruzarse de brazos
         const bool points = shape[1].curl[0] < 0.45f && shape[1].curl[2] > shape[1].curl[0] + 0.1f;
         if (best > kTouchOff && !touching_) touchArmed_ = true;
-        if (!touching_ && touchArmed_ && best < kTouch && points) touching_ = true, touchArmed_ = touchSpent_ = false, touchTime_ = 0;
+        if (!touching_ && touchArmed_ && !in.pointer && best < kTouch && points) touching_ = true, touchArmed_ = touchSpent_ = false, touchTime_ = 0;
         if (touching_) {
             pinch_[1].dead = pinch_[1].on;
             touchTime_ += dt;
@@ -208,43 +363,15 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         touching_ = false;
     }
 
-    // El pulgar sobre el lado del índice
     for (int h = 0; h < 2; ++h) {
-        const HandGesturesInput::Thumb& g = in.thumb[h];
-        if (in.systemGesture[h] || touching_) continue;
-        if (in.menu) {
-            if (h == 1) step(g.right - g.left, g.forward - g.back);
-            if (h == 1 && g.tap) use();
-            if (h == 0 && g.tap) back();
-            if (h == 0 && g.left) prev_.hit();
-            if (h == 0 && g.right) next_.hit();
-            if (h == 0 && g.forward) more_.hit();
-        } else if (h == 0) {
-            if (g.forward && !in.still) walk_ = std::min(walk_ + 1, 2);
-            else if (g.tap && !walk_) reload_.hit();
-            else if (g.tap) walk_ = 0;
-            else if (g.back && walk_) walk_ = 0;
-            else if ((g.back || g.left || g.right) && !in.still) {
-                nudge_[0] = float(g.right - g.left), nudge_[1] = g.back ? -1.0f : 0.0f;
-                nudgeLeft_ = 0.5f;
-            }
-        } else {
-            if (g.left || g.right) turn_ = g.right ? 1.0f : -1.0f, turnLeft_ = 0.35f;
-            if (g.tap) use();
-            if (g.forward) jump_.hit();
-            if (g.back) crouch_.hit();
-        }
+        if (have[h] && !touching_) thumb(h, in, shape[h], closed[h], dt, o);
+        else thumb_[h] = Thumb();
     }
+    pistol(in, shape[1], closed[1], have[1] && !touching_, dt, o);
+    wristLook(in, have[0], right, dt, o);
     if (in.menuPressed) pause();
 
-    if (!in.menu) {
-        if (walk_ && !pinch_[0].on) o.move[1] = 1, o.run = walk_ == 2;
-        if (nudgeLeft_ > 0) {
-            nudgeLeft_ -= dt;
-            if (!pinch_[0].on) for (int k = 0; k < 2; ++k) o.move[k] = std::clamp(o.move[k] + nudge_[k], -1.0f, 1.0f);
-        }
-        if (turnLeft_ > 0) turnLeft_ -= dt, o.turn[0] = turn_;
-    } else {
+    if (in.menu) {
         stepTime_ -= dt;
         if (stepTime_ <= 0) {
             const bool was = stepNow_[0] || stepNow_[1];

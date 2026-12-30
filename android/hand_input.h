@@ -13,8 +13,8 @@ struct HandInputFrame {
     XrSpace space = XR_NULL_HANDLE;
     XrTime time = 0;
     float dt = 0;
-    float head[3] = {0, 0, 0}, headYaw = 0;
-    bool menu = false, vats = false, map = false, still = false, armed = false;
+    float head[3] = {0, 0, 0}, headYaw = 0, look[3] = {0, 0, -1};
+    bool menu = false, pointer = false, pip = false, pipWrist = false, vats = false, map = false, still = false, armed = false;
     bool focused = true;  // el juego es lo que tiene delante (no el menú de las gafas)
 };
 
@@ -26,7 +26,7 @@ public:
     void wanted(const std::function<bool(const char*)>& has, std::vector<const char*>& exts);
     // Con la sesión creada
     void init(XrInstance instance, XrSystemId system, XrSession session);
-    // Gestos del pulgar, en el conjunto de acciones del juego y antes de adjuntarlo
+    // Decirle al sistema que el juego también se juega con las manos, en su conjunto de acciones y antes de adjuntarlo
     void createActions(XrInstance instance, XrActionSet set);
     // Justo después de xrSyncActions. Devuelve true si se acaba de pasar de los mandos a las manos o al revés
     bool update(XrSession session, const HandInputFrame& f);
@@ -37,6 +37,11 @@ public:
     const f3::HandShape& shape(int h) const { return shape_[h]; }
     bool shut(int h) const { return on_ && have_[h] && out_.grab[h]; }
     bool running() const { return on_ && out_.run; }
+    const f3::HandGesturesOutput& out() const { return out_; }
+    // Hacia dónde señala la derecha (en el espacio de HandInputFrame): el rayo del sistema o, sin él, del hombro al nudillo
+    bool ray(float from[3], float dir[3]) const;
+    // Su yema y hacia dónde va el índice, para tocar de cerca
+    bool finger(float tip[3], float dir[3]) const;
 
     // Qué acción es cada cosa. hand: 0 izquierda, 1 derecha
     struct Actions {
@@ -61,8 +66,7 @@ private:
     XrHandTrackerEXT tracker_[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
     PFN_xrLocateHandJointsEXT locateJoints_ = nullptr;
     PFN_xrDestroyHandTrackerEXT destroy_ = nullptr;
-    XrAction thumb_[2][5] = {};  // izquierda, derecha, adelante, atrás y toque
-    bool thumbWas_[2][5] = {}, menuWas_ = false;
+    bool menuWas_ = false;
     XrPath touch_ = XR_NULL_PATH;
     bool on_ = false, have_[2] = {false, false};
     float held_[2] = {1e9f, 1e9f};  // cuánto hace que se vio cada mano: un parpadeo no la quita
@@ -70,4 +74,8 @@ private:
     f3::HandGestures gestures_;
     f3::HandGesturesOutput out_;
     bool menu_ = false;
+    f3::TrackedHand right_;
+    float from_[3] = {0, 0, 0}, dir_[3] = {0, 0, -1}, head_[3] = {0, 0, 0}, yaw_ = 0;
+    bool ray_ = false;
+    float logTime_ = 0;
 };

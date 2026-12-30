@@ -89,14 +89,16 @@ bool CompassVr::init(const f3::GameData& data) {
     }
     uMvp_ = glGetUniformLocation(program_, "uMvp");
     uTex_ = glGetUniformLocation(program_, "uTex");
-    glGenVertexArrays(1, &vao_);
-    glBindVertexArray(vao_);
-    glGenBuffers(1, &vbo_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, kStride * 4, (void*)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, kStride * 4, (void*)16);
+    glGenVertexArrays(2, vao_);
+    glGenBuffers(2, vbo_);
+    for (int i = 0; i < 2; ++i) {
+        glBindVertexArray(vao_[i]);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_[i]);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, kStride * 4, (void*)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, kStride * 4, (void*)16);
+    }
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     const f3::Image& a = v->atlas();
@@ -115,7 +117,7 @@ bool CompassVr::init(const f3::GameData& data) {
 
 void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, f3::CombatWorld* combat, const f3::GameData* data,
                        bool clear, const float head[16], const float me[3], float yaw, const float look[3]) {
-    count_ = 0;
+    count_ = handCount_ = 0;
     if (off || !f3::kCompass.enabled || !clear || !world || !data) {
         compass_.refresh();  // al volver, lo de ese momento
         return;
@@ -134,8 +136,10 @@ void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, 
     view_->build(info, me, yaw, quads_);
     float main[3], alt[3];
     for (int i = 0; i < 3; ++i) main[i] = linear(color[i]), alt[i] = linear(f3::CompassView::kAlt[i]);
+    for (int part = 1; part >= 0; --part) {
     verts_.clear();
     for (const f3::CompassQuad& q : quads_) {
+        if (q.hand != (part == 1)) continue;
         const float* c = q.alt ? alt : main;
         const float a = q.alpha * f3::kCompass.alpha * opacity;
         for (int i : {0, 1, 2, 0, 2, 3}) {
@@ -144,9 +148,10 @@ void CompassVr::update(float dt, f3::GameWorld* world, f3::CharacterSystem* cs, 
             verts_.insert(verts_.end(), v, v + kStride);
         }
     }
-    count_ = GLsizei(verts_.size() / kStride);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+    (part ? handCount_ : count_) = GLsizei(verts_.size() / kStride);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo_[part]);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts_.size() * sizeof(float)), verts_.data(), GL_STREAM_DRAW);
+    }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     std::memcpy(head_, head, sizeof head_);
     setDistance(f3::kCompass.distance);
@@ -181,12 +186,15 @@ void CompassVr::setDistance(float metres) {
     mul(head_, place, model_);
 }
 
+void CompassVr::setHand(const float* elbow, const float wrist[3], const float eye[3], float dt) {
+    handOn_ = elbow && handCount_ && health_.place(elbow, wrist, eye, dt, handModel_);
+    if (!elbow) health_.reset();
+}
+
 void CompassVr::draw(const float viewProj[16]) const {
     if (!count_) return;
     float mvp[16];
-    mul(viewProj, model_, mvp);
     glUseProgram(program_);
-    glUniformMatrix4fv(uMvp_, 1, GL_FALSE, mvp);
     glUniform1i(uTex_, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex_);
@@ -194,9 +202,14 @@ void CompassVr::draw(const float viewProj[16]) const {
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBindVertexArray(vao_);
-    glDrawArrays(GL_TRIANGLES, 0, count_);
-    f3x::SpaceWarp::get().addLabel(f3x::warpKey(this, 0, 0), vao_, count_, mvp, tex_, f3x::SpaceWarp::Uv::kPosZw);
+    for (int i = 0; i < (handOn_ ? 2 : 1); ++i) {
+        const GLsizei n = i ? handCount_ : count_;
+        mul(viewProj, i ? handModel_ : model_, mvp);
+        glUniformMatrix4fv(uMvp_, 1, GL_FALSE, mvp);
+        glBindVertexArray(vao_[i]);
+        glDrawArrays(GL_TRIANGLES, 0, n);
+        f3x::SpaceWarp::get().addLabel(f3x::warpKey(this, size_t(i), 0), vao_[i], n, mvp, tex_, f3x::SpaceWarp::Uv::kPosZw);
+    }
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);

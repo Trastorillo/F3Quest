@@ -130,6 +130,8 @@ struct RaceMenuVr::Impl {
     vrtext::Panel panel;
     bool dirty = true;
     int scroll = 0;
+    bool pointing = false;  // con un puntero, la lista no se mueve al señalar los de los extremos
+    f3::MenuHits hits;
     float anchorYaw = 0;
     XrPosef anchorHead{};
     bool anchorSet = false;
@@ -165,11 +167,14 @@ struct RaceMenuVr::Impl {
         canvas.fill(0, 0, kW, kH, kPaper);
         canvas.text(16, 14, "FACE EDITOR", kHead, 3);
         canvas.fill(16, 44, kW - 16, 46, kInk);
+        hits = {};
         if (!editor) return;
         const auto& rows = editor->rows();
         int sel = editor->selected();
-        if (sel < scroll + 1) scroll = std::max(0, sel - 1);
-        if (sel >= scroll + kVisibleRows - 1) scroll = std::min(int(rows.size()) - kVisibleRows, sel - kVisibleRows + 2);
+        const int edge = pointing ? 0 : 1;
+        if (sel < scroll + edge) scroll = std::max(0, sel - edge);
+        if (sel >= scroll + kVisibleRows - edge) scroll = std::min(int(rows.size()) - kVisibleRows, sel - kVisibleRows + 1 + edge);
+        if (int(rows.size()) > kVisibleRows) hits.step = 30.0f / kH;
         scroll = std::max(0, scroll);
         int y = 58;
         std::string fullLabel;
@@ -179,6 +184,15 @@ struct RaceMenuVr::Impl {
             if (i == sel) canvas.fill(10, y - 5, kW - 10, y + 21, kBar);
             std::string v = vrtext::plain(editor->valueText(size_t(i)));
             if (v.size() > 16) v.resize(16);
+            if (!header) {
+                const float y0 = float(y - 7) / kH, y1 = float(y + 23) / kH;
+                hits.add(10.0f / kW, y0, float(kW - 10) / kW, y1, f3::MenuHit::kRow, i);
+                if (!v.empty()) {
+                    const float wide = float(v.size() + 4) * 12, mid = kW - 20 - wide / 2;
+                    hits.add((mid - std::max(wide / 2, 60.0f)) / kW, y0, mid / kW, y1, f3::MenuHit::kLess, i);
+                    hits.add(mid / kW, y0, float(kW - 10) / kW, y1, f3::MenuHit::kMore, i);
+                }
+            }
             if (i == sel && !v.empty()) v = "< " + v + " >";
             // La etiqueta, hasta donde empieza el valor; si no cabe entera, la de la fila elegida sale abajo
             std::string label = vrtext::plain(r.label);
@@ -196,7 +210,9 @@ struct RaceMenuVr::Impl {
             canvas.text(20, kH - 74, fullLabel, kWhite, 2);
         }
         canvas.fill(16, kH - 46, kW - 16, kH - 44, kInk);
-        canvas.text(20, kH - 34, "STICK: SELECT AND CHANGE   A: DONE/RANDOM   B: EXIT", kDim, 2);
+        const std::string foot = "STICK: SELECT AND CHANGE   A: DONE/RANDOM   B: EXIT";
+        canvas.text(20, kH - 34, foot, kDim, 2);
+        hits.footer(foot, float(kH - 42) / kH, 1, [](size_t i) { return float(20 + 12 * int(i)) / kW; });
     }
 
     void startBuild() {
@@ -383,6 +399,7 @@ bool RaceMenuVr::show(std::function<void()> onClose) {
     d->anchorSet = false;
     d->dirty = true;
     d->scroll = 0;
+    d->pointing = false;
     d->builtRev = 0;
     d->holdX = d->holdY = 0;
     d->prevSelect = d->prevBack = true;  // el botón que abrió el menú no cuenta
@@ -458,18 +475,59 @@ void RaceMenuVr::update(float dt, const XrPosef& head, const RaceMenuInput& in) 
     }
 }
 
+// Panel: 0,62 m de ancho, 1,1 m delante, un poco a la izquierda
+void RaceMenuVr::panelModel(float m[16]) const {
+    float r[3], f[3];
+    d->basis(r, f);
+    const XrVector3f& hp = d->anchorHead.position;
+    const float w = 0.62f * size_, h = w * kH / kW, dist = 1.1f * distance_, side = -0.30f * size_;
+    const float at[16] = {r[0] * w, 0, r[2] * w, 0, 0, h, 0, 0, -f[0], 0, -f[2], 0, hp.x + f[0] * dist + r[0] * side, hp.y - 0.05f, hp.z + f[2] * dist + r[2] * side, 1};
+    std::memcpy(m, at, sizeof at);
+}
+
+bool RaceMenuVr::pointPanel(f3::MenuPointer::Panel& p) const {
+    if (!d->open || !d->gl || !d->anchorSet) return false;
+    panelModel(model_);
+    p.id = this, p.model = model_, p.hits = &d->hits, p.busy = d->dirty;
+    return true;
+}
+
+void RaceMenuVr::point(const f3::MenuPointer::Out& o) {
+    Impl& s = *d;
+    if (!s.open || !s.editor || s.dirty) return;
+    s.pointing = true;
+    const auto select = [&](int row) {
+        for (int guard = 0; s.editor->selected() != row && guard < 400; ++guard) {
+            const int was = s.editor->selected();
+            s.editor->move(row > was ? 1 : -1);
+            if (s.editor->selected() == was || (row > was) != (row > s.editor->selected() || row == s.editor->selected())) break;
+        }
+        s.dirty = true;
+    };
+    if (o.settled >= 0 && o.settled != s.editor->selected()) select(o.settled);
+    if (o.scroll) {
+        s.scroll = std::clamp(s.scroll + o.scroll, 0, std::max(0, int(s.editor->rows().size()) - kVisibleRows));
+        s.editor->move(o.scroll), s.dirty = true;
+    }
+    if (!o.click) return;
+    if (o.hit.kind == f3::MenuHit::kButton && o.hit.index == 5) return s.close(false);
+    if (o.hit.kind == f3::MenuHit::kLess || o.hit.kind == f3::MenuHit::kMore) {
+        select(o.hit.index), s.editor->change(o.hit.kind == f3::MenuHit::kMore ? 1 : -1);
+    } else if (o.hit.kind == f3::MenuHit::kRow) {
+        select(o.hit.index);
+        if (s.editor->accept()) return s.close(true);
+    }
+}
+
 void RaceMenuVr::draw(const float eyeVp[16]) {
     Impl& s = *d;
     if (!s.open || !s.gl || !s.anchorSet) return;
     float r[3], f[3];
     s.basis(r, f);
     const XrVector3f& hp = s.anchorHead.position;
-    // Panel: 0,75 m de ancho, 1,1 m delante, un poco a la izquierda
     {
-        float w = 0.62f * size_, h = w * kH / kW, dist = 1.1f * distance_, side = -0.30f * size_;
-        float c[3] = {hp.x + f[0] * dist + r[0] * side, hp.y - 0.05f, hp.z + f[2] * dist + r[2] * side};
-        float m[16] = {r[0] * w, 0, r[2] * w, 0, 0, h, 0, 0, -f[0], 0, -f[2], 0, c[0], c[1], c[2], 1};
-        float mvp[16];
+        float m[16], mvp[16];
+        panelModel(m);
         mul(eyeVp, m, mvp);
         s.panel.draw(mvp);
     }

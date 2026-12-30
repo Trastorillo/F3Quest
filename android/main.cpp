@@ -94,6 +94,7 @@
 #include "soft_gl.h"
 #include "combat_vr.h"
 #include "compass_vr.h"
+#include "pointer_vr.h"
 #include "game_vr.h"
 #include "hand_input.h"
 #include "pipboy.h"
@@ -456,6 +457,8 @@ struct App {
     // fichero "sin_exposicion" en Android/data/io.f3quest/files
     f3::AutoExposure exposure;
     bool exposureOff = false;
+    PointerVr menuRay;                               // láser de los menús, sin mandos
+    bool menuRayOn = false;                          // hay un menú que señalar
     CompassVr compass;                               // brújula del visor (world/compass.h: sitio y tamaño)
     int exposureFrame = 0;
     // Luz del Pip-Boy (Y mantenido): la LIGH del juego, en la muñeca. Encendida hasta que se apaga o se sale de la partida
@@ -655,6 +658,7 @@ struct App {
     bool leftGrip = false, leftGripWas = false;
     int dragHand = 1;                 // la mano que arrastra a un muerto
     struct RawHand { bool valid = false; float pos[3] = {0, 0, 0}, rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; } rawHand[2];  // los mandos, sin pegar al arma
+    float lookStage[3] = {0, 0, -1};  // hacia dónde mira la cabeza, en STAGE
     float elbowAt[2][3] = {}, wristAt[2][3] = {};  // los antebrazos que se pintan
     f3::NifXform handBone[2];                      // y las manos
     float headLevel[3] = {0, 0, 0};   // la cabeza sin su inclinación
@@ -2251,6 +2255,34 @@ bool menuInFront(App& app) {
            app.game.menuOpen() || (app.systemsUp && app.combat.vatsActive());
 }
 
+// Sin mandos, los menús se manejan con el láser que sale de la mano derecha: señalar elige, pellizcar acepta y arrastrar mueve
+// la lista. De cerca, el índice toca la pantalla. Con todo ya colocado: lo que pulse cuenta para el fotograma siguiente
+void updateMenuRay(App& app, const XrVector3f& headPos) {
+    const HandInput& hands = HandInput::get();
+    f3::MenuPointer::Panel p;
+    enum { kNone, kTitle, kRace, kPip, kGame } where = kNone;
+    if (hands.on() && !app.loading.active() && !app.video.active()) {
+        if (app.title.active()) where = app.title.pointPanel(p) ? kTitle : kNone;
+        else if (app.raceMenu.isOpen()) where = app.raceMenu.pointPanel(p) ? kRace : kNone;
+        else if (pipboyCapturesInput(app.pip)) where = pipboyPointPanel(app.pip, p) ? kPip : kNone;
+        else if (app.game.menuOpen()) where = app.game.pointPanel(p) ? kGame : kNone;
+    }
+    app.menuRayOn = where != kNone;
+    if (where != kPip) app.pip.pointWait = 0;  // otra partida empieza su cuenta de cero
+    f3::MenuPointer::Ray ray;
+    ray.valid = where != kNone && hands.ray(ray.from, ray.dir);
+    ray.finger = ray.valid && hands.finger(ray.tip, ray.point);
+    ray.press = hands.on() && hands.out().press;
+    const f3::MenuPointer::Out o = app.menuRay.pointer.update(std::min(app.frameDt, 0.1f), ray, p);
+    const float eye[3] = {headPos.x, headPos.y, headPos.z};
+    if (where == kNone) return app.menuRay.hide();
+    app.menuRay.show(o, p, ray.from, eye, where == kPip && !app.pip.showFront ? f3::CompassView::kMain : app.compass.color);
+    if (where == kTitle) app.title.point(o);
+    if (where == kRace) app.raceMenu.point(o);
+    if (where == kPip) pipboyPoint(app.pip, o);
+    if (where == kGame) app.game.point(o);
+}
+
 // Fuera, siempre; dentro, solo en el modo de Port Dev. Quien tiene la clave y el modo apagado, en ningún sitio
 bool laserWorks(const App& app) {
     if (app.marks.dev() && !app.help.devOn()) return false;
@@ -2703,11 +2735,16 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.menu = menuInFront(app);
         f.vats = app.systemsUp && app.combat.vatsActive();
         const bool pip = pipboyCapturesInput(app.pip) && app.pip.character;
+        f.look[0] = app.lookStage[0], f.look[1] = app.lookStage[1], f.look[2] = app.lookStage[2];
+        f.pointer = f.menu && app.menuRayOn;
+        f.pip = pip && app.pip.character->menus().kind() == f3::CharacterMenus::kPipBoy;
+        f.pipWrist = f.pip && !app.pip.floatingSet;
         f.map = pip && (app.pip.character->menus().mapShown() || app.pip.character->menus().questsShown());
         f.still = app.game.movementLocked();
         f.armed = app.weaponShown;
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
         if (HandInput::get().update(app.session, f)) haptic(app, 0.3f, 60);
+        if (f.pip && HandInput::get().out().closePip) app.pip.character->closeMenu();
     }
     readJump(app);
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -3408,7 +3445,10 @@ void updatePipPanel(App& app, bool forearmValid, const Mat4& forearmStage, bool 
     gi.action = app.turnAction;
     XrActionStateVector2f tv{XR_TYPE_ACTION_STATE_VECTOR2F};
     HandInput::get().stick(app.session, &gi, &tv);
-    if (pipboyFollow(app.pip, forearmValid, forearmStage.m, rightValid, rightHand, g.isActive && g.currentState,
+    // Sin mandos, solo con el puño entero: señalando se tienen cerrados los otros tres dedos
+    const HandInput& free = HandInput::get();
+    const bool grab = g.isActive && g.currentState && (!free.on() || (free.valid(1) && free.shape(1).curl[0] > 0.6f));
+    if (pipboyFollow(app.pip, forearmValid, forearmStage.m, rightValid, rightHand, grab,
                      tv.isActive ? tv.currentState.y : 0.0f, dt))
         haptic(app, 0.4f, 40);
 }
@@ -4449,6 +4489,7 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
         std::memcpy(o.elbow, app.elbowAt[h], sizeof(o.elbow));
         std::memcpy(o.wrist, app.wristAt[h], sizeof(o.wrist));
     }
+    in.draw = HandInput::get().on() && HandInput::get().out().draw, in.stow = HandInput::get().on() && HandInput::get().out().stow;
     in.weapon = c.playerWeapon();
     in.locked = in.weapon && c.playerLocked(in.weapon);
     const auto isLong = [&c](uint32_t id) {
@@ -5570,6 +5611,12 @@ void renderFrame(App& app) {
             LOGI("altura: ojos erguido a %.2f m, %s%s, se suben %.2f m hasta %.0f unidades", app.eyes.base(),
                  app.seated ? "sentado" : "de pie", centered ? ", vista centrada" : "", target / kUnitsPerMeter - app.eyes.base(), target);
     }
+    {
+        XrPosef head = views[0].pose;
+        float m[16];
+        poseMatrix(head, m);
+        for (int i = 0; i < 3; ++i) app.lookStage[i] = -m[8 + i];
+    }
     updatePlayer(app, fs.predictedDisplayTime, headYaw, headPos);
     {
         float eye[3];
@@ -5718,7 +5765,13 @@ void renderFrame(App& app) {
         app.compass.setDistance(app.textDepth.distance());
         app.title.setDistance(app.textDepth.distance());
         app.combat.setVatsDistance(app.textDepth.distance());
+        const Mat4 toStage = worldToStage(app);
+        const auto stage = [&](const float w[3], float o[3]) { for (int i = 0; i < 3; ++i) o[i] = toStage.m[i] * w[0] + toStage.m[4 + i] * w[1] + toStage.m[8 + i] * w[2] + toStage.m[12 + i]; };
+        float elbow[3], wrist[3];
+        stage(app.elbowAt[0], elbow), stage(app.wristAt[0], wrist);
+        app.compass.setHand(app.rawHand[0].valid && !app.bodyPalette.empty() && !app.bulletOn ? elbow : nullptr, wrist, at, app.frameDt);
     }
+    updateMenuRay(app, headPos);
     parts.poseMs += msSince(poseStart);
     const auto drawStart = std::chrono::steady_clock::now();
     const double coverBefore = parts.coverMs;
@@ -5789,6 +5842,7 @@ void renderFrame(App& app) {
                 app.video.draw(eyeVp.m);  // solo el vídeo, en una sala a oscuras
             } else if (titleOnly) {
                 app.title.draw(eyeVp.m);
+                app.menuRay.draw(eyeVp.m);
             } else if (app.loading.active()) {
                 app.loading.draw(eyeVp.m);
             } else {
@@ -5840,6 +5894,7 @@ void renderFrame(App& app) {
                     app.game.draw(eyeVp.m);
                 }
                 if (app.raceMenu.isOpen()) app.raceMenu.draw(eyeVp.m);
+                app.menuRay.draw(eyeVp.m);
                 if (app.coop.active()) {
                     XrPosef head = views[0].pose;
                     head.position = headPos;
