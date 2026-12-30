@@ -71,7 +71,7 @@ vec3 steelAt(vec3 c) {
     if (uSteel <= 0.0) return c;
     vec3 g = sqrt(max(c, 0.0));
     float hi = max(max(g.r, g.g), max(g.b, 0.02)), lo = min(min(g.r, g.g), g.b);
-    rSteel = uSteel * rAmount * clamp(1.3 - (hi - lo) / hi * STEEL_RUST, 0.1, 1.0) * min(hi * STEEL_LIGHT, 1.6);
+    rSteel = uSteel * abs(vTan.w) * rAmount * clamp(1.3 - (hi - lo) / hi * STEEL_RUST, 0.1, 1.0) * min(hi * STEEL_LIGHT, 1.6);
     rShine = max(rShine, rSteel);
     return c * (1.0 - rSteel * STEEL_DIM);
 }
@@ -93,7 +93,7 @@ vec3 shineSum() {
 vec3 mirrored(vec3 lit) {
     if (uMirrorScale <= 0.0) return vec3(0.0);
     float mask = uMirrorMasked == 1 ? texture(uMirrorMask, vUv).r * rAmount : rShine;
-    mask = max(mask, rSteel);
+    mask = max(mask * abs(vTan.w), rSteel);  // vTan.w: 1, o lo que le toca a cada chapa vieja (weatherPlates)
     vec3 to = reflect(-normalize(vToEye), rBump), seen;
     if (uSteel > 0.0) seen = vec3(0.02 + 1.6 * smoothstep(0.2, 0.45, to.z) * (1.0 - 0.88 * smoothstep(0.48, 0.75, to.z)) +
                                      0.18 * smoothstep(0.1, 0.4, -to.z) * (1.0 - 0.8 * smoothstep(0.4, 0.8, -to.z)));  // steelSky

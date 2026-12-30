@@ -70,7 +70,8 @@ struct NifShape {
     std::vector<float> positions;  // xyz, ya en el espacio del modelo (transformaciones de nodos aplicadas)
     std::vector<float> normals;    // xyz (puede estar vacío)
     std::vector<float> uvs;        // uv (puede estar vacío)
-    // Hacia dónde crece la u de la textura, xyz por 127, y de qué lado cae la v (±127). 4 por vértice; vacío sin relieve
+    // Hacia dónde crece la u de la textura, xyz por 127, y de qué lado cae la v (el signo; el tamaño, 127 salvo en las chapas
+    // viejas, es cuánto acero les toca: weatherPlates). 4 por vértice; vacío sin relieve
     std::vector<int8_t> tangents, rawTangents;  // raw: como rawNormals
     std::vector<uint8_t> colors;   // rgba por vértice (puede estar vacío)
     std::vector<uint16_t> indices; // triángulos

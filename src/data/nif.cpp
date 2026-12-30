@@ -58,6 +58,46 @@ int NifModel::findNode(const std::string& name) const {
     return -1;
 }
 
+// Las chapas viejas (las casas de Megaton, las chabolas), cada una con su brillo: unas mates, otras a medias y pocas como el acero.
+// Una casa es una sola malla: las planchas son sus trozos sueltos, y a cada una le toca según dónde está, siempre lo mismo. Va en el
+// tamaño de la w de las tangentes, que del signo ya se usa el lado: 127 es el brillo entero (steelAt en android/relief_gl.h)
+static void weatherPlates(NifShape& sh) {
+    const size_t nv = sh.positions.size() / 3;
+    if (sh.tangents.size() != nv * 4 || sh.normals.size() != nv * 3) return;
+    std::vector<uint32_t> top(nv);
+    for (size_t v = 0; v < nv; ++v) top[v] = uint32_t(v);
+    auto root = [&](uint32_t v) {
+        while (top[v] != v) v = top[v] = top[top[v]];
+        return v;
+    };
+    // Los vértices repetidos por la costura de la textura son la misma chapa; los del canto, que miran a otro lado, también se juntan por sus triángulos
+    std::map<std::array<int, 6>, uint32_t> same;
+    for (size_t v = 0; v < nv; ++v) {
+        std::array<int, 6> k;
+        for (size_t c = 0; c < 3; ++c) k[c] = int(std::lround(sh.positions[v * 3 + c] * 8)), k[c + 3] = int(std::lround(sh.normals[v * 3 + c] * 8));
+        const auto [it, fresh] = same.emplace(k, uint32_t(v));
+        if (!fresh) top[root(uint32_t(v))] = root(it->second);
+    }
+    for (size_t t = 0; t + 2 < sh.indices.size(); t += 3)
+        for (size_t c = 1; c < 3; ++c) top[root(sh.indices[t + c])] = root(sh.indices[t]);
+    std::vector<std::array<float, 4>> mid(nv, {0, 0, 0, 0});
+    for (size_t v = 0; v < nv; ++v) {
+        std::array<float, 4>& m = mid[root(uint32_t(v))];
+        for (size_t c = 0; c < 3; ++c) m[c] += sh.positions[v * 3 + c];
+        m[3] += 1;
+    }
+    for (size_t v = 0; v < nv; ++v) {
+        const std::array<float, 4>& m = mid[root(uint32_t(v))];
+        uint32_t h = 2166136261u;
+        for (size_t c = 0; c < 3; ++c) h = (h ^ uint32_t(int(std::lround(m[c] / m[3])))) * 16777619u, h ^= h >> 15;
+        h *= 2654435761u, h ^= h >> 16;
+        const float luck = float(h & 0xFFFF) / 65535.0f;
+        const float shine = luck < 0.45f ? 0.03f : 0.03f + 0.97f * std::pow((luck - 0.45f) / 0.55f, 1.6f);
+        const int w = std::clamp(int(std::lround(shine * 127)), 1, 127);
+        sh.tangents[v * 4 + 3] = int8_t(sh.tangents[v * 4 + 3] < 0 ? -w : w);
+    }
+}
+
 void turnTangents(const NifXform& x, const std::vector<int8_t>& in, std::vector<int8_t>& out) {
     out.resize(in.size());
     const float* r = x.r;
@@ -866,6 +906,13 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
     };
     auto blockReader = [&](int32_t b) { return Reader{data + blockStart[b], blockSize[b]}; };
 
+    // El portón de Megaton comparte texturas con las casas, pero el que se alza, por fuera, lleva el acero entero. Por dentro es otro modelo
+    // (las hojas y su muro), con poco. out.nodes: la raíz ya está puesta al leer sus formas
+    auto rootHas = [&](const char* part) {
+        std::string n = out.nodes.empty() ? "" : out.nodes[0].name;
+        for (char& c : n) c = char(std::tolower(uint8_t(c)));
+        return n.find(part) != std::string::npos;
+    };
     // Textura difusa y modo alfa a partir de la lista de propiedades
     // Puertas, chapas, máquinas y muebles de metal que el juego dejó mates, por su mapa de relieve. Ni paredes ni suelos: son media pantalla
     static constexpr const char* kSteel[] = {
@@ -1004,7 +1051,9 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         if (!sh.relief.empty() && sh.steel <= 0 && !sh.alphaBlend)  // también las que ya reflejaban algo: el motor y las aletas del portón de Megaton
             for (const char* metal : kSteel)
                 if (has(metal)) {
+                    if (has("\\metalscrapdoor")) break;  // las puertas de las casas de Megaton quedan mejor mates
                     sh.steel = 0.27f, sh.mirrorScale = 1.0f, gloss = 40;
+                    if (rootHas("megatongates") || rootHas("megatongatehouseout")) sh.steel = 0.1f, sh.mirrorScale = 0.5f, gloss = 20;
                     break;
                 }
         if (sh.steel > 0) sh.mirror = "textures\\effects\\shinybright_e.dds", sh.shaderFlags = sh.shaderFlags < 0 ? 1 : sh.shaderFlags | 1;
@@ -1301,6 +1350,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
             // como una malla cualquiera son manchas blancas (los propulsores de Andy en el cumpleaños)
             if (sh.shaderFlags >= 0 && (sh.shaderFlags & kShaderRefraction)) { out.skippedRefraction++; return; }
             if (!readGeometry(dataRef, xf, sh)) return;
+            if (sh.steel > 0 && skin < 0 && !rootHas("megatongatehouse01") && (sh.relief.find("\\metalscrapshingle") != std::string::npos || sh.relief.find("\\metalscrapbeams") != std::string::npos)) weatherPlates(sh);
             sh.ordered = orderedDepth > 0;
             finishGlass(sh);
             if (skin >= 0) {

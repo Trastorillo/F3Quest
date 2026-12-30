@@ -104,9 +104,18 @@ int brilloCommand(int argc, char** argv) {
         NifModel m;
         if (!ours || !gd.read(path, b) || !loadNif(b.data(), b.size(), m)) continue;
         std::printf("%s\n", path.c_str());
-        for (const NifShape& s : m.shapes)
+        for (const NifShape& s : m.shapes) {
+            if (s.steel > 0) {  // cuánto acero le toca a cada parte: por vértices, de mate a entero
+                size_t n[5] = {};
+                for (size_t i = 3; i < s.tangents.size(); i += 4) ++n[std::min(std::abs(int(s.tangents[i])) / 26, 4)];
+                std::set<std::string> plates;
+                for (size_t i = 3; i < s.tangents.size(); i += 4) plates.insert(std::to_string(std::abs(int(s.tangents[i]))));
+                const double all = double(std::max<size_t>(s.tangents.size() / 4, 1)) / 100;
+                std::printf("      acero %.2f, de mate a entero: %.0f %.0f %.0f %.0f %.0f %%, %zu grados\n", s.steel, n[0] / all, n[1] / all, n[2] / all, n[3] / all, n[4] / all, plates.size());
+            }
             if (!s.unlit) std::printf("   %-22.22s flags %08x tipo %d exp %.0f | %s (%s) | refleja %.2f %s (%s) [%s: %s]\n", s.name.c_str(), unsigned(s.shaderFlags), s.shaderType,
                         s.gloss, s.relief.c_str(), alpha(s.relief).c_str(), s.mirrorScale, s.mirror.c_str(), alpha(s.mirror).c_str(), s.mirrorMask.c_str(), alpha(s.mirrorMask).c_str());
+        }
     }
     return 0;
 }
