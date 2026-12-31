@@ -25,7 +25,7 @@ void FriendBody::update(float dt, const f3net::Pose* p, const f3::PlayerBody* bo
     f3::BodyPoseInput in = f3::bodyInputOf(*p);
     in.dt = dt;
     if (p->onGround) in.ground = ground;
-    in.weaponDrawn = p->armed && body->hasWeapon();
+    in.weaponDrawn = in.weaponDrawn && body->hasWeapon();
     clock_ += dt;
     f3::posePlayerBody(*body, state_, in, clock_, bones_);
     f3::poseFriendHead(*body, state_, *p, bones_);

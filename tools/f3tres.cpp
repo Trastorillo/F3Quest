@@ -2,8 +2,10 @@
 //   red tres salas <Data>           la pregunta, la lista pública hasta que se llena, verse, la voz, irse, volver y echar a uno
 //   red tres mundo <Data>           lo que hace un invitado con los objetos, los contenedores y las puertas lo ve el otro
 //   red tres pelea <Data> <celda>   los dos invitados contra los mismos enemigos
+//   red tres vertibird <Data>       Alice pilota y los otros dos van con ella
 //   red tres local <Data>           los dos por la red local, y uno por cada lado
 //   red tres anfitrion <Data> <servidor> <nombre> <s> [uno]  una baliza pública de verdad durante ese tiempo, y quién ha venido
+#include <array>
 #include <filesystem>
 #include <random>
 #include <set>
@@ -252,6 +254,85 @@ int rooms(const std::string& dir) {
     a.pause(help_text::kBack);
     CHECK(t.until(8, [&] { return !b.help.visit().away() && !c.help.visit().away() && !a.help.busy(); }) && !a.help.net().raised(), "el anfitrión acaba la visita: los dos vuelven a su partida: " + a.last());
     for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+// Alice pilota y Bob y Carol van con ella: cada uno, en sus gafas, al lado del piloto, y el otro invitado detrás
+int flight(const std::string& dir) {
+    Room r;
+    if (!r.open(dir) || !r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    a.go(t.form("MegatonWorld")), b.go(t.form("Vault101a")), c.go(t.form("Vault101a"));
+    t.run(0.5);
+    CHECK(r.raise(2) && r.come(b), "viene Bob: " + b.last());
+    t.run(1);
+    CHECK(r.come(c), "viene Carol: " + c.last());
+    t.run(2);
+    CHECK(r.allSee(), "se ven los tres");
+    float base[3];
+    a.w->playerSpace(base);
+    // El de cada uno: el de Alice va dando vueltas, y los otros lo llevan donde ella dice
+    Vertibird craft[3];
+    bool aboard[3] = {};
+    double from = t.now;
+    float out = 0;
+    const auto sit = [&](f3net::Pose& p, int i) {
+        const Vertibird& v = craft[i];
+        if (!v.here) return;
+        if (aboard[i]) {
+            v.toWorld(kVertibirdSeats[i ? 1 : 0].eye, p.eye);
+            p.feetZ = p.eye[2] - 87, p.headYaw = v.yaw;
+        } else if (i) return;
+        p.ride.on = true, p.ride.flying = v.flying, p.ride.yaw = v.yaw, p.ride.power = v.power;
+        p.ride.seat = !aboard[i] ? f3net::Ride::kNone : i ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
+        std::memcpy(p.ride.pos, v.pos, sizeof v.pos);
+    };
+    a.dress = [&](f3net::Pose& p) {
+        Vertibird& v = craft[0];
+        const float k = float(t.now - from) * 0.8f;
+        v.here = v.flying = true, v.power = 1, v.yaw = std::remainder(k, 6.2831853f);
+        v.pos[0] = base[0] + out + 1500 * std::cos(k), v.pos[1] = base[1] + 1500 * std::sin(k), v.pos[2] = base[2] + 2000;
+        sit(p, 0);
+    };
+    for (int i = 1; i < 3; ++i) r.p(i).dress = [&, i](f3net::Pose& p) {
+        f3net::Pose h;
+        if (r.p(i).help.visit().friendPlace(h) && h.ride.on) craft[i].follow(h.ride.pos, h.ride.yaw, h.ride.flying, h.ride.power, h.ride.tilt, 0.02f);
+        else craft[i].here = false;
+        sit(p, i);
+    };
+    // Lo que se aparta o, visto por q, del asiento que le toca allí. -1: no lo ve a bordo
+    const auto off = [&](int q, int o, int seat) {
+        for (int k = 0; k < 2; ++k) {
+            f3net::Pose p;
+            if (r.p(q).help.friendName(k) != r.p(o).name || !r.p(q).help.friendPose(k, p) || !p.ride.seat) continue;
+            seatFriend(p, craft[q], seat);
+            float at[3];
+            craft[q].toWorld(kVertibirdSeats[seat].eye, at);
+            return std::hypot(p.eye[0] - at[0], p.eye[1] - at[1], p.eye[2] - at[2]);
+        }
+        return -1.0f;
+    };
+    aboard[0] = true, t.run(1.5);
+    CHECK(craft[1].here && craft[2].here && off(1, 0, 0) >= 0 && off(2, 0, 0) >= 0, "los invitados ven el Vertibird de Alice, y a ella pilotando");
+    aboard[1] = aboard[2] = true, t.run(1);
+    float most = 0;
+    long lost = 0, n = 0;
+    for (int f = 0; f < 60; ++f) {
+        t.run(0.1);
+        for (const auto& s : {std::array<int, 3>{0, 1, 1}, {0, 2, 2}, {1, 0, 0}, {1, 2, 2}, {2, 0, 0}, {2, 1, 2}}) {
+            const float d = off(s[0], s[1], s[2]);
+            ++n, lost += d < 0, most = std::max(most, d);
+        }
+    }
+    CHECK(!lost && most < 6, "volando 6 s los tres: cada uno ve a los otros dos en su asiento (" + std::to_string(most) + " de error, " + std::to_string(lost) + " de " + std::to_string(n) + " sin ver)");
+    // Se aleja con Bob en tierra: lo suben con ellos, no lo dejan caer a su lado
+    const int before = b.besides;
+    aboard[1] = false, b.aboards = 0, out = 30000, t.run(4);
+    CHECK(b.aboards > 0 && b.besides == before, "al irse lejos sin Bob, sube con ellos en vez de aparecer en el aire");
+    a.dress = nullptr, t.run(1.5);
+    CHECK(!craft[1].here && !craft[2].here, "sin aparato, los invitados se quedan sin él");
+    for (int i = 0; i < 3; ++i) r.p(i).dress = nullptr, r.p(i).help.close();
     return 0;
 }
 
@@ -593,6 +674,7 @@ int tresCommand(int argc, char** argv) {
     if (mode == "salas" && argc > 4) bad = rooms(argv[4]);
     if (mode == "mundo" && argc > 4) bad = world(argv[4]);
     if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
+    if (mode == "vertibird" && argc > 4) bad = flight(argv[4]);
     if (mode == "local" && argc > 4) bad = local(argv[4]);
     if (mode == "anfitrion" && argc > 7) return hosting(argv[4], argv[5], argv[6], std::atof(argv[7]), argc < 9);
     if (bad == 2) return 2;

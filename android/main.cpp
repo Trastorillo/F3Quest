@@ -2884,8 +2884,23 @@ void leaveSeat(App& app) {
     if (app.systemsUp) app.combat.combat()->playerSheltered = false;
 }
 
+// De invitado, el Vertibird es el del anfitrión y está donde esté el suyo. false: no lo hay
+bool followHost(App& app, float dt) {
+    VertibirdView& v = app.vertibird;
+    f3net::Pose p;
+    if (!app.help.visit().friendPlace(p)) return v.craft.here;  // aún no se sabe
+    if (!p.ride.on || !app.exterior.active() || p.place != app.exterior.worldId()) return false;
+    const bool was = v.craft.flying, known = v.craft.here;
+    v.world = p.place;
+    v.craft.follow(p.ride.pos, p.ride.yaw, p.ride.flying, p.ride.power, p.ride.tilt, dt);
+    if (known && was != p.ride.flying)
+        if (const f3::Record* s = app.esm->byEditorId(was ? "OBJVertibirdLand" : "OBJVertibirdTakeoff")) f3a::sound(s->formId, v.craft.pos);
+    return true;
+}
+
 void boardVertibird(App& app) {
     VertibirdView& v = app.vertibird;
+    v.seat = visiting(app) ? 1 : 0;
     v.craft.aboard = true, v.anchored = v.useFree = false;
     app.fly = {}, app.handFlight = {}, app.velZ = 0;
     app.clicks.crouched = false, app.squat = 0;
@@ -2893,8 +2908,9 @@ void boardVertibird(App& app) {
     if (app.game.world()) app.game.world()->aboard = true;
     if (app.systemsUp) app.combat.combat()->playerSheltered = true;
     haptic(app, 0.5f, 60);
-    app.game.notify(HandInput::get().on() ? "Left fist flies, right palm turns and climbs." : "Left stick flies. Right stick turns, climbs and descends.");
-    LOGI("vertibird: a bordo en (%.0f %.0f %.0f)", v.craft.pos[0], v.craft.pos[1], v.craft.pos[2]);
+    if (v.seat) app.game.notify("You are riding along. Get out when it lands.");
+    else app.game.notify(HandInput::get().on() ? "Left fist flies, right palm turns and climbs." : "Left stick flies. Right stick turns, climbs and descends.");
+    LOGI("vertibird: a bordo, asiento %d, en (%.0f %.0f %.0f)", v.seat, v.craft.pos[0], v.craft.pos[1], v.craft.pos[2]);
 }
 
 // Con el jugador a los mandos: mueve el aparato y lleva la vista con él. false: no está a bordo
@@ -2908,9 +2924,19 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
         LOGI("vertibird: el jugador ya no está en él");
         return false;
     }
+    const bool guest = v.seat != 0;
+    if (guest && (!visiting(app) || !followHost(app, dt))) {
+        // El anfitrión se lo ha llevado (ha entrado en un sitio, lo ha quitado): al suelo, sin caerse
+        leaveSeat(app), c.leave();
+        float floor;
+        if (app.exterior.groundHeight(app.player[0], app.player[1], app.player[2] + 100, app.player[2] - 30000, floor)) app.player[2] = floor;
+        app.headToPlayer = true, app.velZ = 0, app.onGround = true;
+        LOGI("vertibird: el anfitrión ya no lo tiene");
+        return false;
+    }
     const bool hands = HandInput::get().on(), free = !menuInFront(app) && !app.game.movementLocked();
     f3::VertibirdInput in;
-    if (free) {
+    if (free && !guest) {
         const auto axis = [](float x) { return std::fabs(x) < 0.18f ? 0.0f : (x - std::copysign(0.18f, x)) / 0.82f; };
         if (mv.isActive) in.forward = axis(mv.currentState.y), in.side = axis(mv.currentState.x);
         if (tv.isActive) in.turn = axis(tv.currentState.x);
@@ -2922,8 +2948,8 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
     }
     const float step = !free || menuInFront(app) ? 0 : dt * (app.systemsUp ? app.combat.timeScale() : 1.0f);
     const f3::VertibirdWorld w = vertibirdWorld(app);
-    const f3::Vertibird::Note note = c.update(in, step, w);
     using Note = f3::Vertibird::Note;
+    const Note note = guest ? Note::kNone : c.update(in, step, w);
     if (note == Note::kTookOff || note == Note::kLanded) {
         haptic(app, 0.5f, 120);
         if (const f3::Record* s = app.esm->byEditorId(note == Note::kLanded ? "OBJVertibirdLand" : "OBJVertibirdTakeoff")) f3a::sound(s->formId, c.pos);
@@ -2938,7 +2964,7 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
     else if (!press) v.useFree = true;
     else if (v.useFree && free) {
         v.useFree = false;
-        if (float out[3]; c.exitSpot(w, out)) {
+        if (float out[3]; c.exitSpot(w, out, guest)) {
             leaveSeat(app);
             std::memcpy(app.player, out, sizeof out);
             app.playerYaw = c.yaw, app.headToPlayer = true, app.velZ = 0, app.onGround = true, app.useLatched = true, app.useTaken = true;
@@ -2954,7 +2980,7 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
     }
     app.playerYaw = std::remainder(c.yaw + v.turned, 6.2831853f);
     float eye[3], now[3];
-    c.toWorld(f3::kVertibirdEye, eye);
+    c.toWorld(f3::kVertibirdSeats[v.seat].eye, eye);
     stageToWorld(app, XrVector3f{v.anchor[0], v.anchor[1], v.anchor[2]}, now);
     for (int k = 0; k < 3; ++k) app.player[k] += eye[k] - now[k];
     app.moveVel[0] = app.moveVel[1] = 0, app.velZ = 0;
@@ -2964,7 +2990,7 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
     app.clicks.crouched = false, app.squat = 0;
     app.aimedExtDoor = {}, app.aimedUsable = 0, app.aimedOrigami = nullptr;
     app.useLatched = use;
-    app.game.setAim(0, false, c.flying || c.power < f3::Vertibird::kReadyPower ? std::string() : std::string("Get out"));
+    app.game.setAim(0, false, c.flying || (!guest && c.power < f3::Vertibird::kReadyPower) ? std::string() : std::string("Get out"));
     return true;
 }
 
@@ -2972,19 +2998,20 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
 void updateVertibird(App& app, float dt) {
     VertibirdView& v = app.vertibird;
     f3::Vertibird& c = v.craft;
-    const bool can = app.options.vertibird && app.game.active() && app.exterior.active() && !app.coop.active();
+    const bool guest = visiting(app), can = !guest && app.options.vertibird && app.game.active() && app.exterior.active() && !app.coop.active();
+    if (guest && !c.aboard && (!app.game.active() || !followHost(app, dt)) && c.here) c.leave();
     if (!can && !c.here && !v.voice) return;  // con el ruido aún puesto, sigue hasta callarlo
-    if (c.here && !c.aboard) {
+    if (c.here && !c.aboard && !guest) {
         const float far = std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]);
         if (!can || app.exterior.worldId() != v.world || far > 14000) c.leave();  // si sigue pedido, viene otra vez
     }
     if (!c.aboard) v.ask = std::max(0.0f, v.ask - dt);
-    if (can) {
+    if (can || (guest && c.here)) {
         v.load(app.gameData);
         v.upload([](const f3::Image& im) { return makeTexture(im); }, [](const f3::CellScene& sc, size_t mi, size_t si) {
             return makeGpuShape(sc.models[mi].shapes[si], int(si), false, sc.shapeTexture[mi][si], sc.textures);
         });
-        if (v.ready() && !c.here && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
+        if (can && v.ready() && !c.here && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
             v.ask = 3;
             if (c.call(app.player, app.playerYaw, vertibirdWorld(app))) {
                 v.world = app.exterior.worldId(), v.refused = false;
@@ -2997,7 +3024,7 @@ void updateVertibird(App& app, float dt) {
         }
     }
     if (!app.options.vertibird) v.refused = false, v.ask = 0;
-    if (c.here && !c.aboard && !menuInFront(app)) c.update({}, dt, {});  // se le paran las hélices
+    if (c.here && !c.aboard && !guest && !menuInFront(app)) c.update({}, dt, {});  // se le paran las hélices
     const float hub[3] = {0, -149, 440};
     float at[3];
     c.toWorld(hub, at);
@@ -3314,7 +3341,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             const f3::Door* door = app.exterior.door(aimed);
             const float look[2] = {-std::sin(app.playerYaw + headYaw), std::cos(app.playerYaw + headYaw)};
             board = !door && !usable && app.vertibird.ready() && app.vertibird.craft.within(eye, look);
-            setAimed(app, door ? door->refId : usable, eye, app.playerYaw + headYaw, board ? "Fly Vertibird" : std::string());
+            setAimed(app, door ? door->refId : usable, eye, app.playerYaw + headYaw, board ? visiting(app) ? "Board Vertibird" : "Fly Vertibird" : std::string());
         }
         bool pressed = usePressed;
         if (pressed && !app.useLatched && board) boardVertibird(app);
@@ -3844,7 +3871,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.seatYaw = -app.cine.yaw;
     } else if (app.vertibird.craft.aboard && b.seat) {
         in.seated = true;
-        app.vertibird.craft.toWorld(f3::kVertibirdSeat, in.seatPos);
+        app.vertibird.craft.toWorld(f3::kVertibirdSeats[app.vertibird.seat].floor, in.seatPos);
         in.seatYaw = app.vertibird.craft.yaw;
     }
     in.air = (app.jetpack || app.options.rescueFlight) && app.fly.flying && !app.sittingDown && !app.cine.on;  // las piernas cuelgan
@@ -3921,6 +3948,13 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         float r[9];
         stageRotToWorld(app, headRot, r);
         app.coopPose = f3::friendPoseOf(in, r, coopPlace(app), app.onGround);
+        // El Vertibird: el anfitrión dice siempre dónde está; un invitado, solo sentado en él
+        if (const VertibirdView& v = app.vertibird; v.craft.here && v.world == app.coopPose.place && (v.craft.aboard || !visiting(app))) {
+            f3net::Ride& q = app.coopPose.ride;
+            q.on = true, q.flying = v.craft.flying, q.yaw = v.craft.yaw, q.power = v.craft.power, q.tilt = v.craft.tilt;
+            q.seat = !v.craft.aboard ? f3net::Ride::kNone : v.seat ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
+            std::memcpy(q.pos, v.craft.pos, sizeof q.pos);
+        }
         app.coopMine = true;
     }
     std::vector<f3::NifXform> world;
@@ -4384,11 +4418,18 @@ void initHelp(App& app) {
     }
     v.hero = [&app] { return app.hero; };
     v.beside = [&app](const f3net::Pose& host) { goBeside(app, host); };
+    v.takeAboard = [&app](const f3net::Pose&) {
+        if (app.vertibird.craft.aboard) return true;
+        if (!app.game.active() || app.sittingDown || app.cine.on || !followHost(app, 0)) return false;
+        app.headToPlayer = false;
+        boardVertibird(app);
+        return true;
+    };
 }
 
 // Se está cargando un sitio
 bool placeLoading(App& app) {
-    return app.move.wanted || !app.loadDone || (app.exterior.active() ? !app.exterior.ready(app.player)
+    return app.move.wanted || !app.loadDone || (app.exterior.active() ? !app.exterior.ready(app.player) && !app.vertibird.craft.aboard  // volando, lo de abajo puede ir llegando
                                                                       : app.loaded && !app.ready && app.loaded->error.empty());
 }
 
@@ -4432,6 +4473,7 @@ void updateFriendModel(App& app, int i) {
             const f3::ActorLook a = f3::lookOf(l);
             job->ok = f3::buildPlayerBody(*esm, *gd, *body, l.outfit, &why, true, &a);
             if (!job->ok) LOGE("cuerpo del amigo: %s", why.c_str());
+            else f3::loadPlayerSeat(*gd, f3::vertibirdSeatPose(), *body);  // sin Broken Steel no está, y se le ve de pie
             if (job->ok && !f3::loadPlayerLocomotion(*gd, *body, &why)) LOGE("andar del amigo: faltan %s", why.c_str());
             if (const f3::Record* r = job->ok && l.weapon ? esm->byFormId(l.weapon) : nullptr; r && r->type == f3::fourcc("WEAP"))
                 if (!f3::loadPlayerWeapon(*esm, *gd, esm->editorId(*r), *body, &why)) LOGE("arma del amigo: %s", why.c_str());
@@ -4483,10 +4525,17 @@ void updateHelp(App& app, float dt) {
     }
     for (int i = 0; i < App::kFriends; ++i) updateFriendModel(app, i);
     if (app.coop.active()) return;
+    bool taken = false;  // el asiento de al lado del piloto
     for (int i = 0; i < App::kFriends; ++i) {
         f3net::Pose p;
         // La voz viene de su cabeza, y de lejos se sigue oyendo; si está en otro sitio, en los dos oídos
         const bool near = app.help.friendPose(i, p);
+        // En el Vertibird, cada invitado se ve a sí mismo al lado del piloto, y al otro invitado, detrás. El piloto, al segundo detrás
+        if (const VertibirdView& v = app.vertibird; near && v.craft.here && p.ride.seat) {
+            const bool pilot = p.ride.seat == f3net::Ride::kPilot;
+            f3::seatFriend(p, v.craft, pilot ? 0 : taken || (v.craft.aboard && v.seat) ? 2 : 1);
+            taken = taken || !pilot;
+        }
         f3a::talker(i, app.help.friendVoice(i), near ? p.eye : nullptr, near ? f3::voiceGain(p.eye, app.player) : 1.0f);
         poseFriend(app, i, near ? &p : nullptr, dt);
     }

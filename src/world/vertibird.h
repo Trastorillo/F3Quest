@@ -14,6 +14,10 @@ namespace f3 {
 constexpr float kVertibirdEye[3] = {44, -316, 179};    // los ojos del piloto
 constexpr float kVertibirdSeat[3] = {44, -306, 92};    // el suelo bajo su asiento
 
+// Los asientos: el del piloto, el de su lado, donde se ve cada invitado, y uno de atrás, donde ve al otro. turn: cuánto está girado
+struct VertibirdSeat { float eye[3], floor[3], turn; };
+constexpr VertibirdSeat kVertibirdSeats[3] = {{{44, -316, 179}, {44, -306, 92}, 0}, {{-45, -315, 179}, {-45, -305, 92}, 0}, {{50, -98, 240}, {60, -98, 153}, -1.5707963f}};
+
 struct VertibirdWorld {
     // Lo más alto que se pisa en (x, y) entre top y bottom. false: no hay nada
     std::function<bool(float x, float y, float top, float bottom, float& z)> ground;
@@ -45,12 +49,14 @@ public:
     // Busca sitio llano cerca de at, a ser posible delante, y lo deja posado con el morro de lado. false: no cabe
     bool call(const float at[3], float facing, const VertibirdWorld& w);
     void leave() { *this = Vertibird(); }
+    // En las gafas de un invitado: donde lo lleva el anfitrión
+    void follow(const float at[3], float heading, bool inAir, float props, float engines, float dt);
     // Cada fotograma, con alguien a bordo o sin nadie. Devuelve lo que acaba de pasar
     Note update(const VertibirdInput& in, float dt, const VertibirdWorld& w);
     // ¿Se puede subir desde ahí, mirando hacia dir (horizontal)?
     bool within(const float feet[3], const float dir[2]) const;
     // Dónde pisa el piloto al bajar. false: no hay sitio
-    bool exitSpot(const VertibirdWorld& w, float out[3]) const;
+    bool exitSpot(const VertibirdWorld& w, float out[3], bool right = false) const;  // right: el que va a su lado
     // Empuja a quien anda contra el casco posado, en horizontal
     void collide(float feet[3]) const;
     // Del espacio del modelo al mundo

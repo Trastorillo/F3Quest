@@ -257,9 +257,9 @@ hora del cielo se adelanta en la página (`SkySystem::setShift`: solo el cielo, 
   falta mirarlo en las gafas para ver si llega a 72 Hz y qué sobra. No es de este hilo: los tirones de 125 ms al
   montar el cuerpo del jugador y de 244 ms al volver a montar las caras.
 
-## Vertibird que se pilota (prueba, un jugador)
+## Vertibird que se pilota (prueba, hasta tres jugadores)
 
-Settings > Flight > Vertibird (test). Fuera, y sin cooperativo, se posa uno en el llano más cercano. No es del juego original: usa su
+Settings > Flight > Vertibird (test). Fuera se posa uno en el llano más cercano. No es del juego original: usa su
 casco (`vehicles\vertibird.nif`, el único con motores y hélices sueltos y sin girar) y la cabina de Broken Steel, que tiene el mismo ancho
 en toda su longitud si se pone en (0, -200, 220). A la cabina se le quita el panel de las rendijas de delante, que no dejaba ver.
 
@@ -267,4 +267,8 @@ en toda su longitud si se pone en (0, -200, 220). A la cabina se le quita el pan
   `pilotVertibird` y `updateVertibird` (main.cpp): mandos, subir, bajar y sonido.
 - La cabina no se inclina nunca, para no marear: solo se echan los motores.
 - Dentro no hacen daño al jugador y no se guarda hasta bajar.
+- Con amigos lo pone y lo pilota el anfitrión, y los invitados suben a su lado (`kVertibirdSeats`). Cada postura lleva detrás un
+  paquete `kRide` con el sitio del aparato en ese momento; `seatFriend` sienta a cada uno en el de aquí, para que no tiemble a toda
+  velocidad. Cada invitado se ve en el asiento de al lado del piloto, y al otro invitado, detrás. La idea viene de los mods de J3X
+  (AGRADECIMIENTOS.md). Las versiones hasta la 3.4 no entienden `kRide` y siguen como antes. Lo prueba `red tres vertibird <Data>`.
 - `f3info vertibird <Data> vuelo` y `yermo <celda>...` lo prueban; `puesto` lo pinta.

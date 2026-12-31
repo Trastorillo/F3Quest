@@ -20,6 +20,7 @@ struct VertibirdView {
     // El piloto: dónde tenía la cabeza en la sala al sentarse, y cuánto gira la sala respecto al aparato
     bool anchored = false;
     float anchor[3] = {0, 0, 0}, turned = 0;
+    int seat = 0;                         // en cuál va el jugador (kVertibirdSeats): 0, pilota; 1, de invitado
     bool useFree = false;                 // el botón se ha soltado desde que se posó: ya vale para bajar
     int voice = 0;                        // el ruido de las palas
     float voiceGain = 0;

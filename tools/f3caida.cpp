@@ -1,7 +1,7 @@
 // Órdenes de f3info para la caída con física de los muertos (src/world/ragdoll.*):
 //   f3info caida <Data> --esqueletos        cuerpos y articulaciones que trae cada esqueleto, y qué no se sabe leer
 //   f3info caida <Data> --topes             la postura de cada animación frente a los topes de las articulaciones
-//   f3info caida <Data> <celda> [salida.png] [--activar filtro]... [--max n] [--a-la-vez n] [--limite n]
+//   f3info caida <Data> <celda> [salida.png] [--activar filtro]... [--max n] [--a-la-vez n] [--limite n] [--revivir]
 //       Mata uno a uno (o de n en n) a los personajes de la celda con el jugador a 2 m y sigue la caída hasta que se
 //       congela: lo que tarda, si queda metido en el escenario o en el aire, si se abren las articulaciones o se
 //       doblan de más, y lo que cuesta. El PNG: figuras de cápsulas, de lado, en cinco momentos de cada caída.
@@ -143,6 +143,7 @@ struct Options {
     std::string cell, png;
     std::vector<std::string> enable;
     int maxActors = 8, together = 1, limit = 3;
+    bool revive = false;  // los que ya están muertos en el sitio, en pie antes de caer
     bool cost = false, tests = false, away = false;
 };
 
@@ -168,6 +169,8 @@ int runCell(const std::string& dir, const Options& o) {
     std::vector<uint32_t> refs;
     for (const Combatant& c : w.combatants())
         if (!c.off && int(refs.size()) < o.maxActors) refs.push_back(c.ref);
+    if (o.revive)
+        for (uint32_t r : refs) w.resurrect(r);
     if (refs.empty()) { std::printf("no hay personajes activos en %s\n", o.cell.c_str()); return 1; }
     auto gather = [&](const float lo[3], const float hi[3], std::vector<CollisionTri>& out) { cw.trianglesIn(lo, hi, out); };
     const float dt = 1.0f / 72;
@@ -383,6 +386,23 @@ int runCell(const std::string& dir, const Options& o) {
             w.kill(refs[i], kHookPlayerRef);
             if (!w.combatant(refs[i])->ragdoll) std::printf("%-26s cae con la animación\n", c.edid.c_str());
         }
+        // Lo que se separa un hueso de su padre respecto a cuando estaba en pie: la malla se estira eso
+        const auto bones = [&](uint32_t ref) {
+            const Combatant& c = *w.combatant(ref);
+            std::vector<NifXform> world;
+            std::vector<float> far;
+            const int model = c.scene->placements[size_t(c.placement)].model;
+            const int ri = model >= 0 && size_t(model) < c.scene->modelRig.size() ? c.scene->modelRig[size_t(model)] : -1;
+            if (ri < 0 || !w.actorPose(c.scene, c.placement, world)) return far;
+            const auto& nodes = c.scene->rigs[size_t(ri)].skeleton->nodes;
+            for (size_t n = 0; n < nodes.size() && n < world.size(); ++n) {
+                const NifXform& up = world[size_t(std::max(0, nodes[n].parent))];
+                far.push_back(std::hypot(world[n].t[0] - up.t[0], world[n].t[1] - up.t[1], world[n].t[2] - up.t[2]));
+            }
+            return far;
+        };
+        std::vector<std::vector<float>> whole;
+        for (size_t i = first; i < last; ++i) whole.push_back(bones(refs[i]));
         std::vector<float> gap(last - first, 0);
         std::vector<float> rise(last - first, 0), hip(last - first, -1e9f);  // lo que sube la cadera
         std::vector<int> open(last - first, 0);  // fotogramas con una articulación abierta más de 3 unidades (4 cm)
@@ -412,10 +432,13 @@ int runCell(const std::string& dir, const Options& o) {
             r.rootPos(root);
             cw.groundHeight(root[0], root[1], root[2] + 10, root[2] - 2000, g);
             const float in2 = r.penetration(gather), air = root[2] - g;
-            const bool wrong = !r.frozen() || r.jointGap() > 2 || r.limitError() > 0.35f || in2 > 2.5f || air > 45 || rise[i - first] > 30;
+            float stretch = 0;
+            const std::vector<float> now = bones(refs[i]);
+            for (size_t n = 2; n < now.size() && now.size() == whole[i - first].size(); ++n) stretch = std::max(stretch, std::fabs(now[n] - whole[i - first][n]));
+            const bool wrong = !r.frozen() || r.jointGap() > 2 || r.limitError() > 0.35f || in2 > 2.5f || stretch > 12 || air > 45 || rise[i - first] > 30;
             bad += wrong;
-            std::printf("%-26s %5.1f %9.2f %8.0f° %9.2f %9.1f %8.2f (%d fot.) sube %.0f%s\n", c.edid.c_str(), r.age(), r.jointGap(), r.limitError() * 57.3f, in2,
-                        air, gap[i - first], open[i - first], rise[i - first], wrong ? "  <-- MAL" : "");
+            std::printf("%-26s %5.1f %9.2f %8.0f° %9.2f %9.1f %8.2f (%d fot.) sube %.0f, estira %.1f%s\n", c.edid.c_str(), r.age(), r.jointGap(), r.limitError() * 57.3f, in2,
+                        air, gap[i - first], open[i - first], rise[i - first], stretch, wrong ? "  <-- MAL" : "");
         }
     }
     std::printf("%d mal de %zu; %d con física\n", bad, refs.size(), w.ragdollStats().started);
@@ -571,6 +594,7 @@ int caidaCommand(int argc, char** argv) {
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--activar" && i + 1 < argc) o.enable.push_back(argv[++i]);
+        else if (a == "--revivir") o.revive = true;
         else if (a == "--max" && i + 1 < argc) o.maxActors = std::atoi(argv[++i]);
         else if (a == "--a-la-vez" && i + 1 < argc) o.together = std::max(1, std::atoi(argv[++i]));
         else if (a == "--limite" && i + 1 < argc) o.limit = std::atoi(argv[++i]);

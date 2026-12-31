@@ -357,6 +357,15 @@ std::vector<uint8_t> packHands(uint32_t from, const Pose& p) {
     return w.out;
 }
 
+std::vector<uint8_t> packRide(uint32_t from, const Pose& p) {
+    if (!p.ride.on) return {};
+    Writer w = start(Kind::kRide, from);
+    w.u32(p.time), w.u8((p.ride.flying ? 1 : 0) | uint32_t(p.ride.seat) << 1);
+    for (float v : p.ride.pos) w.f32(v);
+    w.part(std::remainder(p.ride.yaw, 2 * kPi), kPi), w.unit(p.ride.power), w.part(p.ride.tilt, 2);
+    return w.out;
+}
+
 Packet unpack(const uint8_t* data, size_t size) {
     Packet k, bad;
     if (size > kMaxPacket) return bad;
@@ -459,6 +468,17 @@ Packet unpack(const uint8_t* data, size_t size) {
                 for (int f = 0; f < 5; ++f)
                     for (int s = 0; s < 3; ++s) getDir(r, k.pose.fingers[h].dir[f][s]), getDir(r, k.pose.fingers[h].hinge[f][s]);
             }
+            break;
+        }
+        case uint32_t(Kind::kRide): {
+            k.kind = Kind::kRide;
+            Ride& q = k.pose.ride;
+            k.pose.time = r.u32();
+            const uint32_t flags = r.u8();
+            if (flags > 5) return bad;
+            q.on = true, q.flying = flags & 1, q.seat = uint8_t(flags >> 1);
+            for (float& v : q.pos) v = r.f32(kFar);
+            q.yaw = r.part(kPi), q.power = r.unit(), q.tilt = r.part(2);
             break;
         }
         case uint32_t(Kind::kVoice): {

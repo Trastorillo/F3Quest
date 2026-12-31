@@ -77,7 +77,9 @@ BodyPoseInput bodyInputOf(const f3net::Pose& p) {
     std::memcpy(in.vel, p.vel, sizeof in.vel);
     in.run = p.run;
     in.air = p.flying;  // las piernas cuelgan
-    in.weaponDrawn = p.armed;
+    in.weaponDrawn = p.armed && !p.seated;
+    in.seated = p.seated, in.seatYaw = p.seatYaw;
+    std::memcpy(in.seatPos, p.seatPos, sizeof in.seatPos);
     return in;
 }
 
@@ -111,6 +113,30 @@ void poseFriendHead(const PlayerBody& b, const BodyPoseState& st, const f3net::P
     } else {
         turn(*b.rig.skeleton, world, b.head, delta);
     }
+}
+
+void seatFriend(f3net::Pose& p, const Vertibird& here, int seat) {
+    if (!p.ride.on || p.ride.seat == f3net::Ride::kNone || seat < 0 || seat > 2) return;
+    Vertibird there;
+    std::memcpy(there.pos, p.ride.pos, sizeof there.pos), there.yaw = p.ride.yaw;
+    const VertibirdSeat &from = kVertibirdSeats[p.ride.seat == f3net::Ride::kPilot ? 0 : 1], &to = kVertibirdSeats[seat];
+    float a[3], b[3];
+    there.toWorld(from.eye, a), here.toWorld(to.eye, b);
+    const float yaw = std::remainder(here.yaw + to.turn - there.yaw - from.turn, 6.2831853f), c = std::cos(yaw), s = std::sin(yaw);
+    const float r[9] = {c, -s, 0, s, c, 0, 0, 0, 1};
+    const auto move = [&](float* q) {
+        const float d[3] = {q[0] - a[0], q[1] - a[1], q[2] - a[2]};
+        q[0] = b[0] + c * d[0] - s * d[1], q[1] = b[1] + s * d[0] + c * d[1], q[2] = b[2] + d[2];
+    };
+    const auto turned = [&](float* q) {
+        float m[9];
+        f3net::matrixOf(q, m), mul(r, m, m), f3net::quatOf(m, q);
+    };
+    move(p.eye), turned(p.head), p.headYaw += yaw;
+    for (int h = 0; h < 2; ++h) if (p.hand[h]) move(p.handPos[h]), turned(p.handRot[h]);
+    p.vel[0] = p.vel[1] = p.run = 0, p.onGround = true, p.flying = false;
+    p.seated = true, p.seatYaw = here.yaw + to.turn;
+    here.toWorld(to.floor, p.seatPos), p.feetZ = p.seatPos[2];
 }
 
 bool stepAside(const std::function<bool(float[3], float, float, float&, float)>& move, const float from[3], float to[3]) {

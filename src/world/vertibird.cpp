@@ -128,11 +128,11 @@ bool Vertibird::within(const float feet[3], const float dir[2]) const {
     return far < kReach && std::fabs(feet[2] - pos[2]) < 150 && dx * dir[0] + dy * dir[1] > 0.7f * far;
 }
 
-bool Vertibird::exitSpot(const VertibirdWorld& w, float out[3]) const {
+bool Vertibird::exitSpot(const VertibirdWorld& w, float out[3], bool right) const {
     // A la izquierda del piloto, que es por donde se sienta; si no, donde quepa
     constexpr float kSpots[][2] = {{270, -330}, {270, -40}, {-290, -330}, {-290, -40}, {230, 180}, {-230, 180}, {0, -580}, {0, 560}};
     for (const auto& s : kSpots) {
-        const float local[3] = {s[0], s[1], 0}, mid[3] = {0, s[1] < -400 || s[1] > 400 ? 0 : s[1], 90};
+        const float local[3] = {right ? -s[0] : s[0], s[1], 0}, mid[3] = {0, s[1] < -400 || s[1] > 400 ? 0 : s[1], 90};
         float p[3], from[3], h;
         toWorld(local, p), toWorld(mid, from);
         if (!w.ground(p[0], p[1], pos[2] + 110, pos[2] - 160, h)) continue;
@@ -160,6 +160,13 @@ void Vertibird::collide(float feet[3]) const {
     if (far < 1) x = wide;
     else x *= wide / far, y = at + (y - at) * wide / far;
     feet[0] = pos[0] + c * x - s * y, feet[1] = pos[1] + s * x + c * y;
+}
+
+void Vertibird::follow(const float at[3], float heading, bool inAir, float props, float engines, float dt) {
+    here = true, flying = inAir;
+    std::memcpy(pos, at, sizeof pos);
+    yaw = heading, power = props, tilt = engines;
+    spin = std::fmod(spin + power * power * 38 * dt, 2 * kPi);
 }
 
 Vertibird::Note Vertibird::update(const VertibirdInput& in, float dt, const VertibirdWorld& w) {
@@ -359,7 +366,8 @@ bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* erro
     }
     using V = VertibirdModel;
     CellScene& sc = out.scene;
-    out.part[V::kHull] = addPiece(sc, only(all, "LeftProp|RightProp|LeftWing|RightWing", true), "vertibird");
+    // LGleft01, un brazo del tren de aterrizaje, solo se vería dentro de la cabina, atravesando un asiento de atrás
+    out.part[V::kHull] = addPiece(sc, only(all, "LeftProp|RightProp|LeftWing|RightWing|LGleft01", true), "vertibird");
     out.part[V::kLeftEngine] = addPiece(sc, only(all, "LeftWing"), "vertibird|1");
     out.part[V::kRightEngine] = addPiece(sc, only(all, "RightWing"), "vertibird|2");
     out.part[V::kLeftProp] = addPiece(sc, only(all, "LeftProp"), "vertibird|3");

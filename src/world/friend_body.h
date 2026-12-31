@@ -6,6 +6,7 @@
 
 #include "net/protocol.h"
 #include "world/player_body.h"
+#include "world/vertibird.h"
 
 namespace f3 {
 
@@ -16,6 +17,9 @@ BodyPoseInput bodyInputOf(const f3net::Pose& p);
 
 // Después de posePlayerBody: lleva la cabeza (y parte del cuello) a donde mira el otro
 void poseFriendHead(const PlayerBody& b, const BodyPoseState& st, const f3net::Pose& p, std::vector<NifXform>& world);
+
+// Con el otro sentado en un Vertibird (p.ride, el de sus gafas): lo pasa al asiento seat de este, el de aquí
+void seatFriend(f3net::Pose& p, const Vertibird& here, int seat);
 
 // Los dos empiezan en el mismo punto de la celda y uno se aparta: hacia donde más sitio haya, como mucho a 90 unidades, con
 // la misma cuenta de andar (move: CollisionWorld::move). false: no cabe en ningún lado

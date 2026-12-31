@@ -10,6 +10,7 @@
 //   red visita ...                  viajar a la partida del amigo (f3visita.cpp)
 //   red tres ...                    salas de tres (f3tres.cpp)
 //   red foto <Data> <salida> [NPC arma ropa...]    cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
+//   red cabina <Data> <salida>     los tres en el Vertibird (salida_*.png)
 //   red hueco <Data> <celda>...     dónde se aparta el segundo jugador al empezar en el mismo punto
 //   red coste <Data>                lo que cuesta posar al otro en cada fotograma
 #include <algorithm>
@@ -296,6 +297,135 @@ void testFingers() {
 }
 
 struct Wifi { const char* name; double delay, jitter, loss, copies; };
+
+// El Vertibird a toda velocidad, visto por un invitado con la wifi simulada: el piloto, en su asiento de aquí, no tiembla
+void testRide(const Wifi& net) {
+    std::mt19937 rng(9);
+    std::uniform_real_distribution<double> u(0, 1);
+    const auto truth = [](double t) {
+        Vertibird v;
+        const double a = t * 0.4;
+        v.here = true, v.flying = t > 1, v.power = 1, v.tilt = float(0.5 * std::sin(t));
+        v.yaw = float(std::remainder(a, 6.2831853));
+        v.pos[0] = float(20000 + 3000 * std::cos(a)), v.pos[1] = float(-9000 + 3000 * std::sin(a)), v.pos[2] = float(9000 + 300 * std::sin(t));
+        return v;
+    };
+    const float lean[3] = {6, -9, 4};  // la cabeza, algo apartada del sitio
+    const auto pose = [&](double t, uint8_t seat) {
+        const Vertibird v = truth(t);
+        const VertibirdSeat& s = kVertibirdSeats[seat == Ride::kPilot ? 0 : 1];
+        const float in[3] = {s.eye[0] + lean[0], s.eye[1] + lean[1], s.eye[2] + lean[2]};
+        float at[3];
+        v.toWorld(in, at), at[2] -= 120;
+        Pose p = person(at, v.yaw + 0.3f);
+        p.ride.on = true, p.ride.flying = v.flying, p.ride.seat = seat, p.ride.yaw = v.yaw, p.ride.power = v.power, p.ride.tilt = v.tilt;
+        std::memcpy(p.ride.pos, v.pos, sizeof v.pos);
+        return p;
+    };
+    struct Fly { double at; uint32_t seq; Pose p; bool ride; };
+    std::vector<Fly> fly;
+    uint32_t seq = 0;
+    for (double t = 0; t < 12; t += 1.0 / kPoseHz) {
+        Pose p = pose(t, Ride::kPilot);
+        p.time = 0xFFFFFFFFu - 3000 + uint32_t(t * 1000), ++seq;
+        for (int ride = 0; ride < (t < 9 ? 2 : 1); ++ride)
+            for (int k = u(rng) < net.copies ? 2 : 1; k > 0; --k)
+                if (u(rng) >= net.loss) fly.push_back({t + net.delay + net.jitter * u(rng) * u(rng), seq, p, ride == 1});
+    }
+    std::sort(fly.begin(), fly.end(), [](const Fly& a, const Fly& b) { return a.at < b.at; });
+    PoseTrack track;
+    size_t next = 0;
+    long n = 0, missing = 0, left = 0;
+    float worst = 0, shake = 0, turn = 0, was[3] = {};
+    for (double t = 0; t < 11.5; t += 1.0 / 72) {
+        for (; next < fly.size() && fly[next].at <= t; ++next) {
+            const auto d = fly[next].ride ? packRide(5, fly[next].p) : packPose(5, fly[next].seq, fly[next].p);
+            const Packet k = unpack(d.data(), d.size());
+            if (fly[next].ride) track.addRide(k.pose.time, k.pose.ride);
+            else track.add(k.seq, k.pose, 1000 + t);
+        }
+        Pose o;
+        if (!track.at(1000 + t, o)) continue;
+        if (t > 10.6) { left += o.ride.on; continue; }
+        if (t < 1 || t > 8.9) continue;
+        if (!o.ride.on) { ++missing; continue; }
+        Vertibird here;
+        here.follow(o.ride.pos, o.ride.yaw, o.ride.flying, o.ride.power, o.ride.tilt, 0);
+        const float facing = float(std::remainder(o.headYaw - o.ride.yaw - 0.3f, 6.2831853f));
+        seatFriend(o, here, 0);
+        const float in[3] = {kVertibirdSeats[0].eye[0] + lean[0], kVertibirdSeats[0].eye[1] + lean[1], kVertibirdSeats[0].eye[2] + lean[2]};
+        float want[3], off[3];
+        here.toWorld(in, want);
+        for (int k = 0; k < 3; ++k) off[k] = o.eye[k] - want[k];
+        worst = std::max(worst, std::hypot(off[0], off[1], off[2])), turn = std::max(turn, std::fabs(facing));
+        if (n) shake = std::max(shake, std::hypot(off[0] - was[0], off[1] - was[1], off[2] - was[2]));
+        std::memcpy(was, off, sizeof was), ++n;
+    }
+    char line[260];
+    std::snprintf(line, sizeof line, "%s: el piloto se aparta de su asiento %.2f como mucho y salta %.2f de un fotograma a otro; gira %.1f grados de más; sin aparato %ld de %ld",
+                  net.name, worst, shake, turn * 57.3f, missing, n);
+    check(n > 500 && !missing && worst < 6 && shake < 4 && turn < 0.06f, line);
+    check(!left, "y si deja de decir dónde está, ya no lo hay");
+}
+
+void testRidePackets() {
+    std::puts("El Vertibird");
+    std::mt19937 rng(4);
+    std::uniform_real_distribution<float> u(-1, 1);
+    bool whole = true;
+    Pose p;
+    size_t size = 0;
+    for (int i = 0; i < 20000 && whole; ++i) {
+        p.time = rng(), p.ride.on = true, p.ride.flying = i & 1, p.ride.seat = uint8_t(i % 3);
+        for (float& v : p.ride.pos) v = u(rng) * 200000;
+        p.ride.yaw = u(rng) * 3.14f, p.ride.power = std::fabs(u(rng)), p.ride.tilt = u(rng) * 1.6f;
+        const auto d = packRide(5, p);
+        size = d.size();
+        const Packet k = unpack(d.data(), d.size());
+        const Ride &a = k.pose.ride, &b = p.ride;
+        whole = k.kind == Kind::kRide && k.pose.time == p.time && a.on && a.flying == b.flying && a.seat == b.seat && !std::memcmp(a.pos, b.pos, sizeof a.pos) &&
+                std::fabs(a.yaw - b.yaw) < 0.0005f && std::fabs(a.tilt - b.tilt) < 0.001f && std::fabs(a.power - b.power) < 0.01f;
+    }
+    check(whole && size < 60, "ida y vuelta, " + std::to_string(size) + " bytes");
+    const auto good = packRide(5, p);
+    size_t cut = 0;
+    for (size_t n = 0; n < good.size(); ++n) cut += unpack(good.data(), n).kind != Kind::kBad;
+    auto longer = good;
+    longer.push_back(0);
+    check(!cut && unpack(longer.data(), longer.size()).kind == Kind::kBad, "cortado o con algo de más se tira");
+    long wild = 0;
+    for (int i = 0; i < 200000; ++i) {
+        auto d = good;
+        for (int n = 1 + int(rng() % 6); n--;) d[9 + rng() % (d.size() - 9)] = uint8_t(rng());
+        const Packet k = unpack(d.data(), d.size());
+        if (k.kind != Kind::kRide) continue;
+        const Ride& q = k.pose.ride;
+        wild += q.seat > 2 || !std::isfinite(q.pos[0] + q.pos[1] + q.pos[2] + q.yaw + q.tilt + q.power);
+    }
+    check(!wild, "200.000 estropeados: ninguno trae un sitio ni un asiento imposibles");
+    p.ride = {};
+    check(packRide(5, p).empty(), "sin Vertibird no se manda nada");
+    // Uno al lado del otro en las gafas de los dos: cada invitado va en el mismo asiento de las suyas, y al otro lo ve detrás
+    Vertibird mine;
+    mine.here = mine.flying = true, mine.pos[0] = 500, mine.pos[1] = 900, mine.pos[2] = 4000, mine.yaw = 1.1f;
+    Vertibird his = mine;
+    his.pos[0] += 130, his.yaw -= 0.2f;
+    float at[3];
+    his.toWorld(kVertibirdSeats[1].eye, at), at[2] -= 120;
+    Pose q = person(at, his.yaw);
+    q.ride.on = q.ride.flying = true, q.ride.seat = Ride::kPassenger, q.ride.yaw = his.yaw;
+    std::memcpy(q.ride.pos, his.pos, sizeof his.pos);
+    const auto far = [&](int seat) {
+        Pose o = q;
+        seatFriend(o, mine, seat);
+        float eye[3], foot[3];
+        mine.toWorld(kVertibirdSeats[seat].eye, eye), mine.toWorld(kVertibirdSeats[seat].floor, foot);
+        const float hands = std::fabs(std::hypot(o.handPos[1][0] - o.eye[0], o.handPos[1][1] - o.eye[1]) - std::hypot(q.handPos[1][0] - q.eye[0], q.handPos[1][1] - q.eye[1]));
+        return std::hypot(o.eye[0] - eye[0], o.eye[1] - eye[1], o.eye[2] - eye[2]) + std::hypot(o.seatPos[0] - foot[0], o.seatPos[1] - foot[1]) + hands +
+               100 * std::fabs(std::remainder(o.headYaw - mine.yaw - kVertibirdSeats[seat].turn, 6.2831853f)) + (o.seated ? 0 : 1000);
+    };
+    check(far(1) < 0.2f && far(2) < 0.2f, "al otro se le ve en el asiento de al lado, o detrás y mirando hacia dentro");
+}
 
 void testMotion(const Wifi& net) {
     // El otro anda en círculo (y a veces se para) con la wifi simulada; se compara lo que se pinta con lo que hizo
@@ -895,6 +1025,100 @@ bool loadBody(const std::string& dir, EsmFile& esm, GameData& gd, PlayerBody& bo
     return true;
 }
 
+// El cuerpo ya posado, como un modelo fijo
+void skinned(const PlayerBody& body, const std::vector<NifXform>& world, NifModel& posed, std::vector<int>& tex) {
+    std::vector<NifXform> pal;
+    for (size_t i = 0; i < body.model.shapes.size(); ++i) {
+        if (!body.visible[i] && !body.headShape[i]) continue;
+        NifShape sh = body.model.shapes[i];
+        skinPalette(sh.skin, world, pal);
+        const size_t nv = sh.rawPositions.size() / 3;
+        const bool normals = sh.rawNormals.size() == nv * 3;
+        sh.positions.assign(nv * 3, 0);
+        if (normals) sh.normals.assign(nv * 3, 0);
+        for (size_t v = 0; v < nv; ++v) {
+            float all = 0;  // hay mallas del juego que no suman 1: como en las gafas
+            for (size_t b = 0; b < 4; ++b) all += std::max(0.0f, sh.skin.vWeight[v * 4 + b]);
+            for (size_t b = 0; b < 4 && all > 0; ++b) {
+                const float w = sh.skin.vWeight[v * 4 + b] / all;
+                if (w <= 0) continue;
+                float o[3];
+                pal[sh.skin.vBone[v * 4 + b]].apply(&sh.rawPositions[v * 3], o);
+                for (size_t q = 0; q < 3; ++q) sh.positions[v * 3 + q] += w * o[q];
+                if (!normals) continue;
+                pal[sh.skin.vBone[v * 4 + b]].applyDir(&sh.rawNormals[v * 3], o);
+                for (size_t q = 0; q < 3; ++q) sh.normals[v * 3 + q] += w * o[q];
+            }
+        }
+        sh.skinned = false;
+        posed.shapes.push_back(std::move(sh)), tex.push_back(body.shapeTexture[i]);
+    }
+}
+
+// La cabina del Vertibird con el piloto y dos invitados, vista por cada uno: el de al lado se ve desde el del piloto, el de atrás desde
+// los dos de delante, y los tres desde el fondo
+int cabin(const std::string& dir, const std::string& out) {
+    EsmFile esm;
+    GameData gd;
+    PlayerBody body;
+    VertibirdModel m;
+    std::string err;
+    if (!loadBody(dir, esm, gd, body, {})) return 1;
+    if (!buildVertibird(gd, m, &err) || !loadPlayerSeat(gd, vertibirdSeatPose(), body)) return std::printf("sin cabina o sin postura: %s\n", err.c_str()), 1;
+    Vertibird v;
+    v.here = v.flying = true, v.power = 1;
+    const float home[3] = {0, 0, 0};
+    poseVertibird(m, v, home);
+    const size_t own = m.scene.textures.size();
+    for (const std::string& t : body.textures) m.scene.textures.push_back(t);
+    int bad = 0;
+    for (int seat = 0; seat < 3; ++seat) {
+        const VertibirdSeat& from = kVertibirdSeats[seat ? 1 : 0];
+        float at[3];
+        v.toWorld(from.eye, at), at[2] -= 120;
+        const float hands[2][3] = {{-12, 24, -34}, {12, 24, -34}};
+        Pose p = person(at, v.yaw, 0, 0, hands, false);
+        p.ride.on = p.ride.flying = true, p.ride.seat = seat ? Ride::kPassenger : Ride::kPilot;
+        seatFriend(p, v, seat);
+        const BodyPoseInput in = bodyInputOf(p);
+        BodyPoseState st;
+        std::vector<NifXform> world;
+        for (int i = 0; i < 30; ++i) posePlayerBody(body, st, in, float(i) / 72, world);
+        poseFriendHead(body, st, p, world);
+        const NifXform& head = world[size_t(body.head)];
+        const float far = std::hypot(head.t[0] - p.eye[0], head.t[1] - p.eye[1], head.t[2] - p.eye[2]);
+        std::printf("asiento %d: la cabeza, a %.0f de los ojos\n", seat, far), bad += far > 25;
+        NifModel posed;
+        std::vector<int> tex;
+        skinned(body, world, posed, tex);
+        for (int& x : tex) if (x >= 0) x += int(own);
+        Placement pl;
+        pl.model = int(m.scene.models.size());
+        std::memset(pl.m, 0, sizeof pl.m);
+        pl.m[0] = pl.m[5] = pl.m[10] = pl.m[15] = 1;
+        std::memcpy(pl.center, p.eye, sizeof pl.center), pl.radius = 200, pl.lightCount = 0;
+        m.scene.models.push_back(std::move(posed)), m.scene.shapeTexture.push_back(tex), m.scene.modelRig.push_back(-1);
+        m.scene.placements.push_back(pl);
+    }
+    for (float& c : m.scene.ambientG) c = 0.9f;
+    for (float& c : m.scene.ambient) c = 0.6f;
+    std::vector<Image> images(m.scene.textures.size());
+    std::vector<uint8_t> buf;
+    for (size_t i = 0; i < images.size(); ++i)
+        if (gd.read(m.scene.textures[i], buf)) decodeSceneTexture(m.scene.textures[i], buf, images[i], 512);
+    struct Look { const char* name; float eye[3], to[3]; };
+    const Look looks[] = {{"piloto", {44, -322, 181}, {-45, -300, 165}}, {"atras", {-45, -290, 185}, {50, -60, 215}}, {"fondo", {-30, 20, 250}, {10, -300, 175}}, {"fuera", {-45, -318, 181}, {-60, -700, 120}}};
+    for (const Look& l : looks) {
+        PreviewCamera cam;
+        float to[3];
+        v.toWorld(l.eye, cam.pos), v.toWorld(l.to, to);
+        const float d[3] = {to[0] - cam.pos[0], to[1] - cam.pos[1], to[2] - cam.pos[2]};
+        cam.heading = std::atan2(d[0], d[1]), cam.pitch = std::atan2(d[2], std::hypot(d[0], d[1])), cam.fovDeg = 85, cam.exposure = 2;
+        bad += !renderPreview(m.scene, images, cam, 560, 420, out + "_" + l.name + ".png");
+    }
+    return bad;
+}
+
 int photos(const std::string& dir, const std::string& out, const std::vector<std::string>& who) {
     EsmFile esm;
     GameData gd;
@@ -936,31 +1160,7 @@ int photos(const std::string& dir, const std::string& out, const std::vector<std
         CellScene sc;
         NifModel posed;
         std::vector<int> tex;
-        for (size_t i = 0; i < body.model.shapes.size(); ++i) {
-            if (!body.visible[i] && !body.headShape[i]) continue;
-            NifShape sh = body.model.shapes[i];
-            skinPalette(sh.skin, world, pal);
-            const size_t nv = sh.rawPositions.size() / 3;
-            const bool normals = sh.rawNormals.size() == nv * 3;
-            sh.positions.assign(nv * 3, 0);
-            if (normals) sh.normals.assign(nv * 3, 0);
-            for (size_t v = 0; v < nv; ++v) {
-                float all = 0;  // hay mallas del juego que no suman 1: como en las gafas
-                for (size_t b = 0; b < 4; ++b) all += std::max(0.0f, sh.skin.vWeight[v * 4 + b]);
-                for (size_t b = 0; b < 4 && all > 0; ++b) {
-                    const float w = sh.skin.vWeight[v * 4 + b] / all;
-                    if (w <= 0) continue;
-                    float o[3];
-                    pal[sh.skin.vBone[v * 4 + b]].apply(&sh.rawPositions[v * 3], o);
-                    for (size_t q = 0; q < 3; ++q) sh.positions[v * 3 + q] += w * o[q];
-                    if (!normals) continue;
-                    pal[sh.skin.vBone[v * 4 + b]].applyDir(&sh.rawNormals[v * 3], o);
-                    for (size_t q = 0; q < 3; ++q) sh.normals[v * 3 + q] += w * o[q];
-                }
-            }
-            sh.skinned = false;
-            posed.shapes.push_back(std::move(sh)), tex.push_back(body.shapeTexture[i]);
-        }
+        skinned(body, world, posed, tex);
         if (s.armed)
             for (size_t i = 0; i < body.weapon.shapes.size(); ++i) {
                 NifShape sh = body.weapon.shapes[i];
@@ -1058,6 +1258,7 @@ int redCommand(int argc, char** argv) {
     if (mode == "tres") return tresCommand(argc, argv);
     if (mode == "voz") return vozCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4], {argv + 5, argv + argc});
+    if (mode == "cabina" && argc > 4) return cabin(argv[3], argv[4]);
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);
     if (mode == "coste" && argc > 3) return cost(argv[3]);
     if (mode != "prueba") return 2;
@@ -1065,6 +1266,8 @@ int redCommand(int argc, char** argv) {
     testFingers();
     std::puts("Movimiento");
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
+    testRidePackets();
+    for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testRide(n);
     testLinks();
     testSeal();
     testRefusals();

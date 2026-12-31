@@ -16,7 +16,8 @@ struct Friend : Player {
     std::string faces;
     f3net::Pose pose;
     bool on = true, ready = true;
-    int besides = 0;
+    int besides = 0, aboards = 0;
+    std::function<void(f3net::Pose&)> dress;   // la postura, si no es la de estar de pie en su sitio
     std::vector<uint8_t> home;   // la partida propia al irse
     std::vector<uint8_t> kept;   // la última que se ha guardado sola
     int keeps = 0;
@@ -36,6 +37,7 @@ struct Friend : Player {
             const float at[3] = {h.eye[0] + 90, h.eye[1], h.feetZ};
             w->setPlayerPos(at, 0), ++besides;
         };
+        help.visit().takeAboard = [this](const f3net::Pose&) { return ++aboards, true; };
     }
     template <class F>
     auto as(F f) {
@@ -53,6 +55,7 @@ struct Friend : Player {
             pose.place = w->playerSpace(at);
             pose.eye[0] = at[0], pose.eye[1] = at[1], pose.eye[2] = at[2] + 120, pose.feetZ = at[2];
             pose.onGround = true;
+            if (dress) dress(pose);
             help.update(now, w.get(), ready, &pose);
         });
     }

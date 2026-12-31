@@ -213,9 +213,11 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
     if (!heard_ || !ready) return;
     float at[3];
     const uint32_t place = w->playerSpace(at);
+    const auto aboard = [&] { return pose_.ride.on && pose_.ride.flying && pose_.ride.seat == f3net::Ride::kPilot && takeAboard && takeAboard(pose_); };
     // En el mismo mundo pero lejos: ha hecho un viaje rápido, o el invitado se aleja demasiado
     if (pose_.place == place && std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]) > kLeash && now - farAt_ > 2) {
         farAt_ = now;
+        if (aboard()) return;  // a su lado sería en el aire
         follow_ = {};
         const float to[3] = {pose_.eye[0], pose_.eye[1], pose_.feetZ};
         w->visitMove(place, to, pose_.headYaw);
@@ -228,7 +230,7 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
             break;
         }
         case f3net::Follow::Do::kBeside:
-            if (beside) beside(pose_);
+            if (!aboard() && beside) beside(pose_);
             break;
         default: break;
     }
