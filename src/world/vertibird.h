@@ -94,10 +94,16 @@ struct VertibirdModel {
     CellScene scene;
     int part[kParts] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     bool cabin() const { return part[kCabin] >= 0; }
+    float room[2][3] = {};  // entre qué dos esquinas cabe la cabina con lo que lleva dentro
 };
 bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* error = nullptr);
 // Cada pieza donde toca. eye: la cabina solo se pinta de cerca
 void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]);
+
+// Esa caja, con un palmo de más: lo que va con la cabina en SpaceWarp
+inline void vertibirdRoom(const VertibirdModel& m, float lo[3], float hi[3]) {
+    for (int k = 0; k < 3; ++k) lo[k] = m.room[0][k] - 12, hi[k] = m.room[1][k] + 12;
+}
 
 // La postura del piloto (loadPlayerSeat). Sin Broken Steel no está
 const char* vertibirdSeatPose();

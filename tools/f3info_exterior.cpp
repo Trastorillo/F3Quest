@@ -1364,7 +1364,8 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<LodBlockId> ids = selectLod(gd, ws.editorId(), cx, cy, 40, 12, 4, 2);
         std::map<int, size_t> perLevel;
         std::map<std::string, size_t> materials;
-        size_t tris = 0, objBlocks = 0, failed = 0, trees = 0;
+        size_t tris = 0, objBlocks = 0, failed = 0, trees = 0, wetBlocks = 0, wetWrong = 0;
+        float wetLow = 1e30f, wetHigh = -1e30f;
         std::map<std::string, size_t> missing;
         CellScene all;
         bool first = true;
@@ -1373,7 +1374,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         for (const LodBlockId& id : ids) {
             ExteriorCell c;
             std::string e;
-            if (!buildLodBlock(gd, ws.editorId(), id, c, &e)) {
+            if (!buildLodBlock(gd, ws.editorId(), id, c, &e, &waterLook(esm, ws.farWaterType()))) {
                 std::printf("  fallo %s nivel %d x%d y%d: %s\n", id.kind == ExteriorKind::LodTerrain ? "terreno" : "edificios",
                             id.level, id.x, id.y, e.c_str());
                 ++failed;
@@ -1381,6 +1382,24 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             }
             if (id.kind == ExteriorKind::LodTerrain) perLevel[id.level]++;
             else ++objBlocks;
+            for (const WaterSurface& s : c.water) {
+                ++wetBlocks;
+                std::set<int> levels, real;  // cada altura del agua del bloque tiene que ser la de alguna de sus celdas
+                for (size_t v = 2; v < s.vertices.size(); v += 4) levels.insert(int(std::lround(s.vertices[v])));
+                for (int y = id.y; y < id.y + id.level; ++y)
+                    for (int x = id.x; x < id.x + id.level; ++x)
+                        if (const Worldspace::CellInfo* ci = ws.cell(x, y)) real.insert(int(std::lround(ci->waterHeight)));
+                float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+                for (size_t v = 0; v < s.vertices.size(); v += 4)
+                    for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], s.vertices[v + size_t(k)]), hi[k] = std::max(hi[k], s.vertices[v + size_t(k)]);
+                const float side = kExteriorCellSize;
+                if (lo[0] < float(id.x) * side - 200 || lo[1] < float(id.y) * side - 200 || hi[0] > float(id.x + id.level) * side + 200 || hi[1] > float(id.y + id.level) * side + 200)
+                    ++wetWrong, std::printf("  nivel %d x%d y%d (%.0f..%.0f, %.0f..%.0f): agua en %.0f..%.0f, %.0f..%.0f\n", id.level, id.x, id.y, float(id.x) * side, float(id.x + id.level) * side,
+                                            float(id.y) * side, float(id.y + id.level) * side, lo[0], hi[0], lo[1], hi[1]);
+                for (int z : levels)
+                    if (!real.count(z)) std::printf("  nivel %d x%d y%d: agua a %d, y ninguna de sus celdas la tiene\n", id.level, id.x, id.y, z), ++wetWrong;
+                for (size_t v = 2; v < s.vertices.size(); v += 4) wetLow = std::min(wetLow, s.vertices[v]), wetHigh = std::max(wetHigh, s.vertices[v]);
+            }
             for (size_t mi = 0; mi < c.scene.models.size(); ++mi)
                 for (const auto& sh : c.scene.models[mi].shapes) {
                     tris += sh.indices.size() / 3;
@@ -1401,6 +1420,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         for (auto& [l, n] : perLevel) std::printf(" nivel %d: %zu,", l, n);
         std::printf(" edificios: %zu; %zu árboles lejanos; %zu fallidos; %zu triángulos; altura media del terreno %.0f; "
                     "%.1f s\n", objBlocks, trees, failed, tris, zN ? zSum / float(zN) : 0.0f, secs());
+        if (wetBlocks) std::printf("agua lejana en %zu bloques, a una altura de %.0f a %.0f (la del mundo, %.0f), %zu mal\n", wetBlocks, wetLow, wetHigh, ws.defaultWaterHeight(), wetWrong);
         for (auto& [t, n] : missing) std::printf("  textura que falta: %s\n", t.c_str());
         if (cmd == "lodcheck" && argc > 6 && std::string(argv[6]) == "apocalipsis") {
             // Como en las gafas: el cargador con todo entregado, Megatón vuela y vuelven los bloques que cambian
@@ -1424,7 +1444,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             return n > 0 && again == n ? 0 : 1;
         }
         for (const auto& m : materials) std::printf("%zu formas %s\n", m.second, m.first.c_str());
-        if (cmd == "lodcheck") return 0;
+        if (cmd == "lodcheck") return failed || wetWrong ? 1 : 0;
         exteriorDaylight(all);
         std::vector<Image> imgs(all.textures.size());
         std::vector<uint8_t> buf;
@@ -1764,6 +1784,29 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     else mergeScene(all, std::move(c.scene));
                 }
             }
+        // F3_LEJOS=1: con los bloques lejanos, como en las gafas, menos lo que cae en las celdas de verdad
+        if (std::getenv("F3_LEJOS") && cmd == "extrender" && !firstScene) {
+            const float in[4] = {float(cx - radius) * kExteriorCellSize, float(cy - radius) * kExteriorCellSize, float(cx + radius + 1) * kExteriorCellSize, float(cy + radius + 1) * kExteriorCellSize};
+            auto near = [&](const float* a, const float* b, const float* d) {
+                const float x = (a[0] + b[0] + d[0]) / 3, y = (a[1] + b[1] + d[1]) / 3;
+                return x > in[0] && x < in[2] && y > in[1] && y < in[3];
+            };
+            for (const LodBlockId& id : selectLod(gd, ws.editorId(), cx, cy, 40, 12, radius, radius)) {
+                ExteriorCell c;
+                if (!buildLodBlock(gd, ws.editorId(), id, c, &err, &waterLook(esm, ws.farWaterType()))) continue;
+                for (NifModel& m : c.scene.models)
+                    for (NifShape& s : m.shapes) {
+                        std::vector<uint16_t> keep;
+                        for (size_t i = 0; i + 2 < s.indices.size(); i += 3)
+                            if (!near(&s.positions[s.indices[i] * 3u], &s.positions[s.indices[i + 1] * 3u], &s.positions[s.indices[i + 2] * 3u])) keep.insert(keep.end(), {s.indices[i], s.indices[i + 1], s.indices[i + 2]});
+                        s.indices = std::move(keep);
+                    }
+                if (!std::getenv("F3_SIN_AGUA_LEJOS"))
+                    for (WaterSurface& s : c.water) water.surfaces.push_back(std::move(s));
+                mergeScene(all, std::move(c.scene));
+            }
+            std::memcpy(water.hole, in, sizeof in);
+        }
         std::printf("total: %zu refs, %zu colocadas, %zu modelos (con repetidos entre celdas), %zu puertas, %zu "
                     "triángulos de colisión\n", refs, placements, models, doors, collTris);
         std::printf("personajes y criaturas: %zu (%zu animados; %zu formas con piel en la GPU, %zu que no caben); %zu "

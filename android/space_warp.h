@@ -36,6 +36,9 @@ public:
     // Al empezar a pintar un fotograma. on: si este va con SpaceWarp. worldToStage: del mundo del juego al espacio de la capa
     void frame(bool on, const float worldToStage[16]);
     bool on() const { return on_; }  // este fotograma va con SpaceWarp
+    // Va subido a algo que se mueve (el Vertibird): lo que esté dentro de esa caja se mueve con él, y no con el mundo. A decir en cada
+    // fotograma, después de frame. craft: del aparato al mundo del juego; lo, hi: la caja, en el aparato
+    void ride(const float craft[16], const float lo[3], const float hi[3]);
 
     // Dónde está cada ojo en este fotograma. view: del espacio de la capa al ojo
     void place(int eye, const float projection[16], const float view[16], float nearZ, float farZ);
@@ -109,13 +112,18 @@ private:
     int rect_[4] = {0, 0, 0, 0};
     unsigned frame_ = 1;
     Eye eyes_[2];
+    double craft_[16], prevCraft_[16];
+    float box_[2][3];
+    unsigned rode_ = 0;   // el último fotograma subido
+    bool riding_ = false, inside_ = false;  // subido en este, y también en el anterior
+    int mode_ = 0;        // debug.f3q.warp: 1, con el avance del aparato en la capa, como antes; 2, sin la caja; 3, las dos
     double stage_[16], prevStage_[16], delta_[16];  // delta: de la capa de este fotograma a la del anterior
     std::unordered_map<uint64_t, Item> items_, rigid_;
     std::unordered_map<uint64_t, Label> labels_;
     std::vector<Draw> draws_;
     std::vector<float> bones_;
     GLuint fbo_ = 0, empty_ = 0, ubo_ = 0, stillProg_ = 0, moveProg_ = 0;
-    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1, uPair_ = -1, uShift_ = -1, uSpread_ = -1;
+    GLint uBack_ = -1, uSize_ = -1, uFrom_ = -1, uNow_ = -1, uBefore_ = -1, uSkinned_ = -1, uUv_ = -1, uAlpha_ = -1, uFlat_ = -1, uPair_ = -1, uShift_ = -1, uSpread_ = -1, uInside_ = -1, uCraft_ = -1, uCraftBack_ = -1, uLow_ = -1, uTop_ = -1;
     GLint align_ = 256;
     XrCompositionLayerSpaceWarpInfoFB info_[2];
 };

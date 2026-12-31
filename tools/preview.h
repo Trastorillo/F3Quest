@@ -40,6 +40,7 @@ struct PreviewWater {
     std::vector<WaterWaves> waves;
     double time = 0;
     const Skyline* bank = nullptr;  // nullptr: solo refleja el cielo (como hasta la 2.2.4)
+    float hole[4] = {1, 1, 0, 0};  // donde está el agua de verdad: ahí no se pinta la lejana
 };
 void setPreviewWater(const PreviewWater* water);
 

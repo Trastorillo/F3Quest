@@ -179,6 +179,13 @@ int placed(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     VertibirdModel m;
     std::string err;
     if (!buildVertibird(gd, m, &err)) return std::printf("%s\n", err.c_str()), 1;
+    // Lo que para SpaceWarp va con el aparato: los que se sientan y la radio, dentro; el suelo, posado, fuera
+    float lo[3], hi[3];
+    vertibirdRoom(m, lo, hi);
+    int outside = !m.cabin();
+    for (const auto& seat : kVertibirdSeats)
+        for (int k = 0; k < 3; ++k) outside += seat.eye[k] < lo[k] || seat.eye[k] > hi[k];
+    std::printf("cabina de (%.0f %.0f %.0f) a (%.0f %.0f %.0f), %d mal\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], outside + (lo[2] < 20));
     PreviewCamera cam;
     for (int k = 0; k < 3; ++k) cam.pos[k] = float(std::atof(argv[5 + k]));
     cam.heading = float(std::atof(argv[8])) * 0.0174533f, cam.pitch = float(std::atof(argv[9])) * 0.0174533f, cam.fovDeg = 95;

@@ -54,6 +54,17 @@ inline void waterSwellUv(const WaterLook& w, float x, float y, float out[2]) {
     out[0] = (x * 0.8f - y * 0.6f) / w.uvScale * kWaterSwell;
     out[1] = (x * 0.6f + y * 0.8f) / w.uvScale * kWaterSwell;
 }
+// Desde el aire: a esta altura sobre el agua empieza a cambiar, y a esta otra ya ha cambiado del todo (21 y 64 m). Las olas de cerca no
+// se distinguen y el agua quedaba lisa, así que se ve un oleaje más, muy ancho, que no se alisa. Y el reflejo de las orillas, que está
+// pensado para mirar a ras de agua, se quita
+constexpr float kHighFrom = 1500, kHighTo = 4500, kHighTall = 0.45f;
+constexpr float kHighSize[2] = {0.23f, 0.41f};  // tamaño de sus dos capas, por el del oleaje ancho
+inline float waterHigh(float above) {
+    const float t = std::min(1.0f, std::max(0.0f, (above - kHighFrom) / (kHighTo - kHighFrom)));
+    return t * t * (3 - 2 * t);
+}
+// Desplazamiento de esas dos capas a los t segundos, entre 0 y 1
+void waterHighScroll(const WaterLook& w, double t, float out[4]);
 // Destellos: donde las dos capas se inclinan a la vez hacia la luz (la idea del mar de los juegos de GameCube: dos capas que
 // se cruzan y solo brilla lo que coincide). Cuánto suman, del sol y del cielo
 constexpr float kWaterGlintSun = 0.10f, kWaterGlintSky = 0.22f;
@@ -122,9 +133,15 @@ struct WaterSurface {
     // Turbia: a un palmo ya no se ve el fondo. Escribe profundidad y tapa lo que se pinta después (vapor, personajes, piernas); en la
     // clara, eso tiene que verse a través
     bool murky = false;
+    // De un bloque lejano (buildFarWater): su forma la trae el propio bloque. Sin fondo debajo: tapa del todo, y no se pinta donde ya
+    // están las celdas de verdad
+    bool far = false;
 };
 // Las de una celda exterior: el plano de la celda y los modelos con WaterShaderProperty
 void buildWater(const EsmFile& esm, ExteriorCell& cell);
+// La de un bloque de terreno lejano: las formas sin textura del modelo. Sin ella el río se cortaba a cuatro celdas del jugador, y desde
+// el Vertibird se veía el hueco
+void buildFarWater(const std::vector<NifShape>& shapes, const WaterLook& look, ExteriorCell& block);
 // Las de una celda interior, en el hilo de carga: las colocadas (PWAT) y el plano de la celda (XCLW), que casi ninguna tiene. La
 // profundidad se mira cada 64 unidades o más, con el suelo que haya debajo. Del plano, solo los trozos con suelo debajo
 void buildIndoorWater(const EsmFile& esm, const CellScene& scene, const CollisionWorld& ground, std::vector<WaterSurface>& out);
@@ -140,10 +157,10 @@ inline void waterSky(const SkyState& s, float out[kWaterSky][3]) {
 }
 
 // La fórmula del agua, la misma que el shader kWaterFs de android/exterior_gl.cpp (si se cambia aquí, también allí).
-// slope: pendiente de cada capa de olas (dos y dos), del oleaje ancho y de la ondulación; bank: lo que se ve en el agua por el rumbo del
+// slope: pendiente de cada capa de olas (dos y dos), del oleaje ancho, de la ondulación y de lo que se ve desde el aire; bank: lo que se ve en el agua por el rumbo del
 // reflejo (nullptr: solo cielo, como hasta la 2.2.4, sin oleaje ancho ni destellos); toEye: del agua al ojo, sin normalizar. Da el color ya multiplicado por
 // su opacidad (lineal, con niebla y sin tinte) y cuánto se ve de lo que hay detrás (through).
-inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kWaterSky][3], const float slope[8],
+inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kWaterSky][3], const float slope[10],
                        float steep, float depth, const float toEye[3], const Skyline* bank, float rgb[3], float& through) {
     auto sat = [](float v) { return std::min(1.0f, std::max(0.0f, v)); };
     const float dist = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1] + toEye[2] * toEye[2]) + 1e-4f;
@@ -154,8 +171,10 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
     const float edge = sat((path / std::max(w.fogFar, 1e-3f) - w.edgeStart) / std::max(w.edgeEnd - w.edgeStart, 1e-3f));
     // La normal de la ola se suma a la vertical (como en el juego): por muy alta que sea la ola, inclina 45° como
     // mucho, y en la orilla el agua queda plana
-    const float swell = bank ? kWaterSwellTall * (1 - sat(dist / (4 * kWaterFlatDistance))) : 0.0f;
-    const float sx = (slope[0] + slope[2]) * flat + slope[4] * swell + slope[6] * kHeaveShade, sy = (slope[1] + slope[3]) * flat + slope[5] * swell + slope[7] * kHeaveShade;
+    const float high = bank ? waterHigh(toEye[2]) : 0.0f;
+    const float swell = bank ? kWaterSwellTall * (1 - sat(dist / (4 * kWaterFlatDistance * (1 + 3 * high)))) : 0.0f;
+    const float sx = (slope[0] + slope[2]) * flat + slope[4] * swell + slope[6] * kHeaveShade + slope[8] * high * kHighTall;
+    const float sy = (slope[1] + slope[3]) * flat + slope[5] * swell + slope[7] * kHeaveShade + slope[9] * high * kHighTall;
     const float sl = edge / std::sqrt(sx * sx + sy * sy + 1);
     float n[3] = {-sx * sl, -sy * sl, sl + 1};
     const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
@@ -179,7 +198,7 @@ inline void shadeWater(const WaterLook& w, const SkyState& s, const float sky[kW
         const float away = std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1]);
         auto smooth = [&](float lo, float hi, float x) { const float q = sat((x - lo) / (hi - lo)); return q * q * (3 - 2 * q); };
         const float in = (1 - smooth(b.tan - 0.08f, b.tan + 0.08f, rt)) * std::max(b.tall, sat((b.dist * 1.1f - away) / (b.dist * 0.2f))) *
-                         (1 - smooth(kShoreNear, kShoreFar, b.dist - away));
+                         (1 - smooth(kShoreNear, kShoreFar, b.dist - away)) * (1 - high);
         bankLight(s, bankLit);
         const float shade = 0.45f + 0.8f * sat(rt / std::max(b.tan, 0.01f));  // más oscuro al pie, donde toca el agua
         for (int k = 0; k < 3; ++k) {

@@ -37,6 +37,12 @@ terreno, objetos, LOD, agua, cielo y colisiones correctos.
     planos cruzados con recorte por alfa, a dos caras. Un tipo del Yermo trae el rectángulo estropeado y toma el
     de otro con las mismas medidas. `f3info lodcheck` los cuenta (~4000 alrededor de una celda) y
     `f3info ddspng <Data> <textura> <salida.png> [alfa]` vuelca el atlas.
+  - Agua lejana: las formas sin textura de los bloques de terreno son su agua (`buildFarWater`), del tipo que dice el
+    mundo (NAM3). Sus vértices ya vienen en coordenadas del mundo y el nodo les suma otra vez la esquina del bloque: se
+    resta. Hasta la 3.5.1 se tiraban, y desde el Vertibird el río se cortaba a cuatro celdas, con el hueco y los faldones
+    a la vista. `lodcheck` mira que cada una esté en su bloque y a la altura del agua de sus celdas. Desde lo alto
+    (`waterHigh`) el agua cambia: un oleaje ancho que no se alisa, y sin el reflejo de las orillas, que es para mirar a
+    ras de agua. `F3_LEJOS=1 f3info extrender ...` pinta las celdas y los bloques juntos.
   - Rendijas: el terreno de LOD lleva un faldón (una tira que cuelga del borde del bloque, 96 unidades por celda
     de lado) y el terreno de detalle otro de 384 unidades en el borde de cada celda; tapan las rendijas entre
     bloques de distinto nivel y entre el detalle y el LOD.
@@ -265,6 +271,10 @@ en toda su longitud si se pone en (0, -200, 220). De la cabina se quita todo lo 
 (`openCockpit`), que solo dejaba una rendija, y se ponen unas costillas finas; los dos asientos suben `kRaise` y el salpicadero baja
 `kDrop`. Atrás lleva objetos del juego (`kThings`) y tres luces (`kGlows`). `puesto` la pinta desde donde se diga.
 
+- SpaceWarp a bordo (`SpaceWarp::ride`): lo que cae dentro de la caja de la cabina se mueve con el aparato, también los
+  marcos finos que se escapan entre dos puntos de la imagen de movimiento, y la capa va sin avance. Para comparar en las gafas
+  sin volver a instalar: `adb shell setprop debug.f3q.warp 1` (con avance), `2` (sin la caja), `3` (como en la 3.5.1), y `0`.
+  Se lee al sentarse.
 - `src/world/vertibird.*`: vuelo, frenado ante las paredes, sitios donde posarse y piezas. `android/vertibird_vr.h`: carga y pintado.
   `pilotVertibird` y `updateVertibird` (main.cpp): mandos, subir, bajar y sonido.
 - Al avanzar baja el morro y en las curvas se ladea (`kNose`, `lean`), alrededor de la cabeza de los de delante. Se mueve la cabina,

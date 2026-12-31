@@ -84,6 +84,11 @@ struct VertibirdView {
         glGenerateMipmap(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
+    // Dónde está la cabina, y entre qué dos esquinas cabe, en sus propias medidas
+    const float* room(float lo[3], float hi[3]) const {
+        f3::vertibirdRoom(model_->model, lo, hi);
+        return model_->model.scene.placements[size_t(model_->model.part[f3::VertibirdModel::kCabin])].m;
+    }
     bool cabin() const { return model_ && model_->model.cabin(); }
     // Una vez por fotograma. eye: entre los dos ojos
     void pose(const float eye[3], const f3::CellScene& outside) {

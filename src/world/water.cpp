@@ -179,6 +179,14 @@ void waterScroll(const WaterLook& w, int i, double t, float out[2]) {
     out[1] = float(v - std::floor(v));
 }
 
+void waterHighScroll(const WaterLook& w, double t, float out[4]) {
+    for (int i = 0; i < 2; ++i) {
+        const double a = double(w.windDir[w.layer[i]]) * 3.14159265358979 / 180;
+        const double d = t * double(w.windSpeed[w.layer[i]] * kWaterWind * kWaterSwell * kHighSize[i]);
+        const double u = std::sin(a) * d, v = std::cos(a) * d;
+        out[i * 2] = float(u - std::floor(u)), out[i * 2 + 1] = float(v - std::floor(v));
+    }
+}
 void waterSwell(const WaterLook& w, double t, float out[2]) {
     const double a = double(w.windDir[w.layer[0]]) * 3.14159265358979 / 180;
     const double d = t * double(w.windSpeed[w.layer[0]] * kWaterWind * kWaterSwell);
@@ -256,6 +264,30 @@ const WaterWaves& waterPattern() {
         return w;
     }();
     return made;
+}
+
+void buildFarWater(const std::vector<NifShape>& shapes, const WaterLook& look, ExteriorCell& c) {
+    waterPattern();
+    WaterSurface s;
+    s.look = &look, s.far = true;
+    const float deep = std::max(400.0f, look.fogFar * 4);
+    // Sus vértices ya vienen en coordenadas del mundo, y el nodo les suma otra vez la esquina del bloque
+    const float ox = float(c.x) * kExteriorCellSize, oy = float(c.y) * kExteriorCellSize;
+    for (const NifShape& sh : shapes) {
+        std::vector<int> at(sh.positions.size() / 3, -1);  // hay formas con muchos más vértices de los que usan
+        for (size_t i = 0; i + 2 < sh.indices.size(); i += 3) {
+            const float* p[3];
+            for (int k = 0; k < 3; ++k) p[k] = &sh.positions[size_t(sh.indices[i + size_t(k)]) * 3];
+            const float area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+            if (std::fabs(area) < 1) continue;  // las vacías traen un triángulo sin tamaño
+            for (int k = 0; k < 3; ++k) {
+                int& v = at[sh.indices[i + size_t(k)]];
+                if (v < 0) v = int(s.vertices.size() / 4), s.vertices.insert(s.vertices.end(), {p[k][0] - ox, p[k][1] - oy, p[k][2], deep});
+                s.indices.push_back(uint32_t(v));
+            }
+        }
+    }
+    finish(c.water, std::move(s));
 }
 
 void buildWater(const EsmFile& esm, ExteriorCell& c) {

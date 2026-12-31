@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <sys/system_properties.h>
 
 namespace f3x {
 
@@ -33,13 +35,32 @@ uniform vec4 uSize;   // la de esta imagen y la del trozo pintado de la escena
 uniform ivec3 uFrom;  // dónde empieza ese trozo, y la capa del ojo
 uniform mat4 uBack;   // recorte de ahora -> recorte del anterior
 uniform int uPair;    // 1: la cercanía de cada muestra, en vez de la profundidad (f3::nearestDepth)
+uniform int uInside;     // 1: subido a algo que se mueve; lo que cae en su caja va con él
+uniform mat4 uCraft;     // recorte de ahora -> el aparato
+uniform mat4 uCraftBack; // recorte de ahora -> recorte del anterior, para lo que va con el aparato
+uniform vec3 uLow, uTop;
 out vec4 oMotion;
+float depthAt(vec2 at) {
+    vec2 seen = texelFetch(uDepth, uFrom + ivec3(clamp(at, vec2(0.0), vec2(0.9999)) * uSize.zw, 0), 0).rg;
+    return uPair == 1 ? 1.0 - max(seen.x, seen.y) * (2.0 / 1024.0 * 0.999) : seen.r;
+}
 void main() {
     vec2 at = gl_FragCoord.xy / uSize.xy;
-    vec2 seen = texelFetch(uDepth, uFrom + ivec3(at * uSize.zw, 0), 0).rg;
-    float d = uPair == 1 ? 1.0 - max(seen.x, seen.y) * (2.0 / 1024.0 * 0.999) : seen.r;
+    float d = depthAt(at);
+    bool craft = false;
+    if (uInside == 1) {
+        // Un marco fino de la ventana cae entre dos puntos de esta imagen, cuatro veces más pequeña, y se iría con el paisaje: vale
+        // si pasa por aquí o por los lados
+        for (int i = 0; i < 9; ++i) {
+            vec2 to = at + vec2(float(i % 3 - 1), float(i / 3 - 1)) * 0.5 / uSize.xy;
+            float e = depthAt(to);
+            vec4 p = uCraft * vec4(vec3(to, e) * 2.0 - 1.0, 1.0);
+            p.xyz /= p.w;
+            if (e <= d && all(greaterThan(p.xyz, uLow)) && all(lessThan(p.xyz, uTop))) d = e, craft = true;
+        }
+    }
     vec3 now = vec3(at, d) * 2.0 - 1.0;
-    vec4 b = uBack * vec4(now, 1.0);
+    vec4 b = (craft ? uCraftBack : uBack) * vec4(now, 1.0);
     oMotion = vec4(b.w > 0.0 ? now - b.xyz / b.w : vec3(0.0), 1.0);
     gl_FragDepth = d;
 })";
@@ -240,6 +261,8 @@ bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, 
     }
     uBack_ = glGetUniformLocation(stillProg_, "uBack"), uSize_ = glGetUniformLocation(stillProg_, "uSize"), uFrom_ = glGetUniformLocation(stillProg_, "uFrom");
     uPair_ = glGetUniformLocation(stillProg_, "uPair");
+    uInside_ = glGetUniformLocation(stillProg_, "uInside"), uCraft_ = glGetUniformLocation(stillProg_, "uCraft"), uCraftBack_ = glGetUniformLocation(stillProg_, "uCraftBack");
+    uLow_ = glGetUniformLocation(stillProg_, "uLow"), uTop_ = glGetUniformLocation(stillProg_, "uTop");
     uNow_ = glGetUniformLocation(moveProg_, "uNow"), uBefore_ = glGetUniformLocation(moveProg_, "uBefore");
     uSkinned_ = glGetUniformLocation(moveProg_, "uSkinned"), uUv_ = glGetUniformLocation(moveProg_, "uUv");
     uAlpha_ = glGetUniformLocation(moveProg_, "uAlpha"), uFlat_ = glGetUniformLocation(moveProg_, "uFlat");
@@ -256,7 +279,7 @@ bool SpaceWarp::init(XrInstance instance, XrSystemId system, XrSession session, 
 void SpaceWarp::frame(bool on, const float worldToStage[16]) {
     before_ = on_ && eyes_[0].drawn && eyes_[1].drawn;
     on_ = on && ready_;
-    eye_ = -1;
+    eye_ = -1, riding_ = inside_ = false;
     if (!on_) {
         if (!items_.empty() || !rigid_.empty() || !labels_.empty()) items_.clear(), rigid_.clear(), labels_.clear();
         return;
@@ -269,6 +292,20 @@ void SpaceWarp::frame(bool on, const float worldToStage[16]) {
     if (before_) mul(prevStage_, back, delta_);
     else for (int i = 0; i < 16; ++i) delta_[i] = i % 5 == 0;
     for (Eye& e : eyes_) e.drawn = false;
+}
+
+void SpaceWarp::ride(const float craft[16], const float lo[3], const float hi[3]) {
+    if (!on_) return;
+    if (rode_ != frame_ - 1) {
+        char v[PROP_VALUE_MAX] = "";
+        mode_ = __system_property_get("debug.f3q.warp", v) > 0 ? std::atoi(v) : 0;
+        WLOGI("SpaceWarp: subido a un aparato, de (%.0f %.0f %.0f) a (%.0f %.0f %.0f), modo %d", double(lo[0]), double(lo[1]), double(lo[2]), double(hi[0]), double(hi[1]), double(hi[2]), mode_);
+    }
+    std::memcpy(prevCraft_, craft_, sizeof craft_);
+    widen(craft, craft_);
+    riding_ = true, inside_ = before_ && rode_ == frame_ - 1;
+    rode_ = frame_;
+    std::memcpy(box_[0], lo, sizeof box_[0]), std::memcpy(box_[1], hi, sizeof box_[1]);
 }
 
 // Lo que hace mucho que no se pinta
@@ -371,6 +408,19 @@ void SpaceWarp::still(const Eye& e, int eye) {
     glUniform4f(uSize_, float(width_), float(height_), float(rect_[2]), float(rect_[3]));
     glUniform3i(uFrom_, rect_[0], rect_[1], eye);
     glUniform1i(uPair_, Stereo::get().depthPair() ? 1 : 0);
+    double toCraft[16], home[16];
+    const bool in = inside_ && !(mode_ & 2) && invert(e.world, inv) && invert(craft_, home);
+    if (in) {
+        mul(home, inv, toCraft);
+        narrow(toCraft, m);
+        glUniformMatrix4fv(uCraft_, 1, GL_FALSE, m);
+        mul(prevCraft_, toCraft, back);
+        mul(e.prevWorld, back, back);
+        narrow(back, m);
+        glUniformMatrix4fv(uCraftBack_, 1, GL_FALSE, m);
+        glUniform3fv(uLow_, 1, box_[0]), glUniform3fv(uTop_, 1, box_[1]);
+    }
+    glUniform1i(uInside_, in ? 1 : 0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, sceneDepth_);
     glDepthFunc(GL_ALWAYS);
     glDisable(GL_CULL_FACE);
@@ -501,7 +551,10 @@ void SpaceWarp::attach(XrCompositionLayerProjectionView views[2]) {
         w.motionVectorSubImage.swapchain = e.motion.handle;
         w.depthSubImage.swapchain = e.depth.handle;
         w.motionVectorSubImage.imageRect = w.depthSubImage.imageRect = {{0, 0}, {width_, height_}};
+        // Subido, el mundo es lo que se mueve y no la capa: lo que tiene a medio metro va con él, y con medio metro de avance por
+        // fotograma las gafas lo deformaban. El movimiento del paisaje ya va entero, punto por punto, en la imagen
         w.appSpaceDeltaPose = poseOf(delta_);
+        if (riding_ && !(mode_ & 1)) w.appSpaceDeltaPose = {{0, 0, 0, 1}, {0, 0, 0}};
         w.minDepth = 0, w.maxDepth = 1;
         w.nearZ = e.nearZ, w.farZ = e.farZ;
         w.next = views[i].next;

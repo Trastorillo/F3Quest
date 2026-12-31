@@ -618,6 +618,12 @@ bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* erro
             Placement& p = sc.placements[size_t(out.part[k])];
             for (size_t i = 0; i < sc.lights.size(); ++i) p.lights[p.lightCount++] = int(i);
         }
+        for (int k = 0; k < 3; ++k) out.room[0][k] = 1e9f, out.room[1][k] = -1e9f;
+        for (const int part : {V::kCabin, V::kSeats, V::kThings, V::kScreen})
+            if (out.part[part] >= 0)
+                for (const NifShape& s : sc.models[size_t(sc.placements[size_t(out.part[part])].model)].shapes)
+                    for (size_t i = 0; i < s.positions.size(); ++i)
+                        out.room[0][i % 3] = std::min(out.room[0][i % 3], s.positions[i]), out.room[1][i % 3] = std::max(out.room[1][i % 3], s.positions[i]);
     }
     return true;
 }

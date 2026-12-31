@@ -350,6 +350,7 @@ uniform highp float uUvScale;
 uniform highp vec4 uSwellUv;         // giro y tamaño del oleaje ancho (waterSwellUv)
 uniform highp vec2 uSwell;
 out highp vec4 vUv;
+out highp vec2 vAt;                  // mundo
 out highp vec2 vSwell;
 out highp vec4 vEye;                 // del agua al ojo, y profundidad
 out highp vec3 vFrom;                // de la cámara del reflejo al agua
@@ -370,6 +371,7 @@ void main() {
     vRise = uHeave[0].xy * c.x + uHeave[1].xy * c.y + uHeave[2].xy * c.z;
     vSwell = vec2(dot(aPos.xy, uSwellUv.xy), dot(aPos.xy, uSwellUv.zw)) + uSwell;
     vEye = vec4(EYE_OF(uEye) - p, aPos.w);
+    vAt = aPos.xy;
     gl_Position = TO_EYE(uVp * vec4(p, 1.0));
 })";
 
@@ -378,6 +380,11 @@ precision highp float;
 in highp vec4 vUv;
 in highp vec4 vEye;
 in highp vec2 vSwell;
+in highp vec2 vAt;
+uniform highp vec4 uHole;            // la lejana no se pinta donde está la de las celdas
+uniform highp vec2 uSwell;
+uniform highp vec4 uAir;             // desplazamiento del oleaje que se ve desde el aire (waterHighScroll)
+uniform float uHigh;                 // waterHigh
 in highp vec2 vRise;
 in highp vec3 vFrom;
 uniform sampler2D uMirror;           // lo que se refleja, pintado desde la cámara de water_mirror.h (solo Quality)
@@ -406,12 +413,18 @@ vec3 skyAt(float z) {
 }
 void main() {
     if (vEye.w <= 0.0) discard;
+    if (vAt.x > uHole.x && vAt.y > uHole.y && vAt.x < uHole.z && vAt.y < uHole.w) discard;
     vec4 w = (texture(uWaves, vUv.xy) * vec4(1.0, 1.0, 0.0, 0.0) + texture(uWaves, vUv.zw) * vec4(0.0, 0.0, 1.0, 1.0)) * 255.0;
     w = (w - 128.0) / 127.0 * uRange;
     vec2 wide = (texture(uWaves, vSwell).xy * 255.0 - 128.0) / 127.0 * uRange;
     float dist = length(vEye.xyz) + 1e-4;
     float flat_ = 1.0 - sat(dist / FLAT);
-    vec2 slope = (w.xy + w.zw) * flat_ + wide * SWELL_TALL * (1.0 - sat(dist / (4.0 * FLAT))) + vRise * HEAVE_SHADE;
+    vec2 slope = (w.xy + w.zw) * flat_ + wide * SWELL_TALL * (1.0 - sat(dist / (4.0 * FLAT * (1.0 + 3.0 * uHigh)))) + vRise * HEAVE_SHADE;
+    if (uHigh > 0.0) {
+        highp vec2 big = vSwell - uSwell;
+        vec2 air = texture(uWaves, big * HIGH_A + uAir.xy).zw + texture(uWaves, big.yx * HIGH_B + uAir.zw).xy;
+        slope += (air * 255.0 - 256.0) / 127.0 * uRange * uHigh * HIGH_TALL;
+    }
     vec3 v = vEye.xyz / dist;
     v.z = abs(v.z);
     float path = vEye.w / max(v.z, 0.25);
@@ -433,7 +446,7 @@ void main() {
     // De lejos una ola ocupa menos que un píxel: el borde se ensancha con lo que cambia rt de uno a otro, y no chispea
     float soft = max(0.08, fwidth(rt));
     float away = length(vEye.xy);
-    float shore = max(b.z, sat((b.y * 1.1 - away) / (b.y * 0.2))) * (1.0 - smoothstep(SHORE_NEAR, SHORE_FAR, b.y - away));
+    float shore = max(b.z, sat((b.y * 1.1 - away) / (b.y * 0.2))) * (1.0 - smoothstep(SHORE_NEAR, SHORE_FAR, b.y - away)) * (1.0 - uHigh);
     float over = (1.0 - smoothstep(b.x - soft, b.x + soft, rt)) * shore;
     vec3 own = uBankColor * (0.45 + 0.8 * sat(rt / max(b.x, 0.01)));
     vec3 bank = mix(up, mix(own, uFogColor, b.w), over);
@@ -826,6 +839,9 @@ bool ExteriorView::init() {
     wfs.replace(wfs.find("SKY_N"), 5, std::to_string(f3::kWaterSky));
     for (size_t at; (at = wfs.find("FLAT")) != std::string::npos;) wfs.replace(at, 4, std::to_string(f3::kWaterFlatDistance));
     wfs.replace(wfs.find("SWELL_TALL"), 10, std::to_string(f3::kWaterSwellTall));
+    wfs.replace(wfs.find("HIGH_A"), 6, std::to_string(f3::kHighSize[0]));
+    wfs.replace(wfs.find("HIGH_B"), 6, std::to_string(f3::kHighSize[1]));
+    wfs.replace(wfs.find("HIGH_TALL"), 9, std::to_string(f3::kHighTall));
     wfs.replace(wfs.find("SHORE_NEAR"), 10, std::to_string(f3::kShoreNear));
     wfs.replace(wfs.find("SHORE_FAR"), 9, std::to_string(f3::kShoreFar));
     wfs.replace(wfs.find("HEAVE_SHADE"), 11, std::to_string(f3::kHeaveShade));
@@ -843,7 +859,7 @@ bool ExteriorView::init() {
     wu_.fogColor = A("uFogColor"); wu_.fog = A("uFog"); wu_.grade = A("uGrade"); wu_.gradeOff = A("uGradeOff");
     wu_.swell = A("uSwell"); wu_.swellUv = A("uSwellUv"); wu_.glint = A("uGlint"); wu_.heave = A("uHeave"); wu_.tall = A("uTall");
     wu_.bankColor = A("uBankColor"); wu_.mirPos = A("uMirPos"); wu_.mirAhead = A("uMirAhead");
-    wu_.mirRight = A("uMirRight"); wu_.mirUp = A("uMirUp"); wu_.mirOn = A("uMirOn");
+    wu_.mirRight = A("uMirRight"); wu_.mirUp = A("uMirUp"); wu_.mirOn = A("uMirOn"); wu_.hole = A("uHole"); wu_.air = A("uAir"); wu_.high = A("uHigh");
     glUseProgram(waterProg_);
     glUniform1i(A("uWaves"), 0);
     glUniform1i(A("uBank"), 1);
@@ -1511,10 +1527,13 @@ void ExteriorView::updateBank(const float eye[3]) {
 void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesFrustum& fr) {
     const f3::SkyState& sky = sky_.state();
     bool ready = false;
+    // Primero la lejana. No tiene fondo detrás, así que deja su profundidad: SpaceWarp saca de ahí cuánto se mueve
+    for (const bool far : {true, false})
     for (const auto& [k, c] : cells_) {
         if (!c.uploaded) continue;
         for (const Water& w : c.water) {
             const f3::WaterSurface& s = *w.surface;
+            if (s.far != far) continue;
             if (s.placement >= 0 && c.data->scene.placements[size_t(s.placement)].hidden) continue;
             if (!fr.sphere(s.center, s.radius)) continue;
             if (!ready) {
@@ -1559,11 +1578,18 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
                 glDisable(GL_CULL_FACE);
             }
             // La cámara vale para el agua de una altura: la de la superficie más cercana
+            const float above = eye[2] - s.center[2], high = f3::waterHigh(above);
+            glDepthMask(far ? GL_TRUE : GL_FALSE);
+            static constexpr float kNoHole[4] = {1, 1, 0, 0};
+            glUniform4fv(wu_.hole, 1, far ? holeTerrain_ : kNoHole);
+            glUniform1f(wu_.high, high);
             const float gap = std::hypot(s.center[0] - eye[0], s.center[1] - eye[1]) - s.radius;
-            if (gap < mirrorNear_ && eye[2] > s.center[2]) mirrorNear_ = gap, mirrorLevel_ = s.center[2], mirrorSeen_ = true;
+            if (!far && high < 1 && gap < mirrorNear_ && above > 0) mirrorNear_ = gap, mirrorLevel_ = s.center[2], mirrorSeen_ = true;
             glUniform1f(wu_.mirOn, fxgl::relief && mirror_.ready() && std::fabs(mirror_.now().level - s.center[2]) < 4 ? mirrorOn_ : 0.0f);
             const f3::WaterLook& l = *s.look;
-            float scroll[4], refl[3];
+            float scroll[4], refl[3], air[4];
+            f3::waterHighScroll(l, waterTime_, air);
+            glUniform4fv(wu_.air, 1, air);
             f3::waterScroll(l, 0, waterTime_, scroll);
             f3::waterScroll(l, 1, waterTime_, scroll + 2);
             for (int i = 0; i < 3; ++i) refl[i] = std::pow(l.reflection[i], 2.2f);
@@ -1590,7 +1616,7 @@ void ExteriorView::drawWater(const float vp[16], const float eye[3], const EyesF
             ++drawCalls_;
         }
     }
-    if (ready) glUseProgram(objectProg_);
+    if (ready) glUseProgram(objectProg_), glDepthMask(GL_FALSE);
 }
 
 // Lo que se refleja en el agua (water_mirror.h): un trozo por fotograma. Solo si en el anterior se ha visto agua

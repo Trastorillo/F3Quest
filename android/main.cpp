@@ -6308,6 +6308,11 @@ void renderFrame(App& app) {
         const bool preset = app.activeRenderMode != f3::GameOptions::Custom;
         warp.frame((preset || app.options.spaceWarp) && app.spaceWarp && (app.ready || app.exterior.active()) && !menuInFront(app) && !app.pip.open &&
                    !app.bulletOn, w2s.m);
+        if (app.vertibird.craft.aboard && app.vertibird.ready() && app.vertibird.cabin()) {
+            float lo[3], hi[3];
+            const float* at = app.vertibird.room(lo, hi);
+            warp.ride(at, lo, hi);
+        }
         setFoveation(app, !warp.on());
         // Los planos, los del mundo que se pinta (todo comparte el búfer de profundidad)
         const bool ext = app.exterior.active();

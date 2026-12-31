@@ -82,6 +82,8 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error, 
                 defaultWater_ = rdf(s.data + 4);
             } else if (s.type == fourcc("NAM2") && s.size >= 4) {
                 defaultWaterType_ = rd32(s.data);
+            } else if (s.type == fourcc("NAM3") && s.size >= 4) {
+                farWaterType_ = rd32(s.data);
             }
 
     // Terreno del mundo padre (Megatón, Oasis, Paradise Falls...): el pueblo está puesto sobre el terreno del Yermo. Los
@@ -910,7 +912,7 @@ std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world
 }
 
 bool buildLodBlock(const GameData& data, const std::string& world, const LodBlockId& id, ExteriorCell& out,
-                   std::string* error) {
+                   std::string* error, const WaterLook* water) {
     out = ExteriorCell();
     out.x = id.x;
     out.y = id.y;
@@ -934,7 +936,13 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
         std::string nerr;
         if (!data.read(path, bytes)) continue;
         if (!loadNif(bytes.data(), bytes.size(), nif, &nerr)) { setErr(error, path + ": " + nerr); continue; }
-        // Solo las formas con textura (el nivel 32 trae un plano de agua suelto sin textura)
+        // Las formas sin textura son el agua del bloque
+        if (id.kind == ExteriorKind::LodTerrain && water) {
+            std::vector<NifShape> wet;
+            for (const NifShape& s : nif.shapes)
+                if (s.diffuse.empty()) wet.push_back(s);
+            buildFarWater(wet, *water, out);
+        }
         nif.shapes.erase(std::remove_if(nif.shapes.begin(), nif.shapes.end(),
                                         [](const NifShape& s) { return s.diffuse.empty() || s.indices.empty(); }),
                          nif.shapes.end());
@@ -1153,6 +1161,7 @@ size_t ExteriorStreamer::pendingLod() const {
 
 void ExteriorStreamer::run() {
     LandTextures tex(*esm_, *data_);  // solo la usa este hilo
+    const WaterLook& farWater = waterLook(*esm_, ws_->farWaterType());
     for (;;) {
         Job job;
         {
@@ -1168,7 +1177,7 @@ void ExteriorStreamer::run() {
         auto cell = std::make_unique<ExteriorCell>();
         bool ok;
         if (job.lod()) {
-            ok = buildLodBlock(*data_, lodWorld_, {job.kind, job.level, job.x, job.y}, *cell);
+            ok = buildLodBlock(*data_, lodWorld_, {job.kind, job.level, job.x, job.y}, *cell, nullptr, &farWater);
         } else {
             ok = buildExteriorCell(*esm_, *data_, *ws_, tex, job.x, job.y, job.kind == ExteriorKind::Objects, *cell);
             if (ok && job.kind == ExteriorKind::Objects) {

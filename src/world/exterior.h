@@ -74,6 +74,7 @@ public:
     float defaultLandHeight() const { return defaultLand_; }
     float defaultWaterHeight() const { return defaultWater_; }
     uint32_t defaultWaterType() const { return defaultWaterType_; }
+    uint32_t farWaterType() const { return farWaterType_ ? farWaterType_ : defaultWaterType_; }  // NAM3: el de los bloques lejanos
     // Mundo del que sale el terreno (PNAM con el bit 0x01); 0 si usa el suyo
     uint32_t landParent() const { return landParent_; }
 
@@ -86,6 +87,7 @@ private:
     std::string editorId_;
     float defaultLand_ = 0, defaultWater_ = 0;
     uint32_t defaultWaterType_ = 0x18;  // DefaultWater
+    uint32_t farWaterType_ = 0;
     std::unordered_map<uint64_t, CellInfo> cells_;
     std::unordered_map<uint64_t, CellInfo> parentLand_;  // terreno del padre donde este mundo no define celda
     size_t persistent_ = 0;
@@ -182,8 +184,9 @@ struct LodBlockId {
 // las celdas que ya se cargan con detalle (skipTerrain / skipObjects celdas alrededor). Solo los que existen.
 std::vector<LodBlockId> selectLod(const GameData& data, const std::string& world, int cx, int cy, int maxCells,
                                   int maxObjectCells, int skipTerrain, int skipObjects);
+// water: cómo es el agua lejana (Worldspace::farWaterType); sin ella, el bloque sale sin agua
 bool buildLodBlock(const GameData& data, const std::string& world, const LodBlockId& id, ExteriorCell& out,
-                   std::string* error = nullptr);
+                   std::string* error = nullptr, const struct WaterLook* water = nullptr);
 // Los bloques de edificios lejanos con versión ".postapocalypse" (Megaton destruida) la usan si se activa. Empieza
 // apagado (Megaton sigue en pie al empezar); afecta a los bloques que se carguen desde entonces.
 void setLodPostApocalypse(bool on);
