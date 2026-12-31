@@ -2973,7 +2973,7 @@ void updateVertibird(App& app, float dt) {
     VertibirdView& v = app.vertibird;
     f3::Vertibird& c = v.craft;
     const bool can = app.options.vertibird && app.game.active() && app.exterior.active() && !app.coop.active();
-    if (!can && !c.here) return;
+    if (!can && !c.here && !v.voice) return;  // con el ruido aún puesto, sigue hasta callarlo
     if (c.here && !c.aboard) {
         const float far = std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]);
         if (!can || app.exterior.worldId() != v.world || far > 14000) c.leave();  // si sigue pedido, viene otra vez
