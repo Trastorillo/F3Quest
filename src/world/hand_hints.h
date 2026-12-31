@@ -11,7 +11,7 @@
 
 namespace f3 {
 
-enum class HandHint { kWalk, kTurn, kUse, kGrab, kDraw, kFire, kHolster, kReload, kVats, kPunch, kCrouch, kStand, kPip, kLight, kPause, kPick, kBack, kFly, kHold, kCount };
+enum class HandHint { kWalk, kTurn, kUse, kGrab, kDraw, kFire, kHolster, kReload, kVats, kPunch, kCrouch, kStand, kPip, kLight, kPause, kPick, kBack, kFly, kHold, kJump, kCount };
 struct HandHintInfo {
     const char* name;   // en los ajustes y en la pista
     const char* brief;  // en los ajustes: cabe en el sitio de los valores

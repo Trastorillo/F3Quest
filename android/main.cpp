@@ -2562,14 +2562,15 @@ bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
 bool flyMove(App& app, float body[3], float dx, float dy, float dt) {
     if (!app.jetpack && !app.options.rescueFlight) return app.fly = {}, false;
     if (dt <= 0) return app.fly.flying;
-    float vel[3] = {2 * dx / dt, 2 * dy / dt, 0};  // para cruzar la zona, el doble de deprisa
-    if (!app.fly.flying) vel[0] /= 2, vel[1] /= 2;
-    else if (std::fabs(app.headPitch) > 0.25f) {
+    const bool hands = HandInput::get().on();
+    const float fast = !app.fly.flying ? 1.0f : hands ? 1.2f : 2.0f;  // para cruzar la zona, el doble de deprisa; con las manos se perdía el control
+    float vel[3] = {fast * dx / dt, fast * dy / dt, 0};
+    if (app.fly.flying && std::fabs(app.headPitch) > 0.25f) {
         const float speed = std::hypot(vel[0], vel[1]), c = std::cos(app.headPitch);
         vel[0] *= c, vel[1] *= c, vel[2] = speed * std::sin(app.headPitch);
     }
     const bool outside = app.exterior.active(), free = !menuInFront(app) && !app.game.movementLocked();
-    const float lift = free && HandInput::get().on() ? HandInput::get().out().lift : 0;
+    const float lift = free && hands ? 0.6f * HandInput::get().out().lift : 0;
     if (!f3::flyStep(app.fly, body, vel, free && app.jumpHeld, free && app.descending, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
             return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
         }, lift)) return false;

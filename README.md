@@ -191,7 +191,7 @@ Si aparece **LIVE REPORT**, puedes invitar al autor a observar un fallo. Al conf
 ## Controles
 
 - **Granadas**. Equipa una granada, mantén pulsado el gatillo derecho y suéltalo al mover la mano hacia delante. Si sueltas tarde, el juego conserva el impulso reciente del gesto.
-- **Vuelo de emergencia**. Si te quedas atascado, activa **Settings > Emergency Flight > Fly (B up, A down)**. Mantén **B** para subir y **A** para bajar. Suelta ambos para mantener la altura. Sin mandos, abre la mano derecha con la palma hacia abajo: súbela para subir y bájala para bajar, más deprisa cuanto más la muevas; ciérrala para quedarte quieto en el aire. Aterriza antes de desactivarlo. La opción queda guardada. Los mismos botones funcionan en el vuelo de desarrollador.
+- **Vuelo de emergencia**. Si te quedas atascado, activa **Settings > Emergency Flight > Fly (B up, A down)**. Mantén **B** para subir y **A** para bajar. Suelta ambos para mantener la altura. Sin mandos, despega cerrando el puño izquierdo y subiendo la mano derecha abierta, con la palma hacia abajo. En el aire, súbela para subir y bájala para bajar, más deprisa cuanto más la muevas; ciérrala para quedarte quieto en el aire. Aterriza antes de desactivarlo. La opción queda guardada. Los mismos botones funcionan en el vuelo de desarrollador.
 
 Casi como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
 los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha es más cómodo). Lo que aún no existe en el port queda reservado.
@@ -233,10 +233,11 @@ La misma lista, en el juego: `Settings > Hands`.
 
 | Acción | Gesto |
 |---|---|
-| Andar | Cerrar el puño izquierdo e inclinarlo hacia donde se quiera ir (más, correr). Se para al enderezarlo o abrirlo |
-| Girar | La mano derecha abierta y plana, con la palma hacia abajo: ladearla a la izquierda o a la derecha |
+| Andar | Cerrar el puño izquierdo en vertical, con el pulgar arriba, e inclinarlo hacia donde se quiera ir: más inclinado, más deprisa, hasta correr. Se para al enderezarlo o abrirlo. Si se cierra torcido no anda hasta ponerlo recto |
+| Girar | La mano derecha abierta y plana, con la palma hacia abajo: horizontal: ladearla a la izquierda o a la derecha. Vuelta a la horizontal, se para |
 | Agacharse | Con la misma mano, bajarla: se agacha tanto como se baje. Al cerrarla se queda a esa altura |
-| Levantarse / saltar | Con la misma mano, subirla. De pie, subirla de golpe salta |
+| Levantarse | Con la misma mano, subirla |
+| Saltar | Un tirón hacia arriba del puño izquierdo cerrado, andando o parado |
 | Andar, de otra forma | Pellizcar con la izquierda y arrastrar, como un stick |
 | Usar, hablar, abrir | Un pellizco corto con la derecha, o un toque del pulgar con el puño cerrado |
 | Sacar el arma | Mano de pistola: tres dedos cerrados, el índice estirado y el pulgar hacia arriba |

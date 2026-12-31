@@ -191,7 +191,7 @@ void HandGestures::lean(const HandGesturesInput& in, const HandShape& s, float s
     const bool fist = have && shut > (L.on ? 0.42f : 0.6f) && s.curl[0] > (L.on ? 0.34f : 0.48f);
     if (!fist) {
         if (!L.on || (L.lost += dt) > (have ? 0.1f : 0.35f)) L = Lean();
-        if (!L.on || in.still) return;
+        if (!L.on) return;
     } else {
         L.lost = 0;
         float f[3], t[3], n[3];
@@ -203,11 +203,9 @@ void HandGestures::lean(const HandGesturesInput& in, const HandShape& s, float s
             ++stats.fists;
         }
         L.time += dt;
-        // Mientras se termina de cerrar, el centro va con la mano
-        if (L.time < 0.1f) {
-            std::memcpy(L.rest, now, sizeof now), L.yaw = in.headYaw;
-            return;
-        }
+        // Hasta que el puño esté casi recto no anda; adelante es hacia donde se mira en ese momento
+        if (!L.set) std::memcpy(L.rest, now, sizeof now), L.yaw = in.headYaw;
+        if (L.time < 0.1f) return;
         // Lo girado desde entonces; aparte, lo que ha dado la vuelta con el cuerpo: eso gira también lo que es adelante
         float R[9];
         for (int r = 0; r < 3; ++r)
@@ -216,11 +214,23 @@ void HandGestures::lean(const HandGesturesInput& in, const HandShape& s, float s
         turnOf(R, q);
         const float l = std::hypot(q[1], q[3]);
         const float ty = l > 1e-4f ? q[1] / l : 0, tw = l > 1e-4f ? q[3] / l : 1, yaw = L.yaw + 2 * std::atan2(ty, tw);
-        float v[3] = {q[0] * tw + q[2] * ty, 0, q[2] * tw - q[0] * ty};  // q · giro⁻¹
-        const float sine = std::hypot(v[0], v[2]), angle = 2 * std::atan2(sine, l);
-        if (sine > 1e-5f) v[0] *= angle / sine, v[2] *= angle / sine;
-        // Al inclinarla hacia delante gira alrededor de la izquierda; hacia la derecha, alrededor de adelante
-        const float fwd = -(v[0] * std::cos(yaw) - v[2] * std::sin(yaw)), side = -(v[0] * std::sin(yaw) + v[2] * std::cos(yaw));
+        // La palanca son los nudillos, del meñique al índice: lo que se apartan de la vertical, y hacia dónde
+        const float flat = std::hypot(t[0], t[2]), angle = std::atan2(flat, t[1]), much = flat > 1e-4f ? angle / flat : 0;
+        const float fwd = -(t[0] * std::sin(yaw) + t[2] * std::cos(yaw)) * much - kFistAhead, side = (t[0] * std::cos(yaw) - t[2] * std::sin(yaw)) * much - kFistRight;
+        if (!L.set) {
+            if (std::hypot(fwd, side) > kFistNear) return;
+            L.set = true;
+        }
+        // El tirón hacia arriba salta
+        const float y = in.hand[0].pos[kPalm][1] - in.head[1];
+        if (L.calm < kSettled) {
+            L.calm = L.calm > 0 && std::fabs(y - L.was) < kSettle * dt ? L.calm + dt : 1e-6f;
+            L.up = y;
+        }
+        L.was = y;
+        L.up = std::min(y, L.up + (y - L.up) * (1 - std::exp(-dt / kJumpLag)));
+        if (jumpWait_ > 0) L.up = y;
+        if (y - L.up > kJump && !in.still && !in.canFly && !in.flying) jump_.hit(), jumpWait_ = 0.7f, L.up = y, ++stats.jumps;
         const float k = 1 - std::exp(-dt / 0.035f);
         L.at[0] += (side - L.at[0]) * k, L.at[1] += (fwd - L.at[1]) * k;
         stats.tilt[0] = std::max(stats.tilt[0], L.at[1]), stats.tilt[1] = std::max(stats.tilt[1], -L.at[1]);
@@ -231,17 +241,26 @@ void HandGestures::lean(const HandGesturesInput& in, const HandShape& s, float s
     if (std::fabs(x) < std::fabs(y) * 0.45f) x = 0;
     else if (std::fabs(y) < std::fabs(x) * 0.45f) y = 0;
     const float len = std::hypot(x, y);
-    if (len < kTiltDead) {
+    float want[2] = {0, 0};
+    if (len < kTiltDead || in.still) {
         L.run = false;
-        return;
+    } else {
+        // Del paso más corto al entero y, corriendo, del entero a toda velocidad: siempre según lo inclinado que esté
+        L.run = y > std::fabs(x) * 0.5f && len > (L.run ? kTiltWalk : kTiltRun);
+        const float full = y < 0 ? kTiltBack : kTiltFull;
+        const float much = L.run ? kWalkFull + (1 - kWalkFull) * std::min(1.0f, (len - kTiltWalk) / (kTiltSprint - kTiltWalk))
+                                 : kWalkFrom + (kWalkFull - kWalkFrom) * std::min(1.0f, (len - kTiltDead) / (full - kTiltDead));
+        want[0] = x / len * much, want[1] = y / len * much;
+        // Echa a andar al momento, pero despacio
+        if (L.out[0] == 0 && L.out[1] == 0) L.out[0] = x / len * kWalkFrom, L.out[1] = y / len * kWalkFrom;
     }
-    if (in.still) return;
-    const float full = y < 0 ? kTiltBack : kTiltFull, much = std::min(1.0f, 0.25f + 0.75f * (len - kTiltDead) / (full - kTiltDead)) / len;
-    L.run = y > 0 && len > (L.run ? kTiltWalk : kTiltRun);
-    o.move[0] = x * much, o.move[1] = y * much, o.run = L.run;
+    const float d[2] = {want[0] - L.out[0], want[1] - L.out[1]}, gap = std::hypot(d[0], d[1]);
+    const float most = (d[0] * L.out[0] + d[1] * L.out[1] < 0 ? kSlowDown : kSpeedUp) * dt, k = gap > most ? most / gap : 1;
+    for (int i = 0; i < 2; ++i) L.out[i] += d[i] * k, o.move[i] = L.out[i];
+    o.run = L.run;
 }
 
-// La derecha abierta, con la palma hacia abajo: ladearla gira, bajarla agacha, subirla levanta o salta; volando, sube y baja
+// La derecha abierta, con la palma hacia abajo: ladearla gira, bajarla agacha, subirla levanta; volando, sube y baja
 void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool have, float dt, HandGesturesOutput& o) {
     Palm& P = palm_;
     jumpWait_ -= dt;
@@ -277,28 +296,31 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
     norm(up);
     cross(f, up, r);
     const float now = std::atan2(dot(t, r), dot(t, up));
+    const float level = now + 1.5707963f - kPalmLevel, d = std::atan2(std::sin(level), std::cos(level));  // lo que se aparta de la horizontal
     if (!P.set) {
-        P.time = P.speed < kSettle ? P.time + dt : 0;
-        P.rest = now, P.from = P.up = y;
-        P.set = P.time >= kSettled;
+        // Para despegar (con el puño izquierdo cerrado) o en el aire no hay que esperar a que se pare
+        const bool soon = in.flying || (in.canFly && lean_.on);
+        P.time = (soon || P.speed < kSettle) && std::fabs(d) < kPalmNear ? P.time + dt : 0;
+        P.from = P.up = y;
+        P.set = P.time >= (soon ? 0.03f : kSettled);
         return;
     }
     o.palm = true;
     stats.palm += dt;
 
     // Girar
-    const float d = std::atan2(std::sin(now - P.rest), std::cos(now - P.rest));
     P.tilt += (d - P.tilt) * (1 - std::exp(-dt / 0.045f));
     stats.roll[0] = std::max(stats.roll[0], -P.tilt), stats.roll[1] = std::max(stats.roll[1], P.tilt);
-    const float dead = P.tilt < 0 ? kRollDeadLeft : kRollDead, full = P.tilt < 0 ? kRollFullLeft : kRollFull, len = std::fabs(P.tilt);
+    const float full = P.tilt < 0 ? kRollFullLeft : kRollFull, len = std::fabs(P.tilt);
     const bool moving = P.drag && P.calm == 0 && P.turn == 0;  // una cosa cada vez: agachándose no gira, y girando no se agacha
-    P.turn = 0;
-    if (len < dead) {
-        P.rest += d * (1 - std::exp(-dt / 2.5f));  // quieta, el centro se acomoda poco a poco a como se lleva
-    } else if (!moving && P.speed < kFast) {
-        const float much = std::min(1.0f, (len - dead) / (full - dead));
-        P.turn = (P.tilt > 0 ? 1.0f : -1.0f) * (0.18f + 0.82f * much * much);
+    float turn = 0;
+    if (len > kRollDead && !moving && P.speed < kFast) {
+        const float much = std::min(1.0f, (len - kRollDead) / (full - kRollDead)), way = P.tilt > 0 ? 1.0f : -1.0f;
+        turn = way * (0.18f + 0.82f * much * much);
+        if (P.turn * way < 0.18f) P.turn = way * 0.18f;  // empieza despacio y acelera poco a poco
     }
+    const float most = (std::fabs(turn) < std::fabs(P.turn) ? kTurnDown : kTurnUp) * dt;
+    P.turn = turn == 0 && std::fabs(P.turn) < 0.18f + most ? 0 : P.turn + std::clamp(turn - P.turn, -most, most);
     o.turn[0] = P.turn;
 
     // La altura
@@ -341,10 +363,12 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
             }
         }
         P.stand = squat > 0 && !in.seated ? 0 : P.stand + dt;
-        // El centro de subir sigue a la mano: cuenta subirla con ganas, no poco a poco
-        P.up = std::min(y, P.up + (y - P.up) * (1 - std::exp(-dt / (in.canFly ? 0.7f : 0.3f))));
-        if (hold || P.stand < 0.35f || jumpWait_ > 0) P.up = y;
-        if (!in.canFly && y - P.up > kJump) jump_.hit(), jumpWait_ = 0.7f, P.up = y, ++stats.jumps;
+        // El centro de subir sigue a la mano: cuenta subirla con ganas, no poco a poco. De una silla levanta; volar, solo con el
+        // puño izquierdo cerrado
+        const bool fly = in.canFly && lean_.on && !in.seated;
+        P.up = std::min(y, P.up + (y - P.up) * (1 - std::exp(-dt / (fly ? 0.7f : 0.3f))));
+        if (!fly && (hold || P.stand < 0.35f || jumpWait_ > 0 || !in.seated)) P.up = y;
+        if (!fly && in.seated && y - P.up > kJump) jump_.hit(), jumpWait_ = 0.7f, P.up = y, ++stats.jumps;
     }
     if (!in.canFly && !in.flying) {
         P.lift = 0;
@@ -353,10 +377,11 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
     const float off = y - P.up;
     float want = 0;
     if (std::fabs(off) > (in.flying ? kLiftDead : kTakeOff)) {
-        const float much = std::min(1.0f, (std::fabs(off) - kLiftDead) / (kLiftFull - kLiftDead));
-        want = (off > 0 ? 1.0f : -1.0f) * (0.06f + 0.94f * much * much);
+        const float much = std::clamp((std::fabs(off) - kLiftDead) / (kLiftFull - kLiftDead), 0.0f, 1.0f);
+        want = (off > 0 ? 1.0f : -1.0f) * (0.1f + 0.9f * much * std::sqrt(much));
     }
-    P.lift += (want - P.lift) * (1 - std::exp(-dt / 0.06f));
+    const float change = (want * P.lift < 0 || std::fabs(want) < std::fabs(P.lift) ? kLiftDown : kLiftUp) * dt;
+    P.lift += std::clamp(want - P.lift, -change, change);
     if (want == 0 && std::fabs(P.lift) < 0.02f) P.lift = 0;
     o.lift = P.lift;
 }
