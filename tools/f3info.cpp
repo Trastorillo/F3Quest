@@ -331,6 +331,8 @@ int main(int argc, char** argv) {
         }
         check(o.save(file) && back.load(file), "se guarda y se lee");
         o.restStep = 0;  // medir la postura no se guarda: solo lo medido
+        check(o.vertibird && !back.vertibird, "el Vertibird de prueba se apaga al cerrar el juego");
+        o.vertibird = false;
         back.snapTurn = o.snapTurn, back.seated = o.seated;  // estos dos los guarda Android
         bool same = true;
         for (int p = 0; p < int(OptionsPage::kCount); ++p) {
