@@ -9,8 +9,8 @@ namespace f3 {
 
 const HandHintInfo& handHint(HandHint h) {
     static const HandHintInfo k[int(HandHint::kCount)] = {
-        {"Walk", "Tilt left fist", "Close fist and tilt it", "Close your left fist upright, thumb on top, and tilt it where you want to go. Tilt it further to go faster. Upright again stops.", 0},
-        {"Turn", "Tilt right palm", "Palm down, tilt it", "Open your right hand with the palm down, level with the floor, and tilt it to the left or right. Level again stops.", 1},
+        {"Walk", "Tilt left fist", "Close fist and tilt it", "Close your left fist upright, thumb on top, and tilt it to walk. Tilt it further to run. Upright to stop.", 0},
+        {"Turn", "Tilt right palm", "Palm down, tilt it", "Open your right hand level, with the palm down, and tilt it to the left or right. Level again to stop.", 1},
         {"Use, Talk, Open", "Right pinch", "Pinch once", "Pinch once with your right hand, or tap your closed right fist with the thumb.", 1},
         {"Grab", "Close hand", "Close your hand on it", "Close your hand on small objects to pick them up, or on the weapons you carry on your body.", 1},
         {"Draw Weapon", "Right thumb up", "Index out, thumb up", "Right hand like a pistol: index finger straight and the other three closed. Raise your thumb.", 1},
@@ -26,7 +26,7 @@ const HandHintInfo& handHint(HandHint h) {
         {"Pause", "Left palm pinch", "Palm to face and pinch", "Turn your left palm towards your face and pinch.", 0},
         {"Menus", "Right laser", "Point and pinch", "Point with your right hand and pinch to choose. Pinch and drag to scroll. Up close, just touch it.", 1},
         {"Back", "Left pinch", "Pinch to go back", "In a menu, pinch once with your left hand to go back.", 0},
-        {"Fly", "Right hand flat", "Palm down, raise hand", "With Fly on, close your left fist and raise your open right hand, palm down, to take off. In the air, raise or lower it.", 1},
+        {"Fly", "Right hand flat", "Palm down, raise hand", "With Fly on, close your left fist and raise your right palm to take off. Then raise or lower that palm.", 1},
         {"Two Hands", "Hold the barrel", "Close hand on barrel", "Close your left hand on the barrel of a long weapon to aim better. You do not walk until you let go.", 0},
         {"Jump", "Left fist up", "Pull closed fist up", "Close your left fist, as if to walk, and pull it up quickly.", 0},
     };
