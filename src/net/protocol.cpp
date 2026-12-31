@@ -180,6 +180,26 @@ bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on) {
     return true;
 }
 
+std::vector<uint8_t> packOther(const Other& o) {
+    std::vector<uint8_t> out{kOtherTag, uint8_t(o.what)};
+    out.insert(out.end(), o.bytes.begin(), o.bytes.end());
+    return out;
+}
+
+bool unpackOther(const std::vector<uint8_t>& b, Other& o) {
+    if (b.size() < 2 || b[0] != kOtherTag || b[1] < Other::Here || b[1] > Other::Voice) return false;
+    o.what = Other::What(b[1]);
+    o.bytes.assign(b.begin() + 2, b.end());
+    return o.what != Other::Voice || (o.bytes.size() == 1 && o.bytes[0] <= 1);
+}
+
+std::vector<uint8_t> packFromOther(uint32_t from, const std::vector<uint8_t>& packet) {
+    Writer w = start(Kind::kOther, from);
+    if (packet.empty() || packet.size() + w.out.size() > kMaxPacket) return {};
+    w.out.insert(w.out.end(), packet.begin(), packet.end());
+    return w.out;
+}
+
 std::vector<uint8_t> packDebug(const Debug& d) {
     std::vector<uint8_t> out{kDebugTag, uint8_t(d.what)};
     for (const uint32_t v : {d.number, d.ref})
@@ -394,6 +414,12 @@ Packet unpack(const uint8_t* data, size_t size) {
             }
             break;
         }
+        case uint32_t(Kind::kOther):
+            k.kind = Kind::kOther;
+            if (!r.left) return bad;
+            k.inner.assign(r.p, r.p + r.left);
+            r.left = 0;
+            break;
         case uint32_t(Kind::kPose): {
             k.kind = Kind::kPose;
             Pose& p = k.pose;

@@ -86,7 +86,7 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
     uint32_t best = 0;
     float bestD = range * range;
     auto consider = [&](uint32_t ref) {
-        if (!w.hostileTo(a, ref == CombatWorld::kVisitor ? kHookPlayerRef : ref)) return;
+        if (!w.hostileTo(a, CombatWorld::groupOf(ref))) return;
         CombatWorld::Target t = w.targetOf(ref);
         if (!t.valid) return;
         float dx = t.pos[0] - a.pos[0], dy = t.pos[1] - a.pos[1], dz = t.pos[2] - a.pos[2];
@@ -95,10 +95,11 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
         if (d2 >= bestD) return;
         if (ref == kHookPlayerRef ? w.detectionLevel(a.ref, kHookPlayerRef) != CombatWorld::kSeen : !w.canSee(a, t.eye)) return;
         bestD = d2;
-        best = ref == CombatWorld::kVisitor ? kHookPlayerRef : ref;
+        best = CombatWorld::groupOf(ref);
     };
     consider(kHookPlayerRef);
-    if (w.targetOf(CombatWorld::kVisitor).valid) consider(CombatWorld::kVisitor);
+    for (int seat = 0; seat < CombatWorld::kGuests; ++seat)
+        if (const uint32_t g = CombatWorld::visitorRef(seat); w.targetOf(g).valid) consider(g);
     for (const Combatant& o : w.all())
         if (o.ref != a.ref && !o.off && o.state != Combatant::kDead) consider(o.ref);
     return best;
@@ -111,7 +112,7 @@ uint32_t lookForEnemy(CombatWorld& w, Combatant& a, float range) {
 // true: está avisando (o acaba de atacar).
 bool warnThink(CombatWorld& w, Combatant& a, float dt) {
     const auto g = [&](const char* n, double d) { return float(w.query ? w.query->gameSetting(n, d) : d); };
-    const auto asRef = [](uint32_t ref) { return ref == CombatWorld::kVisitor ? kHookPlayerRef : ref; };
+    const auto asRef = [](uint32_t ref) { return CombatWorld::groupOf(ref); };
     const auto inside = [&](uint32_t ref, float radius, float* d2 = nullptr) {
         const CombatWorld::Target t = w.targetOf(ref);
         if (!t.valid) return false;
@@ -134,7 +135,7 @@ bool warnThink(CombatWorld& w, Combatant& a, float dt) {
             best = d2, a.warnAt = ref;
         };
         consider(kHookPlayerRef);
-        consider(CombatWorld::kVisitor);
+        for (int seat = 0; seat < CombatWorld::kGuests; ++seat) consider(CombatWorld::visitorRef(seat));
         for (const Combatant& o : w.all())
             if (o.ref != a.ref) consider(o.ref);
         a.warnings = 0;
@@ -338,13 +339,14 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     }
 
     // Objetivo: si murió o desapareció, otro que vea; si no hay, se acaba el combate
-    if (tref == kHookPlayerRef && w.preferVisitor(a)) tref = CombatWorld::kVisitor;
+    if (const uint32_t g = tref == kHookPlayerRef ? w.preferVisitor(a) : 0) tref = g;
     CombatWorld::Target t = w.targetOf(tref);
     if (!t.valid) {
         uint32_t e = lookForEnemy(w, a, 2500);
         if (e) {
             w.beginCombat(a, e);
-            tref = e == kHookPlayerRef && w.preferVisitor(a) ? CombatWorld::kVisitor : e;
+            const uint32_t g = e == kHookPlayerRef ? w.preferVisitor(a) : 0;
+            tref = g ? g : e;
             t = w.targetOf(tref);
         } else {
             w.stopCombat(a.ref);
@@ -433,7 +435,7 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     float gap = dist - a.radius - t.radius;
 
     // Huir, o volver, según lo que valen los dos bandos (combat_group.cpp)
-    if (!a.immobile && w.wantsToFlee(a, tref == CombatWorld::kVisitor ? kHookPlayerRef : tref) != (a.state == Combatant::kFlee) && a.state != Combatant::kMelee) {
+    if (!a.immobile && w.wantsToFlee(a, CombatWorld::groupOf(tref)) != (a.state == Combatant::kFlee) && a.state != Combatant::kMelee) {
         const bool flee = a.state != Combatant::kFlee;
         a.state = flee ? Combatant::kFlee : Combatant::kChase;
         a.stateTime = a.fleeWait = 0;

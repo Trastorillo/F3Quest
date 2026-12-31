@@ -27,65 +27,68 @@ float dist3(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[1
 
 // ------------------------------------------------------------------ los dos
 
-void CombatWorld::resetVisitFight() {
-    visitor_ = {};
-    coopPlace_ = 0;
-    busy_ = peerAway_ = fell_ = told_ = visitorActs_ = lookOnly_ = false;
-    nextGuestShot_ = 0;
-    fightOut_.clear(), fightLater_.clear(), seenOut_.clear();
+void CombatWorld::resetVisitFight(int seat) {
+    guests_[seat] = {};
+    if (seat || guests_[1].place) return;  // lo demás es de los dos
+    busy_ = fell_ = visitorActs_ = lookOnly_ = false;
     shown_.clear(), askedFor_.clear();
 }
 
-void CombatWorld::sendVisit(Fight e) {
-    if (!coopPlace_ || fightOut_.size() >= kMostMail) return;
-    e.place = coopPlace_;
-    fightOut_.push_back(e);
+void CombatWorld::sendVisit(Fight e, int only, int except) {
+    for (int seat = 0; seat < kGuests; ++seat) {
+        Guest& g = guests_[seat];
+        if (!g.place || g.out.size() >= kMostMail || (only >= 0 && seat != only) || seat == except) continue;
+        e.place = g.place;
+        g.out.push_back(e);
+    }
 }
 
-void CombatWorld::visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<Fight>& messages) {
+void CombatWorld::visitFight(int seat, const f3net::Pose* peer, bool guest, bool busy, std::vector<Fight>& messages) {
+    Guest& g = guests_[seat];
     std::vector<Fight> in;
     in.swap(messages);
     if (!peer || !peer->place || guest != frozen_) {  // no están en el mismo sitio
-        visitor_.valid = false;
-        coopPlace_ = 0;
-        fightOut_.clear(), fightLater_.clear(), seenOut_.clear();
+        g.at.valid = false;
+        g.place = 0;
+        g.out.clear(), g.later.clear(), g.seen.clear();
         return;
     }
-    if (coopPlace_ != peer->place) {
-        coopPlace_ = peer->place;
-        fightOut_.clear(), fightLater_.clear(), seenOut_.clear();
-        shown_.clear(), askedFor_.clear();
-        peerAway_ = told_ = false;
+    if (g.place != peer->place) {
+        g.place = peer->place;
+        g.out.clear(), g.later.clear(), g.seen.clear();
+        if (!guests_[1 - seat].place) shown_.clear();
+        askedFor_.clear();
+        g.away = g.told = false;
     }
     // Con un menú delante no se le toca; y si el mundo del anfitrión está parado, el invitado no gasta balas
     busy_ = busy || (!guest && (playerDead_ || vatsMode_ != 0));
-    if (busy_ != told_) {
-        told_ = busy_;
+    if (busy_ != g.told) {
+        g.told = busy_;
         Fight e;
         e.type = busy_ ? Fight::Away : Fight::Here;
-        sendVisit(e);
+        sendVisit(e, seat);
     }
     for (const Fight& e : in) {
-        if (e.place != coopPlace_) continue;
-        if (e.type == Fight::Away || e.type == Fight::Here) peerAway_ = e.type == Fight::Away;
+        if (e.place != g.place) continue;
+        if (e.type == Fight::Away || e.type == Fight::Here) g.away = e.type == Fight::Away;
         else if (guest) takeHost(e);
-        else if (fightLater_.size() < kMostMail) fightLater_.push_back(e);
+        else if (g.later.size() < kMostMail) g.later.push_back(e);
     }
     if (!guest) {
-        visitor_.ref = kVisitor;
-        std::memcpy(visitor_.eye, peer->eye, sizeof(visitor_.eye));
-        visitor_.pos[0] = peer->eye[0], visitor_.pos[1] = peer->eye[1], visitor_.pos[2] = peer->feetZ;
-        visitor_.radius = CollisionWorld::kRadius;
-        visitor_.valid = !peerAway_ && !lookOnly_;
+        g.at.ref = visitorRef(seat);
+        std::memcpy(g.at.eye, peer->eye, sizeof(g.at.eye));
+        g.at.pos[0] = peer->eye[0], g.at.pos[1] = peer->eye[1], g.at.pos[2] = peer->feetZ;
+        g.at.radius = CollisionWorld::kRadius;
+        g.at.valid = !g.away && !lookOnly_;
         if (!busy_ && !areas_.empty()) {  // sin parar el mundo a medias de un menú: los guiones de quien muere esperan
             std::vector<Fight> now;
-            now.swap(fightLater_);
-            visitorActs_ = true;
+            now.swap(g.later);
+            act(seat, 1);
             for (const Fight& e : now) takeGuest(e);
             visitorActs_ = false;
         }
     }
-    messages.swap(fightOut_);
+    messages.swap(g.out);
 }
 
 const WeaponStats* CombatWorld::weaponOf(uint32_t form) {
@@ -99,7 +102,7 @@ const WeaponStats* CombatWorld::weaponOf(uint32_t form) {
 
 // Algo que vuela y explota: el otro lo ve volar (y si es del invitado, el anfitrión lo hace volar de verdad)
 void CombatWorld::noteThrow(const Projectile& p) {
-    if (!coopPlace_ || !p.explosion) return;
+    if (!visited() || !p.explosion) return;
     const WeaponStats* w = weaponOf(p.weapon);
     if (!w) return;
     Fight e;
@@ -114,8 +117,8 @@ void CombatWorld::noteThrow(const Projectile& p) {
 void CombatWorld::projectileBlast(const Projectile& p, const float at[3]) {
     if (!p.visitor) return explodeAt(p.explosion, at, p.owner, p.weapon);
     if (frozen_) return;  // la del anfitrión llega cuando le explota a él
-    visitorPower_ = p.power, visitorActs_ = quietBlast_ = true;  // el invitado ya ha visto la suya
-    explodeAt(p.explosion, at, kVisitor, p.weapon);
+    act(p.seat, p.power), quietBlast_ = true;  // el invitado ya ha visto la suya; el otro, no
+    explodeAt(p.explosion, at, visitorRef(p.seat), p.weapon);
     visitorActs_ = quietBlast_ = false;
 }
 
@@ -130,10 +133,11 @@ bool CombatWorld::visitorMayHurt(const Combatant& c) {
 
 // Está donde dice, y no dispara más deprisa que su arma
 bool CombatWorld::guestMayAct(const WeaponStats& w, const float from[3]) {
-    if (dist3(from, visitor_.eye) > kArm) return false;
-    const float at = std::max(nextGuestShot_, clock_ - kBurst);
+    Guest& g = guests_[acting_];
+    if (dist3(from, g.at.eye) > kArm) return false;
+    const float at = std::max(g.nextShot, clock_ - kBurst);
     if (at > clock_ + 0.05f) return false;
-    nextGuestShot_ = at + (w.melee() ? 0.15f : w.thrown() || w.mine() ? 0.5f : w.shotInterval() * 0.9f);
+    g.nextShot = at + (w.melee() ? 0.15f : w.thrown() || w.mine() ? 0.5f : w.shotInterval() * 0.9f);
     return true;
 }
 
@@ -144,7 +148,7 @@ void CombatWorld::takeGuest(const Fight& e) {
         Fight s;
         s.type = Fight::Spawn, s.attacker = c->ref, s.weapon = c->base, s.amount = c->yaw;
         std::memcpy(s.from, c->pos, sizeof(s.from));
-        return sendVisit(s);
+        return sendVisit(s, acting_);
     }
     if (lookOnly_) return;
     const WeaponStats* w = weaponOf(e.weapon);
@@ -155,20 +159,24 @@ void CombatWorld::takeGuest(const Fight& e) {
     if (e.type == Fight::Swing) return receiveSwing(e);
     if (e.type != Fight::Throw && e.type != Fight::Mine) return;
     if (!w->projectile.explosionId || !guestMayAct(*w, e.from)) return;
+    Fight seen = e;  // el otro invitado también la ve
+    seen.amount = 1, seen.attacker = 0;
     if (e.type == Fight::Mine) {
         if (!w->mine()) return;
+        sendVisit(seen, -1, acting_);
         Mine m;
-        m.weapon = *w, m.owner = kVisitor, m.power = visitorPower_;
+        m.weapon = *w, m.owner = visitorRef(acting_), m.power = visitorPower_;
         std::memcpy(m.pos, e.from, sizeof(m.pos));
         m.armTime = 2;
         mines_.push_back(m);
         return;
     }
     if (w->mine() || w->melee()) return;
+    sendVisit(seen, -1, acting_);
     Projectile p;
     std::memcpy(p.pos, e.from, sizeof(p.pos));
     std::memcpy(p.vel, e.dir, sizeof(p.vel));
-    p.visitor = true, p.power = visitorPower_;
+    p.visitor = true, p.seat = acting_, p.power = visitorPower_;
     p.owner = kHookPlayerRef, p.weapon = w->formId, p.impactData = w->impactData;
     p.damage = float(w->damage), p.critDamage = p.critChance = 0, p.limbMult = 1;
     p.explosion = w->projectile.explosionId;
@@ -208,10 +216,11 @@ void CombatWorld::receiveShot(const Fight& e) {
 
 void CombatWorld::receiveSwing(const Fight& e) {
     const WeaponStats& w = *weaponOf(e.weapon);
+    const Target& by = guests_[acting_].at;
     Combatant* c = combatant(e.attacker);
-    if (!w.melee() || !c || c->off || c->state == Combatant::kDead || dist3(c->pos, visitor_.pos) > kReach || !visitorMayHurt(*c)) return;
-    if (!guestMayAct(w, visitor_.eye)) return;
-    float at[3], back[3] = {visitor_.eye[0] - c->pos[0], visitor_.eye[1] - c->pos[1], 0};
+    if (!w.melee() || !c || c->off || c->state == Combatant::kDead || dist3(c->pos, by.pos) > kReach || !visitorMayHurt(*c)) return;
+    if (!guestMayAct(w, by.eye)) return;
+    float at[3], back[3] = {by.eye[0] - c->pos[0], by.eye[1] - c->pos[1], 0};
     for (int k = 0; k < 3; ++k) at[k] = e.from[k] + (dist3(c->pos, e.seen) < kMostShift ? c->pos[k] - e.seen[k] : 0);
     const float l = std::max(1.0f, std::hypot(back[0], back[1]));
     back[0] /= l, back[1] /= l;
@@ -230,34 +239,43 @@ void CombatWorld::receiveSwing(const Fight& e) {
     applyDamage(*c, dmg, std::min<int>(e.part, kPartCount - 1), kHookPlayerRef, w.formId, limb);
 }
 
-void CombatWorld::hitVisitor(uint32_t attacker, uint32_t weapon, float damage, bool melee) {
-    if (!visitor_.valid || frozen_ || attacker == kHookPlayerRef || damage <= 0) return;
+void CombatWorld::hitVisitor(uint32_t visitor, uint32_t attacker, uint32_t weapon, float damage, bool melee) {
+    const int seat = int(kVisitor - visitor);
+    if (!guests_[seat].at.valid || frozen_ || attacker == kHookPlayerRef || damage <= 0) return;
     Fight e;
     e.type = Fight::Hurt, e.attacker = attacker, e.weapon = weapon;
     e.amount = damage, e.melee = melee;
-    sendVisit(e);
+    sendVisit(e, seat);
 }
 
-bool CombatWorld::preferVisitor(const Combatant& a) {
-    if (!visitor_.valid) return false;
-    const float d = dist3(a.pos, visitor_.pos);
-    if (d > 6000) return false;
-    if (a.sightOf == kVisitor && a.sightTime > 0 ? !a.sight : !canSee(a, visitor_.eye)) return false;
-    return !haveInput_ || playerDead_ || d < dist3(a.pos, input_.feet) || !canSee(a, input_.eye) || detectionLevel(a.ref, kHookPlayerRef) != kSeen;
+uint32_t CombatWorld::preferVisitor(const Combatant& a) {
+    uint32_t best = 0;
+    float bestD = 6000;
+    for (const Guest& g : guests_) {
+        if (!g.at.valid) continue;
+        const float d = dist3(a.pos, g.at.pos);
+        if (d > bestD || (a.sightOf == g.at.ref && a.sightTime > 0 ? !a.sight : !canSee(a, g.at.eye))) continue;
+        best = g.at.ref, bestD = d;
+    }
+    if (!best || !haveInput_ || playerDead_ || bestD < dist3(a.pos, input_.feet) || !canSee(a, input_.eye) || detectionLevel(a.ref, kHookPlayerRef) != kSeen) return best;
+    return 0;
 }
 
 // Los tiros que ve el invitado: los que quepan, sin que una ametralladora se lleve los de todos
-void CombatWorld::noteShot(uint32_t who, const WeaponStats& w, const float from[3], const float to[3]) {
-    if (!coopPlace_ || frozen_ || !w.formId || seenOut_.size() >= f3net::kMaxSeen) return;
-    if (std::count_if(seenOut_.begin(), seenOut_.end(), [&](const f3net::SeenShot& s) { return s.who == who; }) >= 2) return;
+void CombatWorld::noteShot(uint32_t who, const WeaponStats& w, const float from[3], const float to[3], int except) {
+    if (frozen_ || !w.formId) return;
     f3net::SeenShot s;
     s.who = who, s.weapon = w.formId;
     std::memcpy(s.from, from, sizeof(s.from));
     std::memcpy(s.to, to, sizeof(s.to));
-    seenOut_.push_back(s);
+    for (int seat = 0; seat < kGuests; ++seat) {
+        std::vector<f3net::SeenShot>& seen = guests_[seat].seen;
+        if (seat == except || !guests_[seat].place || seen.size() >= f3net::kMaxSeen) continue;
+        if (std::count_if(seen.begin(), seen.end(), [&](const f3net::SeenShot& o) { return o.who == who; }) < 2) seen.push_back(s);
+    }
 }
 
-void CombatWorld::collectActors(const float* eye, f3net::Actors& frame) {
+void CombatWorld::collectActors(int seat, const float* eye, f3net::Actors& frame) {
     using A = f3net::ActorState;
     frame.all.clear(), frame.shots.clear();
     if (frozen_) return;
@@ -310,7 +328,7 @@ void CombatWorld::collectActors(const float* eye, f3net::Actors& frame) {
         s.beat = a.beat;
         frame.all.push_back(s);
     }
-    frame.shots.swap(seenOut_);
+    frame.shots.swap(guests_[seat].seen);
 }
 
 // ------------------------------------------------------------------ el invitado

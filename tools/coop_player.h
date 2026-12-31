@@ -58,6 +58,7 @@ struct Player : GameView {
     int stops = 0, repaints = 0;
     uint32_t movedTo = 0;            // la última celda a la que lo ha mandado su partida
     int moves = 0, fullLoads = 0;
+    int guests = 1;                  // para cuántos son sus balizas; 0: no contesta
 
     Player(const EsmFile& e, const QuestDb& db, const std::string& who) : esm(e), name(who), cs(e) {
         std::string err;
@@ -120,6 +121,7 @@ struct Player : GameView {
             const MenuScreen s = m.screen();
             if (s.selected >= 0 && s.lines[size_t(s.selected)].text == line) {
                 m.input(MenuInput::Accept);
+                if (guests && askedHowMany()) w->pressButton(guests - 1);
                 return true;
             }
             m.input(MenuInput::Down);
@@ -127,6 +129,7 @@ struct Player : GameView {
         cs.closeMenu();
         return false;
     }
+    bool askedHowMany() const { return w->menuOpen() && !w->hookMenuOpen() && w->menu().text == help_text::kHowMany; }
     bool said(const std::string& s) const { return std::find(told.begin(), told.end(), s) != told.end(); }
     bool heard(const char* edid) const {
         const Record* r = esm.byEditorId(edid);

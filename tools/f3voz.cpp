@@ -177,11 +177,11 @@ void speakers() {
     Mixer m(48000);
     double phase = 0;
     size_t asked = 0;
-    m.setLive([&](int16_t* o, size_t n) { asked += n; for (size_t i = 0; i < n; ++i) phase += 440.0 / 16000, o[i] = int16_t(6000 * std::sin(kPi2 * phase)); }, 16000);
+    m.setLive(0, [&](int16_t* o, size_t n) { asked += n; for (size_t i = 0; i < n; ++i) phase += 440.0 / 16000, o[i] = int16_t(6000 * std::sin(kPi2 * phase)); }, 16000);
     const float at[3] = {0, 0, 0}, fwd[3] = {0, 1, 0}, up[3] = {0, 0, 1};
     m.setListener(at, fwd, up);
     auto ears = [&](const float* pos, float gain) {
-        m.setLivePlace(pos, gain);
+        m.setLivePlace(0, pos, gain);
         std::vector<float> out(2 * 240);
         double l = 0, r = 0;
         for (int k = 0; k < 60; ++k) {
@@ -204,7 +204,7 @@ void speakers() {
     CHECK(std::abs(double(asked) - 60 * 6 * 80) < 40, "ni se adelanta ni se atrasa: " + std::to_string(asked) + " muestras");
     m.fadeEffects(0, 0), m.setUnderwater(true);
     CHECK(ears(nullptr, 1).first > cl * 0.9, "un fundido del juego no lo calla");
-    m.setLive({}, 16000);
+    m.setLive(0, {}, 16000);
     CHECK(ears(nullptr, 1).first < 1e-6, "sin amigo, nada");
 }
 

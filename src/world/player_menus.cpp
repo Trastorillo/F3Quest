@@ -721,10 +721,12 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.saves.allowItems(yes);
             break;
         }
-        case kRowSaveFriend:
+        case kRowSaveFriend: {
+            const int which = row->index;
             cs_.closeMenu();
-            cs_.saves.toggleFriend();
+            cs_.saves.toggleFriend(which);
             break;
+        }
         case kRowMeta:
             cs_.closeMenu();
             cs_.saves.shareMeta();
@@ -739,10 +741,12 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             if (cs_.saves.contacts().empty()) contacts_ = false, selectRow(kRowContacts);
             else sel_ = 0;
             break;
-        case kRowBlock:
+        case kRowBlock: {
+            const int which = row->index;
             cs_.closeMenu();
-            cs_.saves.blockStranger();
+            cs_.saves.blockStranger(which);
             break;
+        }
         case kRowSave:
             cs_.closeMenu();
             if (cs_.saves.save) cs_.saves.save("");
@@ -1044,29 +1048,32 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
-    if (std::string who, theirs; together && cs_.saves.toggleVoice) {
+    if (const std::string code = together && cs_.saves.roomLeft ? cs_.saves.roomLeft() : ""; !code.empty())
+        s.lines.push_back({help_text::kRoomLeft, code, false});
+    if (std::vector<std::pair<std::string, std::string>> theirs; together && cs_.saves.toggleVoice) {
         const auto chosen = [&] { return std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }) == sel_; };
-        const bool on = cs_.saves.voice(who, theirs);
+        const bool on = cs_.saves.voice(theirs);
         if (chosen()) s.info.push_back(help_text::kVoiceHow);
         ADD_ROW((MenuLine{help_text::kVoice, on ? "ON" : "OFF"}), (Row{kRowVoice, 0, 0}));
         if (on) {
             ADD_ROW((MenuLine{help_text::kMic, cs_.saves.mic()}), (Row{kRowMic, 0, 0}));
-            s.lines.push_back({who, theirs, false});
+            for (const auto& [who, how] : theirs) s.lines.push_back({who, how, false});
         }
     }
-    if (together && cs_.saves.friendAction) {
-        const auto action = cs_.saves.friendAction();
-        if (!action.empty()) ADD_ROW(online(action, ""), (Row{kRowSaveFriend, 0, 0}));
-    }
+    for (int i = 0; i < 2 && together && cs_.saves.friendAction; ++i)
+        if (const auto action = cs_.saves.friendAction(i); !action.empty()) ADD_ROW(online(action, ""), (Row{kRowSaveFriend, 0, i}));
     if (together && cs_.saves.shareMeta) {
         ADD_ROW(online(help_text::kShareMeta, cs_.saves.metaShared() ? "SENT" : ""), (Row{kRowMeta, 0, 0}));
-        if (const auto [who, meta] = cs_.saves.friendMeta(); !meta.empty()) s.lines.push_back({who, meta, false});
+        for (const auto& [who, meta] : cs_.saves.friendMetas()) s.lines.push_back({who, meta, false});
     }
     if (!dead && !together && cs_.saves.contacts && !cs_.saves.contacts().empty())
         ADD_ROW(online(help_text::kFriends, pad(int(cs_.saves.contacts().size()))), (Row{kRowContacts, 0, 0}));
-    if (const std::string who = together && cs_.saves.stranger ? cs_.saves.stranger() : ""; !who.empty()) {
-        if (!cs_.saves.debugVisit || !cs_.saves.debugVisit()) ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
-        ADD_ROW((MenuLine{help_text::block(who), ""}), (Row{kRowBlock, 0, 0}));
+    bool asked = false;
+    for (int i = 0; i < 2 && together && cs_.saves.stranger; ++i) {
+        const std::string who = cs_.saves.stranger(i);
+        if (who.empty()) continue;
+        if (!std::exchange(asked, true) && (!cs_.saves.debugVisit || !cs_.saves.debugVisit())) ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));
+        ADD_ROW((MenuLine{help_text::block(who), ""}), (Row{kRowBlock, 0, i}));
     }
     const int live = !dead && !together && world() && cs_.saves.liveReport ? cs_.saves.liveReport() : 0;
     if (live) {

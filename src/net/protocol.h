@@ -95,7 +95,10 @@ struct Mail {
 
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
 enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
-                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
+                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13, kOther = 14 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
+
+// kOther: con dos invitados, el anfitrión le pasa a cada uno la postura, los dedos y la voz del otro, tal como le llegan (Packet::inner).
+// Una versión de antes lo tira, y a él no lo ve
 
 // Estado absoluto: el siguiente paquete corrige las pérdidas sin retrasar las posturas ni los objetos.
 constexpr size_t kMaxActors = 36, kMaxSeen = 7;
@@ -148,6 +151,19 @@ bool unpackMeta(const std::vector<uint8_t>& bytes, std::string& name);
 constexpr uint8_t kVoiceTag = 0xF5;
 std::vector<uint8_t> packVoiceOn(bool on);
 bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on);
+// Del anfitrión a un invitado: lo que tiene que saber del otro. Una versión que no lo conoce lo tira
+constexpr uint8_t kOtherTag = 0xF9;
+struct Other {
+    enum What : uint8_t {
+        Here = 1,  // está en la partida. bytes: su nombre
+        Gone,      // se ha ido
+        Look,      // cómo es. bytes: packLook
+        Voice      // su chat de voz. bytes: un 0 o un 1
+    } what = Here;
+    std::vector<uint8_t> bytes;
+};
+std::vector<uint8_t> packOther(const Other& o);
+bool unpackOther(const std::vector<uint8_t>& bytes, Other& o);
 // Con Port Dev de visita por un Live Report: lo que se le cuenta para corregir el fallo. Una versión que no lo conoce lo tira
 constexpr uint8_t kDebugTag = 0xF7;
 constexpr size_t kMaxDebugText = 900, kMaxLogParts = 40;
@@ -187,6 +203,7 @@ struct Packet {
     WorldPart world;
     Mail mail;
     std::vector<VoiceFrame> voice;
+    std::vector<uint8_t> inner;        // kOther: el paquete del otro, entero
 };
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
@@ -201,6 +218,7 @@ std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size);
 std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size);
 std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes);
 std::vector<uint8_t> packVoice(uint32_t from, const std::vector<VoiceFrame>& frames);  // seguidos, hasta kVoicePacket
+std::vector<uint8_t> packFromOther(uint32_t from, const std::vector<uint8_t>& packet);
 std::vector<uint8_t> packMailGot(uint32_t from, uint32_t box, uint32_t seq);
 // Kind::kBad si no es nuestro, está cortado, sobra algo o trae números imposibles. Con otra versión del protocolo da
 // kHello con solo protocol y from

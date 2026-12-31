@@ -63,10 +63,11 @@ public:
     float takePeak();
     float effectsLevel() const;
 
-    // La voz del amigo, en directo: pull da siempre las muestras que se le piden (mono, a rate), desde el hilo de audio. Vacío: nadie.
+    // Las voces de los amigos, en directo (who: cuál, de kLive que caben): pull da siempre las muestras que se le piden (mono, a rate), desde el hilo de audio. Vacío: nadie.
     // No la apagan ni FadeSFX ni el agua. pos: de dónde viene (nullptr: de ningún sitio, en los dos oídos)
-    void setLive(std::function<void(int16_t* out, size_t n)> pull, int rate);
-    void setLivePlace(const float* pos, float gain);
+    static constexpr int kLive = 2;
+    void setLive(int who, std::function<void(int16_t* out, size_t n)> pull, int rate);
+    void setLivePlace(int who, const float* pos, float gain);
 
     // Música (2D). La anterior se funde mientras entra la nueva.
     int playMusic(std::unique_ptr<Stream> s, float gain, float fadeSeconds = 2.0f);  // número de la pista, 0 si no se puede
@@ -125,9 +126,11 @@ private:
     void mixVoice(Voice& v, float* out, size_t frames);
     void mixMusic(Music& m, float* out, size_t frames);
     void mixLive(float* out, size_t frames);
-    std::function<void(int16_t*, size_t)> livePull_;
-    std::shared_ptr<Pcm> livePcm_;        // un poco de lo ya oído, y lo siguiente
-    Voice live_;
+    struct Live {
+        std::function<void(int16_t*, size_t)> pull;
+        std::shared_ptr<Pcm> pcm;         // un poco de lo ya oído, y lo siguiente
+        Voice voice;
+    } live_[kLive];
 
     int rate_;
     mutable std::mutex mu_;

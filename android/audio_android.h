@@ -87,7 +87,7 @@ enum class Mic { kOff, kOpening, kOn, kFailed };
 Mic mic(bool want);
 size_t micRead(int16_t* out, size_t most, int& rate);
 // Lo que dice el amigo, desde pos (nullptr: en los dos oídos). Cada fotograma; player nullptr: nadie
-void talker(const std::shared_ptr<f3net::VoicePlayer>& player, const float* pos, float gain);
+void talker(int seat, const std::shared_ptr<f3net::VoicePlayer>& player, const float* pos, float gain);
 
 // Sonido de un vídeo, por el canal de la música (nullptr: lo quita)
 void videoSound(std::unique_ptr<f3::audio::Stream> s);

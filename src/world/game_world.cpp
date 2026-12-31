@@ -1983,8 +1983,8 @@ bool GameWorld::defaultActivate(uint32_t id) {
     if (s && s->baseType == fourcc("TERM")) {
         if (guestActs_) {  // la pantalla la ve el invitado
             if (guestActs_ != id) return true;
-            guestTerm_ = {id, terminalOf(id) < 0 ? s->base : 0, {}};
-            if (guestTerm_.base) guestScreen(f3net::Use::View::kMenu);
+            guestTerm() = {id, terminalOf(id) < 0 ? s->base : 0, {}};
+            if (guestTerm().base) guestScreen(f3net::Use::View::kMenu);
             return true;
         }
         termPath_.clear();

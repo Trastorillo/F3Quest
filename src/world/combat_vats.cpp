@@ -462,7 +462,7 @@ bool CombatWorld::vatsStranger(float dt) {
     Combatant* t = combatant(stranger_.tried ? stranger_.target : vatsLast_);
     if (!stranger_.tried) {
         stranger_.tried = true;
-        if (!t || t->off || t->state == Combatant::kDead || t->state == Combatant::kDown || visitor_.valid || !events || !actors) return false;
+        if (!t || t->off || t->state == Combatant::kDead || t->state == Combatant::kDown || guestNear() || !events || !actors) return false;
         if (actors->perkEntry(entry::Stranger, 0) <= 0 || t->health > gs("iVATSStrangerMaxHP", 150)) return false;
         if ((query && query->isEssential(t->ref)) || rnd() >= gs("fVATSStrangerOdds", 0.1)) return false;
         // Un sitio con suelo desde el que se le vea, mejor a un lado de por donde mira el jugador

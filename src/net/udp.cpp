@@ -3,6 +3,7 @@
 #include "net/relay.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 
@@ -94,17 +95,18 @@ bool Address::parse(std::string host, Address& out) {
     return true;
 }
 
-Address Address::relay() {
-    static const Address at = [] { Address a; parse("240.0.0.1", a); return a; }();
-    return at;
+Address Address::relay(int seat) {
+    static const std::array<Address, 2> at = [] { std::array<Address, 2> a; parse("240.0.0.1", a[0]), parse("240.0.0.2", a[1]); return a; }();
+    return at[size_t(seat)];
 }
-bool Address::relayed() const { return ip == relay().ip; }
+bool Address::relayed() const { return ip == relay(0).ip || ip == relay(1).ip; }
 
-bool Udp::friendOnline() const { return relay_ && relay_->friendHere(); }
+bool Udp::friendOnline(int seat) const { return relay_[seat] && relay_[seat]->friendHere(); }
 
 bool Udp::open(uint16_t port, std::string* error) {
     close();
-    if (relay_) relay_->clear(channel_);  // lo que quedara de otra vez
+    for (Relay* r : relay_)
+        if (r) r->clear(channel_);  // lo que quedara de otra vez
     startNet();
     const auto s = socket(AF_INET, SOCK_DGRAM, 0);
 #ifdef _WIN32
@@ -154,7 +156,10 @@ void Udp::close() {
 
 size_t Udp::send(const Address& to, const std::vector<uint8_t>& data) {
     if (socket_ == kNone || !to.ip) return 0;
-    if (to.relayed()) return relay_ ? relay_->send(channel_, data) : 0;
+    if (to.relayed()) {
+        Relay* r = relay_[to.ip == Address::relay(1).ip];
+        return r ? r->send(channel_, data) : 0;
+    }
     sockaddr_in at{};
     at.sin_family = AF_INET;
     at.sin_addr.s_addr = to.ip;
@@ -169,11 +174,13 @@ size_t Udp::send(const Address& to, const std::vector<uint8_t>& data) {
 
 Udp::Got Udp::receive(uint8_t* buf, size_t size, size_t& got, Address& from, int* error) {
     if (socket_ == kNone) return Got::kNothing;
-    if (std::vector<uint8_t> m; relay_ && relay_->receive(channel_, m)) {
+    for (int seat = 0; seat < 2; ++seat) {
+        std::vector<uint8_t> m;
+        if (!relay_[seat] || !relay_[seat]->receive(channel_, m)) continue;
         if (m.size() > size) return Got::kSkip;
         std::copy(m.begin(), m.end(), buf);
         got = m.size();
-        from = Address::relay();
+        from = Address::relay(seat);
         return Got::kPacket;
     }
     sockaddr_in at{};

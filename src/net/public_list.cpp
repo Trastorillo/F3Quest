@@ -19,7 +19,7 @@ void PublicList::look(const std::string& list, const std::string& key) {
     if (!available() || state_ == State::kLooking) return;
     all_.clear();
     state_ = State::kLooking, since_ = -1;
-    pipe_->open(server_ + "/public/" + list, "guest", key);
+    pipe_->open(server_ + "/public/" + list + "/3", "guest", key);
 }
 
 void PublicList::stop() {
@@ -47,6 +47,9 @@ bool PublicList::update(double now) {
             std::getline(fields, code, '\t'), std::getline(fields, level, '\t'), std::getline(fields, name, '\t'), std::getline(fields, place, '\t');
             PublicBeacon b;
             std::getline(fields, b.contact, '\t');
+            std::string third;
+            std::getline(fields, third, '\t');
+            b.third = third == "third";
             if (b.contact.size() != 16 || b.contact.find_first_not_of("0123456789abcdef") != std::string::npos) b.contact.clear();
             b.code = cleanCode(code), b.name = cleanName(name), b.place = cleanName(place);
             b.level = std::clamp(std::atoi(level.c_str()), 1, 99);

@@ -17,14 +17,17 @@ struct FakeRooms {
     double now = 0, delay = 0.05, jitter = 0.03;
     bool up = true;                 // hay servidor
     struct Client;
-    struct Room { Client* host = nullptr; Client* guest = nullptr; };
+    struct Room { Client *host = nullptr, *guest = nullptr, *host3 = nullptr, *guest3 = nullptr; };  // y la segunda plaza
     std::map<std::string, Room> rooms;
-    std::string listOf(const std::string& list, const std::string& viewer) {
+    std::string listOf(const std::string& list, const std::string& viewer, bool thirds = false) {
         std::string s;
         for (auto& [code, r] : rooms) {
-            if (!r.host || r.guest || r.host->card.size() < 5 || r.host->card[0] != list || r.host->card[4] != "0") continue;
+            const bool third = thirds && r.guest && r.host3 && !r.guest3;
+            if (!r.host || (r.guest && !third) || r.host->card.size() < 5 || r.host->card[0] != list || r.host->card[4] != "0") continue;
             s += (s.empty() ? "" : "\n") + code + "\t" + r.host->card[2] + "\t" + r.host->card[1] + "\t" + r.host->card[3];
             if (std::count(r.host->card.begin() + 5, r.host->card.end(), "+" + viewer)) s += "\t" + r.host->who;
+            else if (third) s += "\t";
+            if (third) s += "\tthird";
         }
         return s;
     }
@@ -45,14 +48,14 @@ struct FakeRooms {
         std::string room, key, who;
         std::vector<std::string> card;  // la de una baliza pública
         bool list = false, desk = false, dev = false, reporting = false;
-        bool host = false;
+        bool host = false, third = false;
         bool cable = true;          // false: a este le ha fallado la red
         double openAt = 0, last = 0;
         std::deque<std::pair<double, Message>> in;
         explicit Client(FakeRooms& r) : s(r) {}
         ~Client() override { close(); }
-        Client*& seat() { return host ? s.rooms[room].host : s.rooms[room].guest; }
-        Client*& other() { return host ? s.rooms[room].guest : s.rooms[room].host; }
+        Client*& seat() { return third ? host ? s.rooms[room].host3 : s.rooms[room].guest3 : host ? s.rooms[room].host : s.rooms[room].guest; }
+        Client*& other() { return third ? host ? s.rooms[room].guest3 : s.rooms[room].host3 : host ? s.rooms[room].guest : s.rooms[room].host; }
         void give(Message m) { last = std::max(last, s.now + s.late()), in.push_back({last, std::move(m)}); }  // en orden, como TCP
         void word(const std::string& w) { give({true, {w.begin(), w.end()}}); }
         void out(int why) {         // fuera de la sala
@@ -61,12 +64,16 @@ struct FakeRooms {
             if (st == State::kOpen && !list && !desk && seat() == this) {
                 seat() = nullptr;
                 if (other()) other()->word("gone");
+                if (Client* t = s.rooms[room].host3; host && !third && t) t->out(4000);
             }
             st = State::kClosed, code = why;
         }
-        void open(const std::string& url, const std::string& role, const std::string& k) override {
+        void open(const std::string& at, const std::string& role, const std::string& k) override {
             close();
             in.clear(), card.clear();
+            auto ends = [&](const std::string& e) { return at.size() > e.size() && at.compare(at.size() - e.size(), e.size(), e) == 0; };
+            list = at.find("/public/") != std::string::npos, third = ends("/third") || (list && ends("/3"));
+            const std::string url = third ? at.substr(0, at.rfind('/')) : at;
             list = url.find("/public/") != std::string::npos;
             room = url.substr(url.rfind('/') + 1), key = k.substr(0, 32), who = k.substr(32, 16), host = role == "host";
             desk = url.size() > 4 && url.compare(url.size() - 4, 4, "/dev") == 0, reporting = false;
@@ -78,7 +85,7 @@ struct FakeRooms {
             if (st != State::kClosed && (!cable || !s.up)) out(0);
             if (st == State::kOpening && s.now >= openAt) {
                 if (list) {
-                    st = State::kOpen, word(s.listOf(room, who));
+                    st = State::kOpen, word(s.listOf(room, who, third));
                     return st;
                 }
                 if (desk) {
@@ -89,6 +96,12 @@ struct FakeRooms {
                     return st;
                 }
                 Client* there = seat();
+                if (third) {
+                    const Room& r = s.rooms[room];
+                    if (!r.host || (!host && (r.host->reporting || !r.host3))) return out(404), st;
+                    if (host && r.host->key != key) return out(403), st;
+                    if (!host && ((r.guest && r.guest->who == who) || std::count(r.host->card.begin(), r.host->card.end(), who))) return out(409), st;
+                }
                 if (!host && other() && other()->reporting && !dev) return out(404), st;
                 if (there && there->key != key) return out(409), st;
                 if (!host && !other()) return out(404), st;
@@ -123,11 +136,12 @@ struct FakeRooms {
                 return true;
             }
             if (b[0] == 3) {
-                if (!host) return true;
+                if (!host || third) return true;
                 card.assign(1, "");
                 for (size_t i = 1; i < b.size(); ++i) b[i] == '\n' ? card.push_back("") : card.back().push_back(char(b[i]));
                 ++s.cards;
                 if (Client* g = other(); g && std::count(card.begin(), card.end(), g->who)) g->out(0);
+                if (Client* g = s.rooms[room].guest3; g && std::count(card.begin(), card.end(), g->who)) g->out(0);
                 return true;
             }
             ++s.messages, s.bytes += b.size(), s.biggest = std::max(s.biggest, b.size());

@@ -40,10 +40,10 @@ std::string cleanCode(const std::string& typed) {
     return s;
 }
 
-void Relay::start(Role r, const std::string& code) {
+void Relay::start(Role r, const std::string& code, bool third) {
     leave();
     events_.clear();
-    role_ = r;
+    role_ = r, third_ = third;
     wanted_ = code;
     wait_ = kFirstWait;
     direct_.start(r == kHost);
@@ -65,6 +65,14 @@ void Relay::host() {
     if (available()) start(kHost, randomCode());
 }
 
+void Relay::hostThird(const Relay& first) {
+    if (!available() || !first.hosting() || first.code().empty()) return;
+    key_ = first.key_, id_ = first.id_;  // las mismas cifras: así sabe el servidor que es el dueño de la sala
+    const std::string code = first.code();
+    start(kHost, code, true);
+    card_.clear(), report_.clear();
+}
+
 bool Relay::join(const std::string& typed) {
     const std::string code = cleanCode(typed);
     if (code.empty() || !available()) return false;
@@ -80,7 +88,7 @@ void Relay::leave() {
         direct_.stop();
     }
     role_ = kNone;
-    in_ = other_ = been_ = trying_ = told_ = false;
+    in_ = other_ = been_ = trying_ = told_ = third_ = false;
     code_.clear(), wanted_.clear(), batch_.clear(), who_.clear(), shown_.clear(), report_.clear();
     dev_ = false;
     cardAt_ = reportAt_ = -1;
@@ -91,7 +99,7 @@ void Relay::leave() {
 void Relay::connect() {
     trying_ = true;
     retryAt_ = -1;
-    pipe_->open(server_ + "/room/" + wanted_, role_ == kHost ? "host" : "guest", devKey());
+    pipe_->open(server_ + "/room/" + wanted_ + (third_ ? "/third" : ""), role_ == kHost ? "host" : "guest", devKey());
 }
 
 void Relay::failed(double now) {
@@ -99,8 +107,13 @@ void Relay::failed(double now) {
     if (in_) say("internet: se ha cortado (" + std::to_string(why) + ")"), wait_ = 0.5, outSince_ = now;
     in_ = other_ = trying_ = false;
     batch_.clear();
+    if (role_ == kGuest && !been_ && why == 409 && !third_) {  // ya está con otro, pero puede que quepan dos
+        third_ = true;
+        return connect();
+    }
     if (role_ == kHost) {
-        if (why == 409) {  // ese código ya lo tiene otro
+        if (third_) {  // la que cuenta es la otra: esta, en cuanto se pueda
+        } else if (why == 409) {  // ese código ya lo tiene otro
             wanted_ = randomCode();
             code_.clear();
         } else if (!been_ && !told_) {
@@ -108,9 +121,9 @@ void Relay::failed(double now) {
             events_.push_back(Event::kNoServer);
         }
     } else if (!been_ || (outSince_ >= 0 && now - outSince_ > kStay && !direct_.up())) {
-        const bool first = !been_;
+        const bool first = !been_, full = why == 409 || (third_ && why == 404);  // 404 ahí: solo admite a uno
         leave();
-        if (first) events_.push_back(why == 404 ? Event::kNobody : why == 409 ? Event::kFull : Event::kNoServer);
+        if (first) events_.push_back(full ? Event::kFull : why == 404 ? Event::kNobody : Event::kNoServer);
         return;
     }
     retryAt_ = now + wait_;

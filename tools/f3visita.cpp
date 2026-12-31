@@ -1325,7 +1325,7 @@ int enemies(const std::string& dir, const std::string& cell, bool bad, bool chat
     t.a.w->playerSpace(eye);
     f3net::Actors frame;
     frame.place = t.a.space();
-    host.collectActors(eye, frame);
+    host.collectActors(0, eye, frame);
     uint32_t id = 0;
     for (const auto& a : frame.all)
         if (a.health > 1 && guest.combatant(a.ref) && !host.combatant(a.ref)->essential) { id = a.ref; break; }
@@ -1528,7 +1528,7 @@ int enemies(const std::string& dir, const std::string& cell, bool bad, bool chat
     far.from[1] -= 900, far.from[2] += x->height * 0.6f;
     f3net::Pose at = t.b.pose;
     std::vector<f3net::Fight> forged(20, far);
-    host.visitFight(&at, false, false, forged);
+    host.visitFight(0, &at, false, false, forged);
     CHECK(x->health == calm, "un disparo desde donde no está no vale");
     const uint32_t boom = missile.projectile.explosionId;
     hpNow = guest.playerHealth();

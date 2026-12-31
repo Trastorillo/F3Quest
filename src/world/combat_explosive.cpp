@@ -63,14 +63,14 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
     sound(x->sound, pos);
     if (x->sound2) sound(x->sound2, pos);
     if (!harm) return;
-    if (coopPlace_ && !frozen_ && !quietBlast_) {
+    if (visited() && !frozen_) {
         f3net::Fight e;
         e.type = f3net::Fight::Blast, e.weapon = expl;
         std::memcpy(e.from, pos, sizeof(e.from));
-        sendVisit(e);
+        sendVisit(e, -1, quietBlast_ ? acting_ : -1);
     }
     ++explosionCount_;
-    const bool visit = owner == kVisitor;  // del invitado: con sus habilidades, y solo a los enemigos
+    const bool visit = isVisitor(owner);  // del invitado: con sus habilidades, y solo a los enemigos
     const uint32_t by = visit ? kHookPlayerRef : owner;
     {
         // Quién está cerca (para el registro)
@@ -107,12 +107,13 @@ void CombatWorld::explodeAt(uint32_t expl, const float pos[3], uint32_t owner, u
         applyDamage(c, dmg, kPartTorso, by, weapon, 1);
     }
     explosiveHit_ = false;
-    if (visitor_.valid && by != kHookPlayerRef) {
-        const float center[3] = {visitor_.pos[0], visitor_.pos[1], visitor_.pos[2] + 60};
-        const float dist = std::max(0.f, std::hypot(center[0]-pos[0], center[1]-pos[1], center[2]-pos[2]) - visitor_.radius);
+    for (const Guest& g : guests_) {
+        if (!g.at.valid || by == kHookPlayerRef) continue;
+        const float center[3] = {g.at.pos[0], g.at.pos[1], g.at.pos[2] + 60};
+        const float dist = std::max(0.f, std::hypot(center[0]-pos[0], center[1]-pos[1], center[2]-pos[2]) - g.at.radius);
         if (dist < radius) {
             const float f = (1 - 0.7f * dist / radius) * (clearLine(from, center) ? 1.f : 0.3f);
-            hitVisitor(owner, weapon, x->damage * f, false);
+            hitVisitor(g.at.ref, owner, weapon, x->damage * f, false);
         }
     }
     // El jugador
@@ -212,7 +213,7 @@ void CombatWorld::dropMine() {
     m.armTime = 2.0f;
     if (events) m.ref = events->mineLaid(w.formId, m.pos);
     mines_.push_back(m);
-    if (coopPlace_) {
+    if (visited()) {
         f3net::Fight e;
         bool crit = false;
         e.type = f3net::Fight::Mine, e.weapon = w.formId;
@@ -363,7 +364,8 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
             if (len3(q) < 45) best = t, hit = true;
         };
         if (p.owner != kHookPlayerRef && haveInput_) touchPlayer(input_.feet);
-        if (p.owner != kHookPlayerRef && visitor_.valid) touchPlayer(visitor_.pos);
+        for (const Guest& g : guests_)
+            if (p.owner != kHookPlayerRef && g.at.valid) touchPlayer(g.at.pos);
         if (hit || p.life <= 0) {
             float at[3] = {from[0] + d[0] * best, from[1] + d[1] * best, from[2] + d[2] * best};
             if (!hit) std::memcpy(at, p.pos, sizeof(at));
@@ -377,7 +379,7 @@ bool CombatWorld::flyProjectile(Projectile& p, float dt) {
     }
     bool hit = false;
     if (l > 1e-3f) {
-        visitorActs_ = p.visitor && !frozen_, visitorPower_ = p.power, visitorCrit_ = p.crit;
+        act(p.seat, p.power), visitorActs_ = p.visitor && !frozen_, visitorCrit_ = p.crit;
         hit = traceShot(from, d, l, p.owner, p.weapon, p.damage, p.critDamage, p.critChance, p.limbMult, p.impactData, p.visitor);
         visitorActs_ = false;
     }
@@ -439,16 +441,17 @@ void CombatWorld::updateExplosives(float dt) {
         const float prox = (m.weapon.projectile.proximity > 1 ? m.weapon.projectile.proximity : 90.0f) * outside;
         float pd[2] = {input_.feet[0] - m.pos[0], input_.feet[1] - m.pos[1]};
         const float playerDist = haveInput_ ? std::sqrt(pd[0] * pd[0] + pd[1] * pd[1]) : 1e9f;
-        const bool laid = m.owner == kHookPlayerRef || m.owner == kVisitor;  // de uno de los dos: no salta con ellos
+        const bool laid = m.owner == kHookPlayerRef || isVisitor(m.owner);  // de uno de ellos: no salta con ellos
         if (m.alarm < 0 && !frozen_) {  // de visita, cuándo saltan lo dice el anfitrión
             bool near = !laid && playerDist < prox && std::fabs(input_.feet[2] - m.pos[2]) < 90;
             if (near && light < 0) light = actors && actors->perkEntry(entry::MineExplodes, 1) <= 0;
             near = near && light != 1;
-            if (!laid && visitor_.valid) near |= std::hypot(visitor_.pos[0] - m.pos[0], visitor_.pos[1] - m.pos[1]) < prox && std::fabs(visitor_.pos[2] - m.pos[2]) < 90;
+            for (const Guest& g : guests_)
+                if (!laid && g.at.valid) near |= std::hypot(g.at.pos[0] - m.pos[0], g.at.pos[1] - m.pos[1]) < prox && std::fabs(g.at.pos[2] - m.pos[2]) < 90;
             for (const Combatant& c : actors_) {
                 if (near) break;
                 if (c.off || c.state == Combatant::kDead || c.ref == m.owner || !laid) continue;
-                if (m.owner == kVisitor && !visitorMayHurt(c)) continue;
+                if (isVisitor(m.owner) && !visitorMayHurt(c)) continue;
                 float dx = c.pos[0] - m.pos[0], dy = c.pos[1] - m.pos[1];
                 near = dx * dx + dy * dy < prox * prox && std::fabs(c.pos[2] - m.pos[2]) < 90;
             }
@@ -476,7 +479,7 @@ void CombatWorld::updateExplosives(float dt) {
                 m.off = true;
                 if (m.placement >= 0 && m.scene) m.scene->placements[size_t(m.placement)].hidden = true;
                 if (events && m.ref) events->mineGone(m.ref);  // no vuelve
-                visitorPower_ = m.power, visitorActs_ = m.owner == kVisitor;
+                act(isVisitor(m.owner) ? int(kVisitor - m.owner) : 0, m.power), visitorActs_ = isVisitor(m.owner);
                 explodeAt(m.weapon.projectile.explosionId, m.pos, m.owner, m.weapon.formId);
                 visitorActs_ = false;
             }

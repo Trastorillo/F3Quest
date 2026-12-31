@@ -367,11 +367,20 @@ void FriendItems::send(Deal::What what, uint32_t ref, Deal::Why why) {
     send(d);
 }
 
+void FriendItems::boxTouched(uint32_t box) {
+    if (all_) all_->boxTouched(box, this);
+}
+
 void FriendItems::update(GameWorld& w, f3net::Link& link) {
     world_ = &w;
     settle(w);
     const auto mail = link.takeMail();
     if (side_ == kNobody || w.loads() != loads_) return;
+    struct Asking {  // lo que conteste el mundo, a este
+        FriendTrades* all;
+        Asking(FriendTrades* a, FriendItems* me, GameWorld& w, int seat) : all(a) { if (all) all->asking = me, w.guestSeat(seat); }
+        ~Asking() { if (all) all->asking = nullptr; }
+    } asking(side_ == kHost ? all_ : nullptr, this, w, seat_);
     for (const std::vector<uint8_t>& m : mail) {
         Deal d;
         if (f3net::SceneNews n; side_ == kGuest && f3net::unpackScene(m, n)) {
@@ -379,7 +388,7 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
             continue;
         }
         if (f3net::SceneNews n; side_ == kHost && f3net::unpackScene(m, n)) {
-            if (n.what == f3net::SceneNews::What::kToast && !lookOnly_) w.friendDrinks(n.value != 0);
+            if (n.what == f3net::SceneNews::What::kToast && !lookOnly_) w.friendDrinks(seat_, n.value != 0);
             continue;
         }
         if (f3net::Use u; f3net::unpackUse(m, u)) {
@@ -689,6 +698,7 @@ void FriendItems::hostTrade(GameWorld& w, const Deal& d) {
     done.what = buys ? Deal::What::kSold : Deal::What::kBought, done.ref = d.ref, done.price = d.price, done.items.push_back(g);
     send(done);
     if (shop_ == d.ref) boxNews_ = true;
+    boxTouched(box);
 }
 
 void FriendItems::hostUse(GameWorld& w, const f3net::Use& u) {
@@ -747,7 +757,7 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
                 a.removeItem(d.ref, g.form, g.count, true);
                 give.items.push_back(g);
             }
-            if (!give.items.empty()) send(give);
+            if (!give.items.empty()) send(give), boxTouched(d.ref);
             return showInside(w, d.ref);
         }
         case Deal::What::kShop:
@@ -760,6 +770,7 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
                 if (kind == W::kBox) put(a, d.ref, g, true);
                 else if (float at[3]; w.refPos(P, at)) w.putDown(0, g.form, g.count, g.condition, w.playerCellId(), at);
             if (d.ref == shown_) boxNews_ = true;
+            boxTouched(d.ref);
             return;
         case Deal::What::kDrop:
             for (const Goods& g : d.items)

@@ -80,6 +80,9 @@ public:
     bool available() const { return pipe_ && !server_.empty(); }
 
     void host();                          // abre una sala
+    // Sitio para un segundo invitado en la sala que ya ha abierto first (servidor/salas.js, /third). Es otra conexión, con lo suyo aparte
+    void hostThird(const Relay& first);
+    bool third() const { return third_; }
     bool join(const std::string& code);   // false: no es un código
     void leave();
     bool active() const { return role_ != kNone; }
@@ -104,7 +107,7 @@ public:
 
 private:
     enum Role { kNone, kHost, kGuest } role_ = kNone;
-    void start(Role r, const std::string& code);
+    void start(Role r, const std::string& code, bool third = false);
     void connect();
     void failed(double now);
     void take(const std::vector<uint8_t>& m);
@@ -124,6 +127,7 @@ private:
     Direct direct_;
     std::string server_, wanted_, code_, key_, id_, who_, card_, shown_, devKey_, report_;
     bool dev_ = false;
+    bool third_ = false;                          // la tercera plaza. Un invitado la prueba si la otra está ocupada
     int reportWait_ = 0;
     double reportAt_ = -1;
     bool in_ = false, other_ = false, been_ = false, trying_ = false, told_ = false;

@@ -147,31 +147,33 @@ public:
         // Baliza de ayuda del cooperativo (help_signal.h): si está puesta, ponerla o quitarla, y buscar las de los amigos
         std::function<bool()> beaconOn, searching;
         std::function<void()> toggleBeacon, detectBeacons;
+        std::function<std::string()> roomLeft;  // con alguien ya en la partida y sitio para otro: el código (vacío: no lo hay)
         // Por internet (si no, vacías): el código de la baliza propia, y escribir el de un amigo
         std::function<std::string()> friendCode;
         std::function<void()> enterCode;
         // Balizas públicas (si no, vacías): poner la propia; pedir la lista, lo que hay (note: qué decir si no hay nada) y elegir una;
         // y los bloqueados
         struct PublicRow { std::string name, level, place; };
-        std::function<void()> togglePublic, lookPublic, unblockAll, blockStranger;
+        std::function<void()> togglePublic, lookPublic, unblockAll;
+        std::function<void(int)> blockStranger;  // cuál de los dos que puede haber con uno, como en stranger, friendAction y toggleFriend
         std::function<std::vector<PublicRow>(std::string& note)> publicBeacons;
         std::function<void(int)> answerPublic;
         std::function<int()> blockedPlayers;
-        std::function<std::string()> friendAction;
-        std::function<void()> toggleFriend;
+        std::function<std::string(int)> friendAction;
+        std::function<void(int)> toggleFriend;
         std::function<std::vector<std::string>()> contacts;
         std::function<void(int)> forgetContact;
         std::function<std::string(int)> contactMeta;
         // Con el amigo delante: enseñarle el nombre de Meta propio, si ya se ha hecho, y el que ha enseñado él (de quién y cuál; vacío: ninguno)
         std::function<void()> shareMeta;
         std::function<bool()> metaShared;
-        std::function<std::pair<std::string, std::string>()> friendMeta;
+        std::function<std::vector<std::pair<std::string, std::string>>()> friendMetas;
         // Chat de voz con el amigo: si se tiene puesto (y de quién es el otro, y cómo lo tiene), cambiarlo, y el micrófono
-        std::function<bool(std::string& who, std::string& theirs)> voice;
+        std::function<bool(std::vector<std::pair<std::string, std::string>>& theirs)> voice;
         std::function<std::string()> mic;
         std::function<void()> toggleVoice, toggleMic;
         // Con un desconocido en la partida propia: su nombre (vacío: no lo hay), si puede coger cosas, y cambiarlo
-        std::function<std::string()> stranger;
+        std::function<std::string(int)> stranger;
         std::function<bool()> mayTake;
         std::function<void(bool)> allowItems;
         // Viajar a la partida del amigo (WorldServices::FriendMark::id), si se está con él, y volver cada uno a la suya

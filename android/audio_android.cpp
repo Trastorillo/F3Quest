@@ -41,7 +41,7 @@ struct State : std::enable_shared_from_this<State> {
     std::atomic<uint32_t> blocks{0};  // las veces que la salida ha pedido sonido
     uint32_t seenBlocks = 0;          // vigilancia, en el hilo del juego
     float still = 0, report = 0;
-    std::shared_ptr<f3net::VoicePlayer> talker;
+    std::shared_ptr<f3net::VoicePlayer> talker[f3::audio::Mixer::kLive];
 };
 std::shared_ptr<State> g;
 
@@ -191,13 +191,13 @@ size_t micRead(int16_t* out, size_t most, int& rate) {
     return 0;
 }
 
-void talker(const std::shared_ptr<f3net::VoicePlayer>& player, const float* pos, float gain) {
+void talker(int seat, const std::shared_ptr<f3net::VoicePlayer>& player, const float* pos, float gain) {
     if (!g || !g->mixer) return;
-    if (g->talker != player) {
-        g->talker = player;
-        g->mixer->setLive(player ? [player](int16_t* o, size_t n) { player->pull(o, n); } : std::function<void(int16_t*, size_t)>(), f3net::kVoiceRate);
+    if (g->talker[seat] != player) {
+        g->talker[seat] = player;
+        g->mixer->setLive(seat, player ? [player](int16_t* o, size_t n) { player->pull(o, n); } : std::function<void(int16_t*, size_t)>(), f3net::kVoiceRate);
     }
-    if (player) g->mixer->setLivePlace(pos, gain);
+    if (player) g->mixer->setLivePlace(seat, pos, gain);
 }
 
 bool start(const std::vector<int>& bsaFds, LooseFiles loose) {

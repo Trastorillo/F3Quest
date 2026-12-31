@@ -39,7 +39,7 @@ public:
     Beacons() = default;
     ~Beacons() { close(); }
     void setup(const Config& c) { cfg_ = c; }
-    void via(Relay* r) { udp_.via(r, 0); }  // también por internet
+    void via(Relay* r, Relay* second = nullptr) { udp_.via(r, 0, second); }  // también por internet
     void close();                 // quita la propia y deja de seguir a las demás
 
     // La baliza propia. false: no hay red, y no se pone
@@ -47,6 +47,8 @@ public:
     void lower();
     bool raised() const { return raised_; }
     void move(const Beacon& mine) { if (raised_) mine_ = mine; }
+    // Con sitio para dos, cada uno entra por su puerta: las de quien viene por internet, según su plaza. Beacon::door es la de la red local
+    void doors(uint16_t first, uint16_t second) { online_[0] = first, online_[1] = second; }
 
     // Buscar: el resultado llega en takeEvents(), kFound por cada una y, si al acabar no hay ninguna, el porqué
     void scan(double now);
@@ -64,6 +66,8 @@ private:
     bool start();
     bool reachable() const;       // hay a quién avisar
     void toAll(const std::vector<uint8_t>& data);
+    void toNearby(const std::vector<uint8_t>& data);  // a la red local
+    std::vector<uint8_t> mineFor(const Address& to) const;
     void take(const Packet& k, const Address& from, double now);
     void say(const std::string& s) const { if (log) log(s); }
     struct Follower { uint32_t id; Address at; double heard; };
@@ -74,6 +78,7 @@ private:
     uint32_t id_ = 0;
     bool raised_ = false, onlineOnly_ = false;
     Beacon mine_;
+    uint16_t online_[2] = {};
     std::vector<Follower> followers_;
     std::vector<Found> found_;
     std::vector<uint32_t> told_;   // las que ya se han dicho en esta búsqueda

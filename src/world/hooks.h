@@ -425,17 +425,18 @@ public:
     // Cada fotograma, después de los paquetes de IA. El combate mueve a los suyos y decide golpes y muertes.
     virtual void tick(float dt);
     // Pelear juntos (combat_visit.cpp). Anfitrión: lo que ve el invitado; invitado: ponerlo en su copia
-    virtual void collectActors(const float*, f3net::Actors&) {}
+    virtual void collectActors(int seat, const float*, f3net::Actors&) { (void)seat; }
     virtual void applyActors(const f3net::Actors&) {}
     // Los recados: entran los del otro, salen los propios. peer: el otro, si está a la vista. busy: con un menú delante
-    virtual void visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& mail) { (void)peer; (void)guest; (void)busy; (void)mail; }
+    // seat: cuál de los dos invitados (el invitado, siempre 0)
+    virtual void visitFight(int seat, const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& mail) { (void)seat; (void)peer; (void)guest; (void)busy; (void)mail; }
     virtual void visitLook(bool only) { (void)only; }     // el invitado solo mira: ni pelea, ni le ven, ni le pueden dar
     virtual bool visitorArmed() const { return false; }   // el invitado puede pelear, y le pueden dar
     virtual bool visitorFell() const { return false; }    // lo han tumbado: que se vuelva a su partida
-    virtual void resetVisitFight() {}
+    virtual void resetVisitFight(int seat) { (void)seat; }
     // De visita en la partida de un amigo: nadie pelea, y al jugador no le pasa nada
     void setFrozen(bool on) {
-        resetVisitFight();
+        resetVisitFight(0), resetVisitFight(1);
         frozen_ = on;
         if (on) fighting_.clear(), fightTime_.clear();
     }

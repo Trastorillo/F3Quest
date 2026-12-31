@@ -89,6 +89,13 @@ public:
     void sendVoice(const std::vector<VoiceFrame>& frames);
     std::vector<VoiceFrame> takeVoice() { return std::exchange(voiceIn_, {}); }
     int voiceOn() const { return voiceOn_; }
+    // Con dos invitados. El anfitrión: heardFrom, cada paquete de este que tiene que ver el otro (postura, dedos, voz), y pasarle los del
+    // otro. El invitado: dónde está el otro, su voz, y lo que se cuenta de él
+    std::function<void(Kind, const std::vector<uint8_t>&)> heardFrom;
+    void passOn(const std::vector<uint8_t>& packet);
+    bool otherPose(double now, Pose& out) const { return peer_ && other_.at(now, out); }
+    std::vector<VoiceFrame> takeOtherVoice() { return std::exchange(otherVoice_, {}); }
+    std::vector<Other> takeOther() { return std::exchange(otherIn_, {}); }
     Actors takeActors() { Actors result; std::swap(result, latest_); return result; }
     void post(std::vector<uint8_t> bytes);
     bool allHeard() const { return mailOut_.empty(); }      // no queda ninguno sin respuesta
@@ -102,6 +109,7 @@ private:
     void throwAway();
     void take(const Packet& k, const Address& from, double now);
     void drop();
+    void takeOtherPacket(const std::vector<uint8_t>& inner, double now);
     void refuse(State why, const Address& to, double now);
     void takeWorldPart(const Packet& k, double now);
     void wantWorld(double now);
@@ -116,7 +124,10 @@ private:
     Udp udp_;
     uint32_t id_ = 0, peer_ = 0, seq_ = 0;
     Address peerAt_, manual_;
-    PoseTrack track_;
+    PoseTrack track_, other_;            // other_: el del otro invitado
+    uint32_t otherId_ = 0;
+    std::vector<VoiceFrame> otherVoice_;
+    std::vector<Other> otherIn_;
     State state_ = State::kOff;
     std::string version_, name_;
     double now_ = -1, heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, fingersAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;

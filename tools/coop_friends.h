@@ -47,7 +47,7 @@ struct Friend : Player {
         if (!on) return;
         as([&] {
             tick(dt);
-            if (picks && w->menuOpen() && !w->hookMenuOpen() && w->menu().id == GameWorld::kAsk) ++asked, w->pressButton(traveler ? 1 : 0);
+            if (picks && !askedHowMany() && w->menuOpen() && !w->hookMenuOpen() && w->menu().id == GameWorld::kAsk) ++asked, w->pressButton(traveler ? 1 : 0);
             float at[3];
             pose = {};
             pose.place = w->playerSpace(at);

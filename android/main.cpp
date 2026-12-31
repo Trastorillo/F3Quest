@@ -754,8 +754,10 @@ struct App {
     uint32_t coopCellId = 0;
     f3net::Pose coopPose;
     vrtext::Panel badge;                          // PORT DEV, sobre su cabeza
-    FriendBody friendBody;                        // el otro jugador: en la sala o, de visita, en la partida
-    std::vector<std::vector<float>> coopPalette;  // como bodyPalette
+    // Los otros jugadores, hasta dos: en la sala o, de visita, en la partida
+    static constexpr int kFriends = 2;
+    FriendBody friendBody[kFriends];
+    std::vector<std::vector<float>> coopPalette[kFriends];  // como bodyPalette
     // Su aspecto (net/look.h): se monta en un hilo y se sube poco a poco. Sin body, se le pinta con el cuerpo propio
     struct FriendModel {
         struct Job {
@@ -771,7 +773,7 @@ struct App {
         std::shared_ptr<f3::PlayerBody> body;
         std::vector<GpuShape> shapes, weaponShapes;
         std::vector<GLuint> textures;
-    } friendModel;
+    } friendModel[kFriends];
     std::vector<uint8_t> hero;                    // el personaje del online, tal como está guardado
     std::future<void> heroWrite;
     bool exporting = false;                       // copiando las partidas a Download (VrActivity.exportSaves)
@@ -3623,13 +3625,13 @@ uint32_t coopPlace(App& app) {
     return app.coopCellId;
 }
 
-// Paletas de huesos para la GPU. all: también la cabeza (la del amigo)
-void bodyRows(const App& app, const std::vector<f3::NifXform>& world, bool all, std::vector<std::vector<float>>& out) {
-    const bool his = all && app.friendModel.body;
-    const f3::PlayerBody& b = his ? *app.friendModel.body : *app.body;
+// Paletas de huesos para la GPU. friendAt: cuál de los amigos, que también llevan la cabeza (-1: el cuerpo propio)
+void bodyRows(const App& app, const std::vector<f3::NifXform>& world, int friendAt, std::vector<std::vector<float>>& out) {
+    const bool all = friendAt >= 0, his = all && app.friendModel[friendAt].body;
+    const f3::PlayerBody& b = his ? *app.friendModel[friendAt].body : *app.body;
     std::vector<f3::NifXform> pal;
     out.resize(b.model.shapes.size());
-    for (const GpuShape& g : his ? app.friendModel.shapes : app.bodyShapes) {
+    for (const GpuShape& g : his ? app.friendModel[friendAt].shapes : app.bodyShapes) {
         if (!g.skinned || !(b.visible[size_t(g.shape)] || (all && b.headShape[size_t(g.shape)]))) continue;
         f3::skinPalette(b.model.shapes[size_t(g.shape)].skin, world, pal);
         std::vector<float>& rows = out[size_t(g.shape)];
@@ -3785,7 +3787,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         for (int r = 0; r < 3; ++r) app.pipLampAt[r] = fore.t[r] + fore.s * (fore.r[r * 3] * p[0] + fore.r[r * 3 + 1] * p[1] + fore.r[r * 3 + 2] * p[2]);
     }
     updatePipPanel(app, true, worldToStage(app) * xformMatrix(world[size_t(b.fore[0])]), rightValid, rightHand, dt);
-    bodyRows(app, world, false, app.bodyPalette);
+    bodyRows(app, world, -1, app.bodyPalette);
 }
 
 // Lo que no es de ninguna escena (cuerpos de los jugadores, armas de los personajes) con la luz de donde está
@@ -3904,10 +3906,10 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
 }
 
 // Pinta el cuerpo con el programa del mundo. vp: la misma vista-proyección que el mundo (comparten profundidad).
-// palette: la de cada pieza (bodyRows). chest: por dónde se miran las luces. other: es el amigo, con cabeza. weapon: el nodo
+// palette: la de cada pieza (bodyRows). chest: por dónde se miran las luces. friendAt: cuál de los amigos, con cabeza, o -1. weapon: el nodo
 // del arma, o nullptr si no la lleva en la mano.
 void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vector<std::vector<float>>& palette, const float chest[3],
-                  bool other, const f3::NifXform* weapon) {
+                  int friendAt, const f3::NifXform* weapon) {
     if (palette.empty()) return;
     const f3::CellScene* light = nullptr;
     if (app.exterior.active()) light = &app.exterior.lighting();
@@ -3921,10 +3923,11 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
     app.lampUniforms.at(chest, 90);
     app.spotUniforms.begin(*light, f3x::Stereo::get().frustum(vp.m), app.fxTime);  // fuera no hay
     app.spotUniforms.at(chest, 60);
-    const bool his = other && app.friendModel.body;  // con lo que lleva él
-    const f3::PlayerBody& b = his ? *app.friendModel.body : *app.body;
-    const std::vector<GpuShape>&shapes = his ? app.friendModel.shapes : app.bodyShapes, &gunShapes = his ? app.friendModel.weaponShapes : app.weaponShapes;
-    const std::vector<GLuint>& textures = his ? app.friendModel.textures : app.bodyTextures;
+    const bool other = friendAt >= 0;
+    const App::FriendModel* his = other && app.friendModel[friendAt].body ? &app.friendModel[friendAt] : nullptr;  // con lo que lleva él
+    const f3::PlayerBody& b = his ? *his->body : *app.body;
+    const std::vector<GpuShape>&shapes = his ? his->shapes : app.bodyShapes, &gunShapes = his ? his->weaponShapes : app.weaponShapes;
+    const std::vector<GLuint>& textures = his ? his->textures : app.bodyTextures;
     f3x::SpaceWarp& warp = f3x::SpaceWarp::get();
     for (int pass = 0; pass < 2; ++pass) {
         if (pass == 1) {
@@ -3992,21 +3995,24 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
 
 void drawBody(App& app, const Mat4& vp, const float eye[3]) {
     const float chest[3] = {eye[0], eye[1], eye[2] - 40.0f};
-    drawBodyMesh(app, vp, eye, app.bodyPalette, chest, false, app.weaponShown ? &app.weaponWorld : nullptr);
+    drawBodyMesh(app, vp, eye, app.bodyPalette, chest, -1, app.weaponShown ? &app.weaponWorld : nullptr);
 }
 
 // ---------------------------------------------------------------- cooperativo: el otro jugador (android/remote_player)
-void drawFriend(App& app, const Mat4& vp, const float eye[3]) {
-    if (!app.friendBody.shown()) return;
-    const float* at = app.friendBody.eye();
-    const float chest[3] = {at[0], at[1], at[2] - 40.0f};
-    if (!Frustum(vp.m).sphere(chest, 140)) return;
-    drawBodyMesh(app, vp, eye, app.coopPalette, chest, true, app.friendBody.armed() ? &app.friendBody.bones()[size_t((app.friendModel.body ? app.friendModel.body : app.body)->weaponBone)] : nullptr);
+void drawFriends(App& app, const Mat4& vp, const float eye[3]) {
+    for (int i = 0; i < App::kFriends; ++i) {
+        const FriendBody& f = app.friendBody[i];
+        if (!f.shown()) continue;
+        const float chest[3] = {f.eye()[0], f.eye()[1], f.eye()[2] - 40.0f};
+        if (!Frustum(vp.m).sphere(chest, 140)) continue;
+        const f3::PlayerBody& b = app.friendModel[i].body ? *app.friendModel[i].body : *app.body;
+        drawBodyMesh(app, vp, eye, app.coopPalette[i], chest, i, f.armed() ? &f.bones()[size_t(b.weaponBone)] : nullptr);
+    }
 }
 
 // La insignia de Port Dev, encima de su cabeza y de cara a quien mira. Solo si lo ha dicho el servidor
-void drawBadge(App& app, const Mat4& vp, const float eye[3]) {
-    if (!app.friendBody.shown() || !app.help.visit().friendIsDev()) return;
+void drawBadge(App& app, const Mat4& vp, const float eye[3], int friendAt) {
+    if (!app.friendBody[friendAt].shown() || !app.help.friendIsDev(friendAt)) return;
     constexpr int kW = 128, kH = 32;
     vrtext::Panel& p = app.badge;
     if (!p.program) {
@@ -4018,7 +4024,7 @@ void drawBadge(App& app, const Mat4& vp, const float eye[3]) {
         p.init(kW, kH);
         p.upload(c);
     }
-    const float* head = app.friendBody.eye();
+    const float* head = app.friendBody[friendAt].eye();
     const float at[3] = {head[0], head[1], head[2] + 26};
     float n[2] = {eye[0] - at[0], eye[1] - at[1]};
     const float l = std::hypot(n[0], n[1]);
@@ -4168,7 +4174,8 @@ void initHelp(App& app) {
     c.address = javaString(app, "getCoopAddress");
     app.help.setup(c, F3_VERSION);
     if (const char* p = app.android->activity->internalDataPath) app.help.remember(std::string(p) + "/cooperativo.txt");
-    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams(), makeRelayPipe(app.env, app.android->activity->clazz), f3net::kStunHost, makeRelayPipe(app.env, app.android->activity->clazz));
+    if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams(), makeRelayPipe(app.env, app.android->activity->clazz), f3net::kStunHost, makeRelayPipe(app.env, app.android->activity->clazz),
+                                   makeRelayPipe(app.env, app.android->activity->clazz), f3net::makeDatagrams());
     app.help.askCode = [&app](std::function<void(const std::string&)> done) {
         app.game.askCode([done](const std::string& code) { if (!code.empty()) done(code); });
     };
@@ -4247,9 +4254,9 @@ void dropTextures(std::vector<GLuint>& textures) {
 }
 
 // El cuerpo del amigo con su cara, su ropa y su arma. Montarlo tarda unas décimas: en un hilo; y aquí, una textura por fotograma
-void updateFriendModel(App& app) {
-    App::FriendModel& f = app.friendModel;
-    const f3net::Look* look = app.help.friendLook();
+void updateFriendModel(App& app, int i) {
+    App::FriendModel& f = app.friendModel[i];
+    const f3net::Look* look = app.help.friendLook(i);
     if (!look) {
         if (f.body || f.asked) {
             dropShapes(f.shapes), dropShapes(f.weaponShapes), dropTextures(f.textures), dropTextures(f.fresh);
@@ -4257,8 +4264,8 @@ void updateFriendModel(App& app) {
         }
         return;
     }
-    if (!f.job && f.asked != app.help.lookNumber() && app.esm && app.gameData) {
-        f.asked = app.help.lookNumber();
+    if (!f.job && f.asked != app.help.lookNumber(i) && app.esm && app.gameData) {
+        f.asked = app.help.lookNumber(i);
         f.job = std::make_shared<App::FriendModel::Job>();
         ++app.loaders;
         std::thread([&app, job = f.job, l = *look, esm = app.esm, gd = app.gameData] {
@@ -4299,12 +4306,12 @@ void updateFriendModel(App& app) {
     LOGI("cuerpo del amigo: %zu formas, %zu texturas, arma %s", b.model.shapes.size(), b.textures.size(), b.weaponName.c_str());
 }
 
-void poseFriend(App& app, const f3net::Pose* p, float dt) {
-    app.friendBody.update(dt, p, app.friendModel.body ? app.friendModel.body.get() : app.bodyUp ? app.body.get() : nullptr, [&app](float x, float y, float top, float bottom, float& z) {
+void poseFriend(App& app, int i, const f3net::Pose* p, float dt) {
+    app.friendBody[i].update(dt, p, app.friendModel[i].body ? app.friendModel[i].body.get() : app.bodyUp ? app.body.get() : nullptr, [&app](float x, float y, float top, float bottom, float& z) {
         if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
         return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
     });
-    if (app.friendBody.shown()) bodyRows(app, app.friendBody.bones(), true, app.coopPalette);
+    if (app.friendBody[i].shown()) bodyRows(app, app.friendBody[i].bones(), i, app.coopPalette[i]);
 }
 
 void updateHelp(App& app, float dt) {
@@ -4312,7 +4319,7 @@ void updateHelp(App& app, float dt) {
         app.helpBusy = !app.helpBusy;
         javaBool(app, app.helpBusy ? "hearBeacons" : "dropBeacons");
     }
-    if (app.help.visit().link().friendId() && !app.visitWifi) app.visitWifi = true, javaBool(app, "holdWifi");
+    if (app.help.linked() && !app.visitWifi) app.visitWifi = true, javaBool(app, "holdWifi");
     // Con el sitio del jugador en pantalla: hasta entonces ni se le ve ni se entra en ningún lado
     const bool here = app.exterior.active() || (app.ready && app.loaded);
     app.help.update(steadySeconds(), app.game.world(), here && !placeLoading(app) && !app.title.active(), app.coopMine ? &app.coopPose : nullptr);
@@ -4320,13 +4327,15 @@ void updateHelp(App& app, float dt) {
         app.debugVisit = app.jetpack = visit;  // se enciende al llegar y se apaga al volver
         if (visit) app.game.notify("Jetpack on. Hold B to rise. To go down, look down and move forward.");
     }
-    updateFriendModel(app);
+    for (int i = 0; i < App::kFriends; ++i) updateFriendModel(app, i);
     if (app.coop.active()) return;
-    f3net::Pose p;
-    // La voz viene de su cabeza, y de lejos se sigue oyendo; si está en otro sitio, en los dos oídos
-    const bool near = app.help.visit().friendPose(p);
-    f3a::talker(app.help.friendVoice(), near ? p.eye : nullptr, near ? f3::voiceGain(p.eye, app.player) : 1.0f);
-    poseFriend(app, app.help.visit().friendPose(p) ? &p : nullptr, dt);
+    for (int i = 0; i < App::kFriends; ++i) {
+        f3net::Pose p;
+        // La voz viene de su cabeza, y de lejos se sigue oyendo; si está en otro sitio, en los dos oídos
+        const bool near = app.help.friendPose(i, p);
+        f3a::talker(i, app.help.friendVoice(i), near ? p.eye : nullptr, near ? f3::voiceGain(p.eye, app.player) : 1.0f);
+        poseFriend(app, i, near ? &p : nullptr, dt);
+    }
 }
 
 void updateCoop(App& app, const XrVector3f& headPos, float dt) {
@@ -4338,7 +4347,7 @@ void updateCoop(App& app, const XrVector3f& headPos, float dt) {
     if (!app.coop.active()) return;
     const double now = steadySeconds();
     app.coop.update(now, app.coopMine ? &app.coopPose : nullptr, coopPlace(app), placeLoading(app));
-    poseFriend(app, app.coop.seen(), dt);
+    poseFriend(app, 0, app.coop.seen(), dt), poseFriend(app, 1, nullptr, dt);
     if (app.coop.follow() == f3net::Follow::Do::kLoad) {
         // A la celda del anfitrión, donde está él. La carga empieza en applyMove, como al cruzar una puerta
         const f3net::Pose& h = app.coop.host();
@@ -5726,7 +5735,7 @@ bool renderScope(App& app, const float eyes[2][3], bool outside, float lens[3], 
         const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
         for (auto& x : app.extras.batches()) drawScene(app, x->scene, light, x->models, x->textures, x->palettes, x->anim, x->fx, vp, at);
     }
-    drawFriend(app, vp, at);
+    drawFriends(app, vp, at);
     drawHeld(app, vp, at);
     drawParticles(app, vp, at);
     app.combat.draw(vp.m, at);
@@ -6058,12 +6067,12 @@ void renderFrame(App& app) {
                 }
                 if (app.loaded) app.loaded->occlusion.end();
                 if (!app.bulletOn) drawBody(app, vp, eye);
-                drawFriend(app, vp, eye);
+                drawFriends(app, vp, eye);
                 drawHeld(app, vp, eye);
                 drawParticles(app, vp, eye);
                 if (app.systemsUp) app.combat.draw(vp.m, eye);
                 drawLaser(app, vp, eye);
-                drawBadge(app, vp, eye);
+                for (int i = 0; i < App::kFriends; ++i) drawBadge(app, vp, eye, i);
                 if (scoped) app.scope.drawLens(vp.m, lens, lensRight, lensUp, f3::scopeLens(app.scopeAt.radius));
 
                 app.compass.draw(eyeVp.m);  // antes del fundido: también la tapa

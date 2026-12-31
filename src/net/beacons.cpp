@@ -44,11 +44,22 @@ void Beacons::forgetOnline() {
 }
 
 void Beacons::toAll(const std::vector<uint8_t>& data) {
-    if (udp_.friendOnline()) udp_.send(Address::relay(), data);
+    for (int seat = 0; seat < 2; ++seat)
+        if (udp_.friendOnline(seat)) udp_.send(Address::relay(seat), data);
+    toNearby(data);
+}
+
+void Beacons::toNearby(const std::vector<uint8_t>& data) {
     if (onlineOnly_) return;  // al buscar no se tiene puesta
     if (manual_.ip) udp_.send(manual_, data);
     if (cfg_.broadcast)
         for (const Net& n : nets()) udp_.send({n.broadcast, kPort}, data);
+}
+
+std::vector<uint8_t> Beacons::mineFor(const Address& to) const {
+    Beacon b = mine_;
+    if (to.relayed()) b.door = online_[to == Address::relay(1)];
+    return packBeacon(id_, b);
 }
 
 bool Beacons::raise(const Beacon& mine, bool onlineOnly) {
@@ -105,7 +116,7 @@ void Beacons::take(const Packet& k, const Address& from, double now) {
             }
         if (followers_.size() >= kMost) return;
         followers_.push_back({k.from, from, now});
-        udp_.send(from, packBeacon(id_, mine_));  // la primera respuesta, sin esperar
+        udp_.send(from, mineFor(from));  // la primera respuesta, sin esperar
         return;
     }
     auto f = std::find_if(found_.begin(), found_.end(), [&](const Found& o) { return o.id == k.from; });
@@ -158,11 +169,15 @@ void Beacons::update(double now) {
     }
     if (raised_) {
         followers_.erase(std::remove_if(followers_.begin(), followers_.end(), [&](const Follower& f) { return now - f.heard > kFollower; }), followers_.end());
-        const std::vector<uint8_t> data = packBeacon(id_, mine_);
-        if (now >= shoutAt_) shoutAt_ = now + kShout, toAll(data);
+        if (now >= shoutAt_) {
+            shoutAt_ = now + kShout;
+            for (int seat = 0; seat < 2; ++seat)
+                if (udp_.friendOnline(seat)) udp_.send(Address::relay(seat), mineFor(Address::relay(seat)));
+            toNearby(packBeacon(id_, mine_));
+        }
         if (now >= tellAt_) {
             tellAt_ = now + kEvery;
-            for (const Follower& f : followers_) udp_.send(f.at, data);
+            for (const Follower& f : followers_) udp_.send(f.at, mineFor(f.at));
         }
     }
     if (now >= seekAt_ && (scanning() || !found_.empty())) {

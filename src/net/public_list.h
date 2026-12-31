@@ -13,6 +13,7 @@ namespace f3net {
 struct PublicBeacon {
     std::string code, name, place, contact;  // solo si el anfitrión nos ha guardado
     int level = 1;
+    bool third = false;  // ya tiene a uno, y cabe otro
 };
 
 // Solo se ven las de quien puede jugar con uno: mismos datos (Hello::data) y mismo protocolo

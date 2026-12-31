@@ -113,8 +113,8 @@ std::shared_ptr<const audio::Pcm> whaleSong() {
 // ---------------------------------------------------------------- en la partida
 
 // Del anfitrión, mientras ve al amigo cerca: cuánto llevan juntos por el Yermo. Una sola vez en cada partida
-void GameWorld::whaleTogether(float dt, float apart) {
-    if (!friendDrunk_ || !hooks_.actors->drunk()) toast_ = false, whaleWait_ = 0;  // se les ha pasado a uno de los dos
+void GameWorld::whaleTogether(float dt, float apart, int seat) {
+    if (!friendDrunk_[seat] || !hooks_.actors->drunk()) toast_ = false, whaleWait_ = 0;  // se les ha pasado a uno de los dos
     else if (apart < kToastNear) toast_ = true;
     if (!toast_ || visiting_ || whale_.on || whaleSecret_.stage != WhaleSecret::kNone || !trade || !origamiHas("whale")) return;
     if (player().world != kWasteland || menuOpen() || hookMenu_ || conversation_ || inCharGen_ || hooks_.combat->isInCombat(QuestRuntime::kPlayerRef)) return;

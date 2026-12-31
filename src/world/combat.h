@@ -294,12 +294,12 @@ public:
     bool sinks(uint32_t actor, const float pos[3]) override;
     float waterLine(uint32_t actor, const float pos[3]) override;
     void tick(float dt) override;
-    void collectActors(const float* eye, f3net::Actors& frame) override;
+    void collectActors(int seat, const float* eye, f3net::Actors& frame) override;
     void applyActors(const f3net::Actors& frame) override;
-    void visitFight(const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& events) override;
-    void resetVisitFight() override;
+    void visitFight(int seat, const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& events) override;
+    void resetVisitFight(int seat) override;
     void visitLook(bool only) override { lookOnly_ = only; }
-    bool visitorArmed() const override { return frozen_ && !lookOnly_ && coopPlace_ && !fell_ && !busy_ && !peerAway_; }
+    bool visitorArmed() const override { return frozen_ && !lookOnly_ && guests_[0].place && !fell_ && !busy_ && !guests_[0].away; }
     bool visitorFell() const override { return fell_; }
     void startCombat(uint32_t actor, uint32_t target) override;
     void stopCombat(uint32_t actor) override;
@@ -513,7 +513,7 @@ public:
     struct Mine {
         CellScene* scene = nullptr;
         int placement = -1;              // la del mundo; -1: la ha puesto el jugador (la pinta el combate)
-        uint32_t ref = 0, owner = 0;     // ref: la del mundo (0: no la lleva); owner kVisitor: del invitado
+        uint32_t ref = 0, owner = 0;     // ref: la del mundo (0: no la lleva); owner visitorRef: de un invitado
         float power = 1;                 // y por cuánto multiplica el daño
         WeaponStats weapon;
         float pos[3] = {0, 0, 0};
@@ -568,9 +568,13 @@ public:
         bool valid = false;
     };
     // Solo se usa al apuntar. El objetivo persistente sigue siendo el grupo del jugador.
-    static constexpr uint32_t kVisitor = 0xFFFFFFFEu;
+    static constexpr uint32_t kVisitor = 0xFFFFFFFEu;  // el primer invitado, y el segundo, el número de antes
+    static constexpr int kGuests = 2;
+    static constexpr uint32_t visitorRef(int seat) { return kVisitor - uint32_t(seat); }
+    static constexpr bool isVisitor(uint32_t ref) { return ref <= kVisitor && ref > kVisitor - uint32_t(kGuests); }
+    static constexpr uint32_t groupOf(uint32_t ref) { return isVisitor(ref) ? 0x14u : ref; }  // para los demás son del grupo del jugador
     Target targetOf(uint32_t ref) const;
-    bool preferVisitor(const Combatant& a);
+    uint32_t preferVisitor(const Combatant& a);  // a cuál de ellos antes que al jugador; 0: a ninguno
     // Una torreta de agresividad 0 no es pacífica: vigila lo que tiene cerca (RobCo, el Capitolio, las de 768 y 384)
     // Radio de agresión (AIDT): los pacíficos (agresividad 0) avisan al neutral o enemigo que entra en él y, si no se va o se
     // acerca a la mitad, lo atacan (combat_ai.cpp, warnThink). Los agresivos (1), igual con los neutrales: las cucarachas del
@@ -641,21 +645,28 @@ public:
     float clockSeconds() const { return clock_; }
 
 private:
-    Target visitor_;
-    uint32_t coopPlace_ = 0;
-    // Pelear juntos, de visita (combat_visit.cpp)
-    float nextGuestShot_ = 0;
-    bool busy_ = false, peerAway_ = false, fell_ = false, told_ = false;
+    // Pelear juntos, de visita (combat_visit.cpp). El anfitrión tiene hasta dos invitados; para un invitado, guests_[0] es el anfitrión
+    struct Guest {
+        Target at;
+        uint32_t place = 0;            // 0: no están en el mismo sitio
+        float nextShot = 0;
+        bool away = false, told = false;
+        std::vector<f3net::Fight> out, later;
+        std::vector<f3net::SeenShot> seen;
+    } guests_[kGuests];
+    int acting_ = 0;                   // de cuál es lo que se resuelve ahora (visitorActs_)
+    bool visited() const { return guests_[0].place || guests_[1].place; }
+    bool guestNear() const { return guests_[0].at.valid || guests_[1].at.valid; }
+    void act(int seat, float power) { acting_ = seat, visitorPower_ = power, visitorActs_ = true; }
+    bool busy_ = false, fell_ = false;
     bool lookOnly_ = false;            // el invitado es Port Dev, que solo mira
     bool visitorActs_ = false;         // lo que se resuelve ahora lo ha hecho el invitado
     float visitorPower_ = 1;
     bool visitorCrit_ = false, quietBlast_ = false;
     uint32_t shotRef_ = 0;             // a quién le ha dado el último tiro del invitado en su copia
-    std::vector<f3net::Fight> fightOut_, fightLater_;
-    std::vector<f3net::SeenShot> seenOut_;
     std::map<uint32_t, float> shown_, askedFor_;
     void visitTick(float dt);
-    void sendVisit(f3net::Fight e);
+    void sendVisit(f3net::Fight e, int only = -1, int except = -1);  // a los dos, a uno, o a todos menos uno
     void takeGuest(const f3net::Fight& e);
     void takeHost(const f3net::Fight& e);
     void receiveShot(const f3net::Fight& e);
@@ -665,11 +676,12 @@ private:
     float visitPower(const WeaponStats& w, float damage, uint32_t target, bool& critical);
     void guestShot(const WeaponStats& w, const float from[3], const float dir[3], float spread);
     void guestSwing(const WeaponStats& w, const Combatant& c, int part, float k, const float at[3]);
-    void hitVisitor(uint32_t attacker, uint32_t weapon, float damage, bool melee);
+    void hitVisitor(uint32_t visitor, uint32_t attacker, uint32_t weapon, float damage, bool melee);
     void visitorDeath(Combatant& a, const f3net::ActorState& s, bool live);
-    void noteShot(uint32_t who, const WeaponStats& w, const float from[3], const float to[3]);
+    void noteShot(uint32_t who, const WeaponStats& w, const float from[3], const float to[3], int except = -1);
     const WeaponStats* weaponOf(uint32_t form);
     struct Projectile {
+        int seat = 0;                // de cuál de los dos invitados
         bool visitor = false;        // del invitado. En su copia, del anfitrión o de los enemigos: solo se ve
         bool crit = false;
         float power = 1;             // del invitado: por cuánto multiplica el daño

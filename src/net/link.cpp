@@ -63,6 +63,7 @@ void Link::drop() {
     fightIn_.clear();
     metaIn_.clear(), debugIn_.clear(), lookIn_.clear();
     voiceIn_.clear(), voiceOn_ = -1;
+    other_.clear(), otherId_ = 0, otherVoice_.clear(), otherIn_.clear();
     version_.clear(), name_.clear();
     forgetWorld();
     for (auto& m : mailOut_) unheard_.push_back(std::move(m));
@@ -161,10 +162,26 @@ void Link::take(const Packet& k, const Address& from, double now) {
         if (voiceIn_.size() < 100) voiceIn_.insert(voiceIn_.end(), k.voice.begin(), k.voice.end());
         return;
     }
+    if (k.kind == Kind::kOther) return takeOtherPacket(k.inner, now);
     if (k.kind == Kind::kHands) return track_.addFingers(k.pose.time, k.pose.fingers);
     if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
+}
+
+void Link::passOn(const std::vector<uint8_t>& packet) {
+    if (!peer_ || cfg_.role != Role::kHost) return;
+    if (const auto bytes = packFromOther(id_, packet); !bytes.empty()) send(peerAt_, bytes);
+}
+
+void Link::takeOtherPacket(const std::vector<uint8_t>& inner, double now) {
+    if (cfg_.role != Role::kGuest) return;
+    const Packet k = unpack(inner.data(), inner.size());
+    if (k.protocol != kProtocol || (k.kind != Kind::kPose && k.kind != Kind::kHands && k.kind != Kind::kVoice)) return;
+    if (k.from != otherId_) otherId_ = k.from, other_.clear(), otherVoice_.clear();
+    if (k.kind == Kind::kPose) other_.add(k.seq, k.pose, now);
+    else if (k.kind == Kind::kHands) other_.addFingers(k.pose.time, k.pose.fingers);
+    else if (otherVoice_.size() < 100) otherVoice_.insert(otherVoice_.end(), k.voice.begin(), k.voice.end());
 }
 
 // ------------------------------------------------------------------ el mundo del anfitrión
@@ -280,6 +297,8 @@ void Link::takeMailPart(const Packet& k, double now) {
             lookIn_ = data;
         } else if (Debug d; unpackDebug(data, d)) {
             if (debugIn_.size() < 64) debugIn_.push_back(std::move(d));
+        } else if (Other o; unpackOther(data, o)) {
+            if (otherIn_.size() < 64 && cfg_.role == Role::kGuest) otherIn_.push_back(std::move(o));
         } else mailIn_.push_back(std::move(it->second));
     }
     send(peerAt_, packMailGot(id_, inBox_, inSeq_));
@@ -313,6 +332,8 @@ void Link::receive(double now) {
         ++stats_.received, stats_.receivedBytes += n;
         const Packet k = unpack(buf, n);
         if (k.kind == Kind::kBad) { ++stats_.bad; continue; }
+        if (heardFrom && peer_ && k.from == peer_ && from == peerAt_ && (k.kind == Kind::kPose || k.kind == Kind::kHands || k.kind == Kind::kVoice))
+            heardFrom(k.kind, {buf, buf + n});
         take(k, from, now);
     }
 }

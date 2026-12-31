@@ -188,7 +188,7 @@ void GameWorld::guestUses(const Use& u) {
     const bool door = s && s->baseType == fourcc("DOOR"), term = s && s->baseType == fourcc("TERM");
     if ((!door && !term) || !s->enabled || !here(*s) || s->inaccessible || s->parentOnly) {
         if (u.what != W::kChoose) return no(Use::Why::kNone);
-        guestTerm_ = {};
+        guestTerm() = {};
         return trade->use(about(W::kEnd, u.ref));
     }
     const Because why(*this, "el amigo de visita");
@@ -198,12 +198,12 @@ void GameWorld::guestUses(const Use& u) {
         if (u.what == W::kHacked && x_.hacked.insert(u.ref).second) log("  " + name(u.ref) + ": pirateado por el amigo");
         const bool script = hasActivate(u.ref);
         if (script && busy) return no(Use::Why::kBusy);
-        guestTerm_ = {};
+        guestTerm() = {};
         guestActs_ = u.ref;
         script ? activate(u.ref) : defaultActivate(u.ref);
         guestActs_ = 0;
-        if (!guestTerm_.ref) no(Use::Why::kNone);  // su guion no lo enciende
-        else if (!guestTerm_.base) guestTerm_ = {}, no(Use::Why::kLocked);
+        if (!guestTerm().ref) no(Use::Why::kNone);  // su guion no lo enciende
+        else if (!guestTerm().base) guestTerm() = {}, no(Use::Why::kLocked);
         return;
     }
     const uint32_t lock = lockRef(u.ref);
@@ -246,16 +246,16 @@ void GameWorld::guestUses(const Use& u) {
 void GameWorld::guestScreen(Use::View view, uint32_t from, uint8_t line) {
     MessageBox m;
     std::vector<TermItem> all;
-    if (!readTerminal(guestTerm_.base, m, all)) {
-        trade->use(about(Use::What::kEnd, guestTerm_.ref));
-        guestTerm_ = {};
+    if (!readTerminal(guestTerm().base, m, all)) {
+        trade->use(about(Use::What::kEnd, guestTerm().ref));
+        guestTerm() = {};
         return;
     }
-    Use u = about(Use::What::kScreen, guestTerm_.ref);
-    u.form = guestTerm_.base, u.view = view, u.from = from, u.line = line;
-    u.deeper = !guestTerm_.path.empty();
+    Use u = about(Use::What::kScreen, guestTerm().ref);
+    u.form = guestTerm().base, u.view = view, u.from = from, u.line = line;
+    u.deeper = !guestTerm().path.empty();
     for (const TermItem& it : all)
-        if (u.options.size() < f3net::kMaxOptions && evalConditions(it.conditions, guestTerm_.ref, P, rt_)) u.options.push_back(it.index);
+        if (u.options.size() < f3net::kMaxOptions && evalConditions(it.conditions, guestTerm().ref, P, rt_)) u.options.push_back(it.index);
     trade->use(u);
 }
 
@@ -264,18 +264,18 @@ void GameWorld::guestChooses(const Use& u, bool busy) {
     using W = Use::What;
     auto end = [&] {
         trade->use(about(W::kEnd, u.ref));
-        guestTerm_ = {};
+        guestTerm() = {};
     };
     if (u.value == Use::kExit) {
-        if (guestTerm_.ref == u.ref) guestTerm_ = {};
+        if (guestTerm().ref == u.ref) guestTerm() = {};
         return;
     }
-    if (guestTerm_.ref != u.ref || guestTerm_.base != u.form) return end();
+    if (guestTerm().ref != u.ref || guestTerm().base != u.form) return end();
     if (u.value == Use::kAgain) return guestScreen(Use::View::kMenu);
     auto back = [&] {
-        if (guestTerm_.path.empty()) return end();
-        guestTerm_.base = guestTerm_.path.back();
-        guestTerm_.path.pop_back();
+        if (guestTerm().path.empty()) return end();
+        guestTerm().base = guestTerm().path.back();
+        guestTerm().path.pop_back();
         guestScreen(Use::View::kMenu);
     };
     if (u.value == Use::kBack) return back();
@@ -295,8 +295,8 @@ void GameWorld::guestChooses(const Use& u, bool busy) {
     }
     if (it.note && it.flags & 1) hooks_.actors->addNote(it.note);  // la misión es de esta partida
     if (it.submenu) {
-        guestTerm_.path.push_back(u.form);
-        guestTerm_.base = it.submenu;
+        guestTerm().path.push_back(u.form);
+        guestTerm().base = it.submenu;
         return guestScreen(Use::View::kMenu);
     }
     guestScreen(!noteText(it.note).empty() ? Use::View::kNote : it.result.size() > kLongText ? Use::View::kPage

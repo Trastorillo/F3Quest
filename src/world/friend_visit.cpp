@@ -17,7 +17,7 @@ void FriendVisit::stop() {
     actorsAt_ = 0, fellAt_ = -1, guestFell_ = making_ = false;
     alias_.clear();
     role_ = kOff;
-    follow_ = {}, last_ = {};
+    follow_ = {}, last_ = {}, other_ = {}, otherSeen_ = false;
     world_.clear();
     heard_ = seen_ = met_ = back_ = told_ = false;
     since_ = stuck_ = backAt_ = -1;
@@ -88,7 +88,7 @@ void FriendVisit::host(double now, GameWorld* w) {
     if (!met_) alias_.clear();
     friend_ = alias_.empty() ? link_.friendName() : alias_;
     // Desde que se le da el mundo, se le cuenta lo que cambie en el suelo
-    if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame()), items_.start(FriendItems::kHost, w);
+    if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame()), w->friendDrinks(seat_, false), items_.start(FriendItems::kHost, w);
     if (heard_ && w && items_.side() == FriendItems::kNobody) items_.start(FriendItems::kHost, w);  // ha vuelto de un corte
     if (heard_ && !met_) met_ = true, say(News::kGuestHere);  // sus posturas solo llegan cuando ya está en esta partida
 }
@@ -236,10 +236,10 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
 
 void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose* mine) {
     items_.log = log;
-    if (w) w->trade = &items_, items_.settle(*w);
+    if (w) w->trade = all_ ? static_cast<VisitTrade*>(all_) : &items_, items_.settle(*w);
     items_.onlyLook(look_);
     if (role_ == kOff) {
-        if (w) w->combatHooks().resetVisitFight();
+        if (w) w->combatHooks().resetVisitFight(seat_);
         return;
     }
     if (since_ < 0) since_ = now;
@@ -254,14 +254,16 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     else if (role_ == kThere) there(now, w, ready);
     float at[3];
     seen_ = heard_ && ready && w && together() && pose_.place && pose_.place == w->playerSpace(at);
-    if (role_ == kHost && seen_ && !look_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0, std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]));
+    if (role_ == kHost && seen_ && !look_ && leads_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0, std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]), seat_);
+    otherSeen_ = false;
+    if (f3net::Pose o; role_ == kThere && link_.otherPose(now, o)) other_ = o, otherSeen_ = ready && w && o.place && o.place == w->playerSpace(at);
     whaleAt_ = now;
     auto events = link_.takeFight();
     if (w) {
         const bool received = !events.empty();
         for (const Fight& e : events) guestFell_ |= role_ == kHost && e.type == Fight::Fell;
-        w->combatHooks().visitLook(look_);
-        w->combatHooks().visitFight(seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, w->menuOpen() || w->hookMenuOpen(), events);
+        if (!seat_) w->combatHooks().visitLook(look_);
+        w->combatHooks().visitFight(seat_, seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, w->menuOpen() || w->hookMenuOpen(), events);
         if (role_ == kThere && (received || !events.empty())) items_.playerChanged();
         if (seen_) for (const auto& event : events) link_.post(f3net::packFight(event));
     }
@@ -273,7 +275,7 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
         actorsAt_ = now + 0.1;
         f3net::Actors frame;
         frame.place = pose_.place;
-        w->combatHooks().collectActors(at, frame);
+        w->combatHooks().collectActors(seat_, at, frame);
         link_.sendActors(frame);
     }
 }

@@ -20,9 +20,13 @@ namespace f3 {
 
 class GameWorld;
 
+class FriendTrades;
+
 class FriendItems : public VisitTrade {
 public:
     enum Side { kNobody, kHost, kGuest };
+    // Con sitio para dos invitados: cuál es este (0 o 1), y con quién comparte el mundo
+    void share(FriendTrades* all, int seat) { all_ = all, seat_ = seat; }
     // Empieza (o acaba) con alguien. Los recados de antes de este mundo ya no cuentan
     void start(Side side, const GameWorld* w);
     Side side() const { return side_; }
@@ -83,6 +87,9 @@ private:
     void asGuest(GameWorld& w, const Deal& d);
     void toPlayer(GameWorld& w, const Deal& d);
 
+    void boxTouched(uint32_t box);                // para el otro invitado, que puede tener el mismo delante
+    FriendTrades* all_ = nullptr;
+    int seat_ = 0;
     Side side_ = kNobody;
     GameWorld* world_ = nullptr;                 // el de la última vuelta (es él quien llama)
     uint32_t loads_ = 0;                         // el mundo con el que se empezó
@@ -100,6 +107,47 @@ private:
     std::vector<Deal> pending_;                  // tratos pedidos sin contestar: sus chapas y sus cosas ya están comprometidas
     bool askFirst_ = false, lookOnly_ = false;
     bool boxNews_ = false, refused_ = false, changed_ = false;
+};
+
+// Los tratos del mundo con los dos invitados: lo que pasa se le cuenta a los dos, y lo que contesta, a quien lo ha pedido. De visita solo
+// vale el primero
+class FriendTrades : public VisitTrade {
+public:
+    FriendTrades(FriendItems& first, FriendItems& second) : both_{&first, &second} {}
+    FriendItems* asking = nullptr;                // de quién es lo que se está resolviendo
+    void boxTouched(uint32_t box, const FriendItems* by) {
+        for (FriendItems* i : both_)
+            if (i != by) i->boxChanged(box);
+    }
+
+    void ask(uint32_t ref, bool box) override { both_[0]->ask(ref, box); }
+    void takeFrom(uint32_t box, uint32_t form, int n) override { both_[0]->takeFrom(box, form, n); }
+    void putIn(uint32_t box, uint32_t form, int n, float condition) override { both_[0]->putIn(box, form, n, condition); }
+    void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) override { both_[0]->drop(form, n, condition, cell, pos); }
+    void askShop(uint32_t merchant) override { both_[0]->askShop(merchant); }
+    void barter(uint32_t merchant, uint32_t form, int price, bool buying) override { both_[0]->barter(merchant, form, price, buying); }
+    bool lookOnly() const override { return both_[0]->lookOnly(); }
+    void refuse(bool leaving) override { both_[0]->refuse(leaving); }
+    void toast(bool drunk) override { both_[0]->toast(drunk); }
+    void use(const f3net::Use& u) override {
+        if (asking && u.what != f3net::Use::What::kLock) asking->use(u);
+        else for (FriendItems* i : both_) i->use(u);
+    }
+    void doorChanged(uint32_t ref, bool open) override { for (FriendItems* i : both_) i->doorChanged(ref, open); }
+    void gone(uint32_t ref) override { for (FriendItems* i : both_) i->gone(ref); }
+    void placed(uint32_t ref) override { for (FriendItems* i : both_) i->placed(ref); }
+    void boxChanged(uint32_t box) override { for (FriendItems* i : both_) i->boxChanged(box); }
+    void groupPlayed(uint32_t ref, int group) override { for (FriendItems* i : both_) i->groupPlayed(ref, group); }
+    void refShown(uint32_t ref, bool on) override { for (FriendItems* i : both_) i->refShown(ref, on); }
+    void refMoved(uint32_t ref) override { for (FriendItems* i : both_) i->refMoved(ref); }
+    void refBroken(uint32_t ref, float left) override { for (FriendItems* i : both_) i->refBroken(ref, left); }
+    void soundAt(uint32_t ref, uint32_t soun) override { for (FriendItems* i : both_) i->soundAt(ref, soun); }
+    void megatonGone() override { for (FriendItems* i : both_) i->megatonGone(); }
+    void said(const f3net::SceneNews& n) override { for (FriendItems* i : both_) i->said(n); }
+    void whale(const f3net::SceneNews& n) override { for (FriendItems* i : both_) i->whale(n); }
+
+private:
+    FriendItems* both_[2];
 };
 
 }  // namespace f3
