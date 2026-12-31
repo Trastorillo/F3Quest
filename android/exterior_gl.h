@@ -277,6 +277,7 @@ private:
         bool quadGone[4] = {false, false, false, false};
     };
     std::vector<std::pair<float, Cell*>> fxOrder_;
+    fxgl::MagicUniforms magicC_, magicS_;  // de objectProg_ y solidProg_
     fxgl::Uniforms fxu_, fxs_, fxf_[2];  // de objectProg_, solidProg_ y farProg_
     fxgl::LampUniforms lampT_, lampC_, lampS_;  // del terreno y de esos dos
     fxgl::MirrorUniforms mirrorC_, mirrorS_;

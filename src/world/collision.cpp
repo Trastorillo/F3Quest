@@ -1,6 +1,7 @@
 #include "collision.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -69,6 +70,8 @@ void CollisionWorld::build(const CellScene& scene) {
     first_.assign(scene.placements.size() + 1, 0);
     rock_.assign(scene.placements.size(), 0);
     building_.assign(scene.placements.size(), 0);
+    soft_.assign(scene.placements.size(), 0), moved_.assign(scene.placements.size(), 0);
+    sheets_.clear(), sheetGrid_.clear();
     loose_.assign(scene.placements.size(), 0);
     rocks_ = false;
     posed_.clear();
@@ -90,6 +93,34 @@ void CollisionWorld::build(const CellScene& scene) {
             stairs_.push_back({int(pi), p.m[12], p.m[13], p.m[14], p.m[4] / p.m[10], p.m[5] / p.m[10], p.m[10]});
         const NifModel& model = scene.models[size_t(p.model)];
         loose_[pi] = model.looseMass > 0;
+        soft_[pi] = model.soft;
+        for (size_t i = 0; i + 9 <= model.floor.size(); i += 9) {
+            Sheet s;
+            s.placement = int(pi);
+            float* to[3] = {s.a, s.b, s.c};
+            for (int v = 0; v < 3; ++v)
+                for (int r = 0; r < 3; ++r)
+                    to[v][r] = p.m[r] * model.floor[i + size_t(v) * 3] + p.m[4 + r] * model.floor[i + size_t(v) * 3 + 1] + p.m[8 + r] * model.floor[i + size_t(v) * 3 + 2] + p.m[12 + r];
+            for (int gx = int(std::floor(std::min({s.a[0], s.b[0], s.c[0]}) / kCell)); gx <= int(std::floor(std::max({s.a[0], s.b[0], s.c[0]}) / kCell)); ++gx)
+                for (int gy = int(std::floor(std::min({s.a[1], s.b[1], s.c[1]}) / kCell)); gy <= int(std::floor(std::max({s.a[1], s.b[1], s.c[1]}) / kCell)); ++gy)
+                    sheetGrid_[key(gx, gy)].push_back(uint32_t(sheets_.size()));
+            sheets_.push_back(s);
+        }
+        for (size_t i = 0; i + 9 <= model.walls.size(); i += 9) {  // paran a quien anda, no a los rayos
+            Tri t{};
+            t.placement = int(pi), t.shape = 0xffff, t.unseen = t.wall = true;
+            float* to[3] = {t.a, t.b, t.c};
+            for (int v = 0; v < 3; ++v)
+                for (int r = 0; r < 3; ++r)
+                    to[v][r] = p.m[r] * model.walls[i + size_t(v) * 3] + p.m[4 + r] * model.walls[i + size_t(v) * 3 + 1] + p.m[8 + r] * model.walls[i + size_t(v) * 3 + 2] + p.m[12 + r];
+            float e1[3], e2[3];
+            sub(t.b, t.a, e1), sub(t.c, t.a, e2), cross(e1, e2, t.n);
+            const float len = std::sqrt(dot(t.n, t.n));
+            if (len < 1e-4f) continue;
+            for (float& v : t.n) v /= len;
+            tris_.push_back(t);
+            toGrid(uint32_t(tris_.size() - 1), true);
+        }
         for (size_t si = 0; si < model.shapes.size(); ++si) {
             const NifShape& s = model.shapes[si];
             const bool water = s.propertyTypes.find("WaterShaderProperty") != std::string::npos;
@@ -146,6 +177,94 @@ void CollisionWorld::build(const CellScene& scene) {
     }
     first_[scene.placements.size()] = uint32_t(tris_.size());
     stamp_.assign(tris_.size(), 0);
+    plant();
+}
+
+void CollisionWorld::fit(uint32_t at) {
+    Box& x = tree_[at];
+    for (int k = 0; k < 3; ++k) x.lo[k] = 1e30f, x.hi[k] = -1e30f;
+    for (uint32_t i = 0; i < x.count; ++i) {
+        const Tri& t = tris_[order_[x.first + i]];
+        for (const float* v : {t.a, t.b, t.c})
+            for (int k = 0; k < 3; ++k) x.lo[k] = std::min(x.lo[k], v[k]), x.hi[k] = std::max(x.hi[k], v[k]);
+    }
+    if (!x.count)
+        for (uint32_t c : {at + 1, x.first})
+            for (int k = 0; k < 3; ++k) x.lo[k] = std::min(x.lo[k], tree_[c].lo[k]), x.hi[k] = std::max(x.hi[k], tree_[c].hi[k]);
+}
+
+void CollisionWorld::plant() {
+    constexpr uint32_t kLeaf = 4;
+    const uint32_t n = uint32_t(tris_.size());
+    tree_.clear(), parent_.clear(), order_.resize(n), leaf_.assign(n, 0);
+    if (!n) return;
+    tree_.reserve(n), parent_.reserve(n);
+    std::vector<std::array<float, 3>> mid(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        order_[i] = i;
+        const Tri& t = tris_[i];
+        for (int k = 0; k < 3; ++k) mid[i][size_t(k)] = std::min({t.a[k], t.b[k], t.c[k]}) + std::max({t.a[k], t.b[k], t.c[k]});
+    }
+    struct Todo { uint32_t first, count, parent; bool second; };
+    std::vector<Todo> todo{{0, n, 0, false}};
+    while (!todo.empty()) {
+        const Todo w = todo.back();
+        todo.pop_back();
+        const uint32_t at = uint32_t(tree_.size());
+        tree_.emplace_back();
+        parent_.push_back(w.parent);
+        if (w.second) tree_[w.parent].first = at;
+        if (w.count <= kLeaf) {
+            tree_[at].first = w.first, tree_[at].count = w.count;
+            for (uint32_t i = 0; i < w.count; ++i) leaf_[order_[w.first + i]] = at;
+            continue;
+        }
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        for (uint32_t i = w.first; i < w.first + w.count; ++i)
+            for (size_t k = 0; k < 3; ++k) lo[k] = std::min(lo[k], mid[order_[i]][k]), hi[k] = std::max(hi[k], mid[order_[i]][k]);
+        size_t axis = 0;
+        for (size_t k = 1; k < 3; ++k) if (hi[k] - lo[k] > hi[axis] - lo[axis]) axis = k;
+        const uint32_t half = w.count / 2;
+        std::nth_element(order_.begin() + w.first, order_.begin() + w.first + half, order_.begin() + w.first + w.count, [&](uint32_t a, uint32_t b) {
+            return mid[a][axis] != mid[b][axis] ? mid[a][axis] < mid[b][axis] : a < b;
+        });
+        todo.push_back({w.first + half, w.count - half, at, true});
+        todo.push_back({w.first, half, at, false});  // esta sale antes: queda en at + 1
+    }
+    for (uint32_t i = uint32_t(tree_.size()); i-- > 0;) fit(i);  // las de dentro van siempre detrás
+}
+
+template <typename F>
+void CollisionWorld::alongRay(const float o[3], const float dir[3], float far, F&& f) const {
+    if (tree_.empty()) return;
+    float inv[3];
+    for (int k = 0; k < 3; ++k) inv[k] = std::fabs(dir[k]) > 1e-12f ? 1 / dir[k] : (dir[k] < 0 ? -1e12f : 1e12f);
+    // A qué distancia entra en la caja (con una pizca de más, por el redondeo), o más que far si no la toca
+    const auto enter = [&](const Box& x) {
+        float in = 0, out = far;
+        for (int k = 0; k < 3; ++k) {
+            const float a = (x.lo[k] - 0.05f - o[k]) * inv[k], b = (x.hi[k] + 0.05f - o[k]) * inv[k];
+            in = std::max(in, std::min(a, b)), out = std::min(out, std::max(a, b));
+        }
+        return in <= out ? in : 1e30f;
+    };
+    struct Later { uint32_t box; float at; };
+    Later later[64];  // partiendo siempre por la mitad, 32 niveles dan para más triángulos de los que caben
+    int n = 0;
+    if (const float d = enter(tree_[0]); d <= far) later[n++] = {0, d};
+    while (n) {
+        const Later l = later[--n];
+        if (l.at > far) continue;
+        const Box& x = tree_[l.box];
+        if (x.count) {
+            for (uint32_t i = 0; i < x.count; ++i) if (f(order_[x.first + i], far)) return;
+            continue;
+        }
+        const Later a{l.box + 1, enter(tree_[l.box + 1])}, b{x.first, enter(tree_[x.first])};
+        const bool swap = a.at > b.at;  // la de más cerca, la última: sale antes
+        if ((swap ? a : b).at <= far) later[n++] = swap ? a : b;
+        if ((swap ? b : a).at <= far) later[n++] = swap ? b : a;
+    }
 }
 
 // Una pared invisible: caja, esfera o plano (una caja de media unidad de fondo ya en los datos)
@@ -242,6 +361,8 @@ void CollisionWorld::poseShapes(const CellScene& scene, int placement, const std
     }
     if (!any) return;
     changed();
+    moved_[size_t(placement)] = 1;
+    std::vector<uint32_t> touched;
     for (uint32_t i = first_[size_t(placement)]; i < first_[size_t(placement) + 1]; ++i) {
         Tri& t = tris_[i];
         if (t.shape >= moves.size() || !moves[t.shape]) continue;
@@ -255,6 +376,15 @@ void CollisionWorld::poseShapes(const CellScene& scene, int placement, const std
             for (int k = 0; k < 3; ++k) t.n[k] = q[k] / len;
         t.wall = std::fabs(t.n[2]) < 0.7f;
         toGrid(i, true);
+        touched.push_back(leaf_[i]);
+    }
+    // El árbol, desde las hojas tocadas hacia arriba: las de dentro llevan siempre un número mayor
+    std::make_heap(touched.begin(), touched.end());
+    while (!touched.empty()) {
+        const uint32_t at = touched.front();
+        while (!touched.empty() && touched.front() == at) std::pop_heap(touched.begin(), touched.end()), touched.pop_back();
+        fit(at);
+        if (at) touched.push_back(parent_[at]), std::push_heap(touched.begin(), touched.end());
     }
 }
 
@@ -323,6 +453,7 @@ void CollisionWorld::forNear(float x0, float y0, float x1, float y1, F&& f, bool
             for (uint32_t i : it->second) {
                 if (stamp_[i] == stampValue_) continue;
                 stamp_[i] = stampValue_;
+                if (soft_[size_t(tris_[i].placement)]) continue;
                 if (const uint8_t o = off_[size_t(tris_[i].placement)]; o == kOff || (o == kOpened && !opened)) continue;
                 f(tris_[i]);
             }
@@ -423,15 +554,15 @@ const char* surfaceFolder(Surface s) {
     return size_t(s) < sizeof(names) / sizeof(names[0]) ? names[size_t(s)] : "conc_solid";
 }
 
-bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, bool down, float dt, const WalkFn& walk) {
+bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, bool down, float dt, const WalkFn& walk, float lift) {
     if (!s.flying) {
-        if (!up) return false;
+        if (!up && !(lift > 0)) return false;
         s.flying = true, s.vz = 0;
     }
     if (dt <= 0) return true;
-    const float target = down ? -FlyState::kRise : up ? FlyState::kRise : vel[2];
+    const float target = down ? -FlyState::kRise : up ? FlyState::kRise : lift != 0 ? lift * FlyState::kLift : vel[2];
     s.vz += (target - s.vz) * std::min(1.0f, 5.0f * dt);
-    if (!up && !down && std::fabs(vel[2]) < 1 && std::fabs(s.vz) < 3) s.vz = 0;
+    if (!up && !down && lift == 0 && std::fabs(vel[2]) < 1 && std::fabs(s.vz) < 3) s.vz = 0;
     float vz = s.vz + CollisionWorld::kGravity * dt;  // la que quita walk, que es la de caer
     if (vz == 0) vz = 0.01f;                          // 0 es estar de pie
     const float before = pos[2];
@@ -489,6 +620,19 @@ bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, floa
 }
 
 // Empuja el cuerpo fuera de las paredes cercanas (solo en horizontal)
+bool CollisionWorld::hiddenFloor(float x, float y, float zTop, float zBottom, float& z) const {
+    const auto it = sheetGrid_.find(key(int(std::floor(x / kCell)), int(std::floor(y / kCell))));
+    if (it == sheetGrid_.end()) return false;
+    bool found = false;
+    for (const uint32_t i : it->second) {
+        const Sheet& s = sheets_[i];
+        float h;
+        if (off_[size_t(s.placement)] != kSolid || moved_[size_t(s.placement)] || !heightIn(s.a, s.b, s.c, x, y, h) || h > zTop || h < zBottom) continue;
+        zBottom = z = h, found = true;
+    }
+    return found;
+}
+
 bool CollisionWorld::supportHeight(float x, float y, float zTop, float zBottom, float& z) const {
     bool found = false;
     float best = zBottom;
@@ -669,7 +813,7 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
         for (float h : {kStepHeight + kRadius, (kStepHeight + kHeight) * 0.5f, kHeight - kRadius}) {
             const float o[3] = {from[0], from[1], from[2] + h};
             RayHit hit;
-            if (raycast(o, dir, l, hit)) wall = true, front = front || !hit.behind;
+            if (raycast(o, dir, l, hit, false, true)) wall = true, front = front || !hit.behind;
         }
         return wall;
     };
@@ -695,7 +839,7 @@ bool CollisionWorld::move(float pos[3], float dx, float dy, float& velZ, float d
     if (velZ <= 0 && (!has || ground < pos[2] - kStepHeight)) {
         const float down = wasOnGround ? kStepHeight : 2.0f - velZ * dt;
         float g;
-        if (bridge(pos, down, g) ||
+        if (bridge(pos, down, g) || hiddenFloor(pos[0], pos[1], pos[2] + 14, pos[2] - down, g) ||
             (!has && (supportHeight(pos[0], pos[1], pos[2] + kStepHeight, pos[2] - std::max(kStepHeight, down), g) ||
                       (wasOnGround && backToFloor(from, pos, g)))))
             ground = g, has = true;
@@ -787,37 +931,19 @@ void CollisionWorld::enclosing(const float p[3], std::vector<int>& out) const {
     }
 }
 
-bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks) const {
+bool CollisionWorld::raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks, bool walls) const {
     if ((rocks && !rocks_) || tris_.empty() || !(maxDist > 0)) return false;
-    // El tramo del rayo que pasa por encima de esta celda
-    float from = 0, to = maxDist;
-    for (int k = 0; k < 2; ++k) {
-        const float lo = float(lo_[k]) * kCell - o[k], hi = float(hi_[k] + 1) * kCell - o[k];
-        if (std::fabs(dir[k]) < 1e-6f) {
-            if (lo > 0 || hi < 0) return false;
-            continue;
-        }
-        const float a = lo / dir[k], b = hi / dir[k];
-        from = std::max(from, std::min(a, b));
-        to = std::min(to, std::max(a, b));
-    }
-    if (from > to) return false;
-    // Se recorre el rayo por tramos: cada tramo mira las casillas de su caja y se para en cuanto lo más cercano
-    // tocado queda dentro de lo ya recorrido
-    const float kStep = kCell * 2;
-    float best = maxDist;
     const Tri* bestTri = nullptr;
-    for (float a = from; a <= to && a < best; a += kStep) {
-        float b = std::min(a + kStep, to);
-        float x0 = o[0] + dir[0] * a, y0 = o[1] + dir[1] * a, x1 = o[0] + dir[0] * b, y1 = o[1] + dir[1] * b;
-        forNear(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1), [&](const Tri& t) {
-            float d;
-            if (!t.unseen && (!rocks || rock_[size_t(t.placement)]) && rayTri(o, dir, t.a, t.b, t.c, d) && d < best) {
-                best = d;
-                bestTri = &t;
-            }
-        });
-    }
+    float best = maxDist;
+    alongRay(o, dir, maxDist, [&](uint32_t i, float& far) {
+        const Tri& t = tris_[i];
+        float d;
+        // Dos a la misma distancia: el primero de la celda, venga por donde venga el rayo
+        if (!t.unseen && off_[size_t(t.placement)] == kSolid && (!rocks || rock_[size_t(t.placement)]) && (!(rocks || walls) || !soft_[size_t(t.placement)]) && rayTri(o, dir, t.a, t.b, t.c, d) &&
+            (d < best || (d == best && bestTri && &t < bestTri)))
+            far = best = d, bestTri = &t;
+        return false;
+    });
     if (!bestTri) return false;
     hit.t = best;
     std::memcpy(hit.n, bestTri->n, sizeof(hit.n));
@@ -953,50 +1079,16 @@ bool CollisionWorld::lineOfSight(const float a[3], const float b[3]) const {
     float l = std::sqrt(dot(d, d));
     if (l < 1e-3f) return true;
     for (float& v : d) v /= l;
-    // Lo mismo que !raycast, pero basta con que algo tape: casilla a casilla por donde pasa el rayo, y al primer choque se
-    // acaba. Era lo que más costaba de una pelea
     const float maxDist = l - 1.0f;
     if (tris_.empty() || !(maxDist > 0)) return true;
-    float from = 0, to = maxDist;
-    for (int k = 0; k < 2; ++k) {
-        const float lo = float(lo_[k]) * kCell - a[k], hi = float(hi_[k] + 1) * kCell - a[k];
-        if (std::fabs(d[k]) < 1e-6f) {
-            if (lo > 0 || hi < 0) return true;
-            continue;
-        }
-        const float p = lo / d[k], q = hi / d[k];
-        from = std::max(from, std::min(p, q));
-        to = std::min(to, std::max(p, q));
-    }
-    if (from > to) return true;
-    if (++stampValue_ == 0) {
-        std::fill(stamp_.begin(), stamp_.end(), 0);
-        stampValue_ = 1;
-    }
-    int cell[2], step[2], last[2];
-    float next[2], every[2];
-    for (int k = 0; k < 2; ++k) {
-        cell[k] = int(std::floor((a[k] + d[k] * from) / kCell));
-        last[k] = int(std::floor((a[k] + d[k] * to) / kCell));
-        step[k] = d[k] > 0 ? 1 : -1;
-        const bool still = std::fabs(d[k]) < 1e-6f;
-        every[k] = still ? 1e30f : kCell / std::fabs(d[k]);
-        next[k] = still ? 1e30f : (float(cell[k] + (d[k] > 0)) * kCell - a[k]) / d[k];
-    }
-    for (int left = std::abs(last[0] - cell[0]) + std::abs(last[1] - cell[1]) + 1; left > 0; --left) {
-        if (auto it = grid_.find(key(cell[0], cell[1])); it != grid_.end())
-            for (uint32_t i : it->second) {
-                if (stamp_[i] == stampValue_) continue;
-                stamp_[i] = stampValue_;
-                const Tri& t = tris_[i];
-                float at;
-                if (!t.unseen && off_[size_t(t.placement)] == kSolid && rayTri(a, d, t.a, t.b, t.c, at) && at < maxDist) return false;
-            }
-        const int k = next[0] < next[1] ? 0 : 1;
-        cell[k] += step[k];
-        next[k] += every[k];
-    }
-    return true;
+    bool clear = true;  // lo mismo que !raycast, pero basta con que algo tape
+    alongRay(a, d, maxDist, [&](uint32_t i, float&) {
+        const Tri& t = tris_[i];
+        float at;
+        if (!t.unseen && off_[size_t(t.placement)] == kSolid && rayTri(a, d, t.a, t.b, t.c, at) && at < maxDist) clear = false;
+        return !clear;
+    });
+    return clear;
 }
 
 void CollisionWorld::updateActor(int placement, const float pos[3]) {

@@ -375,6 +375,13 @@ std::string modelPathOf(const EsmFile& esm, const Record& base, std::vector<SubR
 
 }  // namespace
 
+bool barrierModel(const std::string& key) {
+    if (key.rfind("meshes\\dlcanch\\", 0)) return false;
+    for (const char* w : {"\\dlcanchfxboundwall", "\\bunkers\\bridges\\", "\\dlcanchbnkrazorwall", "\\clutter\\pipeline\\", "\\refinery\\pipes\\"})
+        if (key.find(w) != std::string::npos) return true;
+    return false;
+}
+
 bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cellEditorId, CellScene& out,
                std::string* error) {
     out = {};
@@ -831,6 +838,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             }
             if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
             nif.looseMass = nifLooseMass(bytes.data(), bytes.size());
+            nifFooting(bytes.data(), bytes.size(), nif, barrierModel(key));
             mi = addModel(std::move(nif), key);
             modelIndex[key] = mi;
             if (!weapon) {

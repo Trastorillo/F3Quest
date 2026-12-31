@@ -611,7 +611,7 @@ const std::vector<CombatVr::HeldThing>& CombatVr::heldThings() {
         const f3::HeldWeapon& h = d->held[i];
         const GpuModel* g = d->model(h.model);
         if (!g) continue;
-        HeldThing t{h.scene, h.m, &g->shapes, &g->textures, g, i, {0, 0, 0}, 0};
+        HeldThing t{h.scene, h.m, &g->shapes, &g->textures, g, i, {0, 0, 0}, 0, h.owner};
         const float scale = std::sqrt(h.m[0] * h.m[0] + h.m[1] * h.m[1] + h.m[2] * h.m[2]);
         for (int k = 0; k < 3; ++k) t.center[k] = h.m[k] * g->center[0] + h.m[4 + k] * g->center[1] + h.m[8 + k] * g->center[2] + h.m[12 + k];
         t.radius = g->radius * scale;

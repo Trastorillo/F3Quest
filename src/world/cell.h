@@ -211,6 +211,10 @@ const WaterKind& waterKind(const EsmFile& esm, uint32_t watr);
 // Devuelve false (y no toca pos) si ya hay suelo debajo o no encuentra ninguno.
 bool findLanding(const CollisionWorld& cw, float pos[3], const float forward[2]);
 
+// Vallas y tubos de Anchorage que el original cierra y se pintan con huecos: los muros de energía del borde de la simulación, los puentes,
+// las alambradas y los oleoductos. key: la ruta del modelo
+bool barrierModel(const std::string& key);
+
 bool buildCell(const EsmFile& esm, const GameData& data, const std::string& cellEditorId, CellScene& out,
                std::string* error = nullptr);
 

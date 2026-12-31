@@ -15,8 +15,8 @@
 namespace {
 
 constexpr int kW = f3::MenuDoc::kW, kH = f3::MenuDoc::kH;
-enum Item { kContinue, kNew, kLoad, kImport, kSettings, kCredits, kQuit, kItems };
-constexpr const char* kLabels[kItems] = {"Continue", "New", "Load", "Import", "Settings", "Credits", "Quit"};
+enum Item { kContinue, kNew, kLoad, kImport, kExport, kSettings, kCredits, kQuit, kItems };
+constexpr const char* kLabels[kItems] = {"Continue", "New", "Load", "Import", "Export", "Settings", "Credits", "Quit"};
 constexpr double kLogoSeconds = 3, kSlideSeconds = 10;
 
 double nowSeconds() {
@@ -154,7 +154,7 @@ void TitleMenuVr::setList(std::vector<std::pair<std::string, std::string>> saves
 std::vector<int> TitleMenuVr::mainItems() const {
     std::vector<int> out;
     for (int i = 0; i < kItems; ++i) {
-        if ((i == kContinue || i == kLoad) && saves_.empty()) continue;
+        if ((i == kContinue || i == kLoad || i == kExport) && saves_.empty()) continue;
         if (i == kCredits && credits_.empty()) continue;
         out.push_back(i);
     }
@@ -336,6 +336,7 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         break;
     case kNew: choice_ = Choice::kNew; break;
     case kImport: choice_ = Choice::kImport; break;
+    case kExport: choice_ = Choice::kExport; break;
     case kLoad:
         page_ = Page::kLoad;
         sel_ = first_ = 0;

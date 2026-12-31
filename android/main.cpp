@@ -322,11 +322,11 @@ void main() {
     vec4 c = uHasTex == 1 ? texture(uTex, vUv) : vec4(1.0);
     c *= uSurface >= 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol;  // color de vértice (blanco si no tiene)
     c.a *= uMatAlpha * vFall;
-    if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
+    if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop) || magicHole()) discard;
     if (uUnlit == 1) {         // brillos, conos de luz, pantallas: sin iluminación
         c.rgb *= uFxColor;
         if (uSurface >= 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1 || uSurface == 2);
-        oColor = vec4(fogged(c.rgb), c.a);
+        oColor = vec4(fogged(magicOver(c.rgb)), c.a);
         return;
     }
     if (uHasTex == 0) c.rgb *= 0.6;
@@ -340,7 +340,7 @@ void main() {
 #ifdef RELIEF
     if (uHasRelief == 1) c.rgb = rDetail * c.rgb, c.rgb = addShine(c.rgb, min(shineSum() * uExposureG, vec3(1.0)) + mirrored(lit));
 #endif
-    oColor = vec4(fogged(c.rgb), c.a);
+    oColor = vec4(fogged(magicOver(c.rgb)), c.a);
 })";
 
 // Factores de mezcla de NiAlphaProperty -> GL
@@ -690,6 +690,7 @@ struct App {
     fxgl::Particles particles;
     SoftGl soft;     // sombras del suelo y resplandores del modo Quality (soft_gl.h)
     BurstGl bursts;  // fogonazos, impactos, sangre y explosiones (burst_gl.h)
+    fxgl::MagicUniforms magicUniforms;
     fxgl::Uniforms fxUniforms;
     f3::RegionLight regionLight;
     double fxTime = 0;
@@ -769,6 +770,7 @@ struct App {
     } friendModel;
     std::vector<uint8_t> hero;                    // el personaje del online, tal como está guardado
     std::future<void> heroWrite;
+    bool exporting = false;                       // copiando las partidas a Download (VrActivity.exportSaves)
     std::future<f3::PcImport> pcImport;           // las partidas de PC elegidas en la pantalla 2D
     bool pcAsked = false;
     f3::HelpSignal help;                          // balizas de ayuda, en la partida
@@ -1138,6 +1140,19 @@ void listSavesInTitle(App& app, bool first) {
     first ? app.title.open(std::move(saves), std::move(details)) : app.title.setList(std::move(saves), std::move(details));
 }
 
+// Export: las partidas, copiadas por la parte Java en Download/F3Quest, donde se ven con el cable
+void updateExport(App& app) {
+    if (!app.exporting) return;
+    const std::string r = javaString(app, "exported");  // copiadas, que ya estaban, que han fallado
+    int done = 0, had = 0, bad = 0;
+    if (std::sscanf(r.c_str(), "%d %d %d", &done, &had, &bad) != 3) return;
+    app.exporting = false;
+    LOGI("partidas a Download: %d copiadas, %d ya estaban, %d han fallado", done, had, bad);
+    if (done || had) app.title.tell(done == 1 ? "1 save copied to Download/F3Quest." : done ? std::to_string(done) + " saves copied to Download/F3Quest." : "Your saves are already in Download/F3Quest.",
+                                    bad ? std::to_string(bad) + " could not be copied." : "Connect the headset to a PC to take them. Import brings them back.");
+    else app.title.tell("Nothing was exported.", "The saves could not be copied to Download.");
+}
+
 // Las partidas de PC que ha dejado elegidas la pantalla 2D: a la lista, en otro hilo, en cuanto está el ESM
 void updateImport(App& app) {
     if (!app.pcAsked) {
@@ -1151,8 +1166,8 @@ void updateImport(App& app) {
     const f3::PcImport r = app.pcImport.get();
     LOGI("partidas de PC: %d a la lista, %d no se pueden traer %s", r.done, r.failed, r.errors.c_str());
     if (r.done) app.game.savesChanged(), listSavesInTitle(app, false);
-    const std::string bad = r.failed == 1 ? "1 file is not a Fallout 3 PC save that can be used here." : std::to_string(r.failed) + " files are not Fallout 3 PC saves that can be used here.";
-    if (r.done) app.title.tell(r.done == 1 ? "1 PC save imported." : std::to_string(r.done) + " PC saves imported.", r.failed ? bad : "You will find it under Continue and Load.");
+    const std::string bad = r.failed == 1 ? "1 file is not a Fallout 3 save that can be used here." : std::to_string(r.failed) + " files are not Fallout 3 saves that can be used here.";
+    if (r.done) app.title.tell(r.done == 1 ? "1 save imported." : std::to_string(r.done) + " saves imported.", r.failed ? bad : "You will find it under Continue and Load.");
     else app.title.tell("Nothing was imported.", bad);
 }
 
@@ -1185,6 +1200,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         }
     }
     if (!app.title.inGame() && app.esm) updateImport(app);
+    if (!app.title.inGame()) updateExport(app);
     if (!app.title.inGame() && !app.updateTold && steadySeconds() >= app.updateAsk) {
         app.updateAsk = steadySeconds() + 0.5;
         if (const std::string v = javaString(app, "newVersion"); !v.empty()) app.title.offerUpdate(v), app.updateTold = true;
@@ -1213,6 +1229,7 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
         break;
     }
     case TitleMenuVr::Choice::kImport: javaBool(app, "openImport"); return;
+    case TitleMenuVr::Choice::kExport: app.exporting = javaBool(app, "exportSaves"); return;
     case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
     case TitleMenuVr::Choice::kUpdate: javaBool(app, "openUpdate"); return;
     case TitleMenuVr::Choice::kReport: openReport(app); return;
@@ -1975,7 +1992,9 @@ bool initXr(App& app) {
     }
 
     // Shaders
-    for (bool effects : {true, false}) {
+    for (int level : {2, 1, 0}) {
+        const bool effects = level > 0;
+        fxgl::magic = level == 2;
         app.program = glCreateProgram();
         const GLuint v = compile(GL_VERTEX_SHADER, f3x::Stereo::get().vs(fxgl::expand(kVs, effects)).c_str());
         const GLuint f = compile(GL_FRAGMENT_SHADER, fxgl::expand(kFs, effects).c_str());
@@ -1989,7 +2008,7 @@ bool initXr(App& app) {
         if (ok) break;
         char log[1024] = "";
         glGetProgramInfoLog(app.program, sizeof(log), nullptr, log);
-        LOGE("programa de interiores%s: %s", effects ? " con efectos (se sigue sin ellos)" : "", log);
+        LOGE("programa de interiores%s: %s", level == 2 ? " con todo (se sigue sin los efectos sobre personajes)" : effects ? " con efectos (se sigue sin ellos)" : "", log);
         if (effects) glDeleteProgram(app.program);
     }
     app.uMvp = glGetUniformLocation(app.program, "uMvp");
@@ -2039,7 +2058,7 @@ bool initXr(App& app) {
     app.game.initGl();
     app.title.initGl();
     app.loading.initGl();
-    app.fxUniforms.find(app.program);
+    app.fxUniforms.find(app.program), app.magicUniforms.find(app.program);
     if (!app.particles.init()) LOGE("efectos: se sigue sin partículas");
     app.indoorWater.init();
     app.combat.initGl();
@@ -2329,6 +2348,7 @@ void updateHandHints(App& app, const float elbow[2][3], const float wrist[2][3],
         in.armed = app.weaponShown, in.crouched = app.clicks.crouched;
         in.weapon = app.character && app.character->playerWeapon() != 0;
         in.combat = c->isInCombat(f3::CharacterSystem::kPlayerRef) || c->isCombatTarget(f3::CharacterSystem::kPlayerRef);
+        in.canFly = app.jetpack || app.options.rescueFlight;
         in.dry = in.armed && c->clip() == 0 && c->reserve() > 0;
         for (int h = 0; h < 2; ++h) in.valid[h] = hands.valid(h) && app.rawHand[h].valid;
         in.out = hands.out();
@@ -2544,9 +2564,10 @@ bool flyMove(App& app, float body[3], float dx, float dy, float dt) {
         vel[0] *= c, vel[1] *= c, vel[2] = speed * std::sin(app.headPitch);
     }
     const bool outside = app.exterior.active(), free = !menuInFront(app) && !app.game.movementLocked();
+    const float lift = free && HandInput::get().on() ? HandInput::get().out().lift : 0;
     if (!f3::flyStep(app.fly, body, vel, free && app.jumpHeld, free && app.descending, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
             return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
-        })) return false;
+        }, lift)) return false;
     app.velZ = 0;
     app.swim.swimming = app.swim.wading = app.swim.underwater = false;
     app.onGround = !app.fly.flying;
@@ -2831,6 +2852,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.map = pip && (app.pip.character->menus().mapShown() || app.pip.character->menus().questsShown());
         f.still = app.game.movementLocked();
         f.armed = app.weaponShown, f.crouched = app.clicks.crouched;
+        f.canFly = app.jetpack || app.options.rescueFlight, f.flying = app.fly.flying;
         for (int h = 0; h < 2; ++h) f.busy[h] = app.loose.held(h ? 0 : 1) != 0 || app.hands.stimHand() == h || (app.systemsUp && app.combat.combat()->grabbingBody() && app.dragHand == h);
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
         if (HandInput::get().update(app.session, f)) haptic(app, 0.3f, 60);
@@ -3812,6 +3834,7 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
             lightsNear(app, t.scene ? t.scene : light, t.center, t.radius, t.radius);
             app.lampUniforms.at(t.center, t.radius);
             app.spotUniforms.at(t.center, t.radius);
+            app.magicUniforms.set(t.owner);
             const auto turns = glassTurns(*t.shapes, model.m, eye);
             for (size_t turn = 0; turn < t.shapes->size(); ++turn) {
                 const GpuShape& g = (*t.shapes)[pass == 1 && !turns.empty() ? turns[turn] : turn];
@@ -3837,6 +3860,7 @@ void drawHeld(App& app, const Mat4& vp, const float eye[3]) {
             }
         }
     }
+    app.magicUniforms.none();
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
@@ -5043,6 +5067,12 @@ void connectGame(App& app) {
     app.game.onRoomToWalk = [&app](const float pos[3]) {
         return app.exterior.active() || !app.ready || !app.loaded || app.loaded->collision.roomToWalk(pos);
     };
+    app.game.onMagicShader = [&app](uint32_t ref, uint32_t shader, bool on, float seconds) {
+        fxgl::Magic& m = fxgl::Magic::get();
+        m.data = app.gameData;
+        if (on) m.playing.play(*app.esm, ref, shader, seconds);
+        else m.playing.stop(ref, shader);
+    };
     app.game.onRestGroup = [&app](uint32_t base) { return app.gameData ? f3::modelRestGroup(*app.esm, *app.gameData, base) : -1; };
     app.game.onFurnitureMarks = [&app](uint32_t base, std::vector<f3::FurnitureMarker>& out) {
         return app.gameData && f3::furnitureMarks(*app.esm, *app.gameData, base, out);
@@ -5415,6 +5445,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
                 glUniform3fv(app.uLightColor, nl, lcol);
                 glUniform1fv(app.uLightRadius, nl, lrad);
             }
+            app.magicUniforms.set(p.refId);
             const float lampReach = p.radius > 0 ? p.radius : 1e5f;  // sin medida, por si acaso
             app.lampUniforms.at(p.center, lampReach);
             app.spotUniforms.at(p.center, lampReach);
@@ -5476,7 +5507,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
         }
     }
     glUniform1f(app.uAlphaTop, 0);
-    app.fxUniforms.reset();  // el cuerpo y las armas usan el mismo programa
+    app.fxUniforms.reset(), app.magicUniforms.none();  // el cuerpo y las armas usan el mismo programa
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glBindVertexArray(0);
@@ -5551,6 +5582,7 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     for (int k = 0; k < 3; ++k) v.fwd[k] = -r[k * 3 + 2];
     v.dt = std::clamp(dt, 0.0f, 0.1f);
     v.time = app.fxTime += double(v.dt);
+    fxgl::Magic::get().playing.update(v.dt);
     if (app.exterior.active()) std::memcpy(v.wind, app.exterior.sky().state().wind, sizeof(v.wind));
     app.fxFrame.begin(v);
     const f3::GameWorld* w = app.game.world();
@@ -5671,6 +5703,8 @@ void renderFrame(App& app) {
     auto cpuStart = std::chrono::steady_clock::now();
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     xrBeginFrame(app.session, &bi);
+    // Si la gráfica va atrasada, las gafas paran aquí: es esperarla, no cosa de la partida
+    const double begun = msSince(cpuStart);
 
     const bool onBullet = app.systemsUp && app.combat.combat()->bulletView().on;
     app.textDepth.begin(onBullet ? app.combat.combat()->bulletView().pos : app.eyeWorld);
@@ -5851,7 +5885,7 @@ void renderFrame(App& app) {
     bool render = fs.shouldRender && nViews == 2 &&
                   (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
     App::SessionPerf& parts = app.sessionPerf;
-    parts.simMs += msSince(cpuStart);
+    parts.simMs += msSince(cpuStart) - begun, parts.waitMs += begun, parts.maxWaitMs = std::max(parts.maxWaitMs, begun);
     const auto poseStart = std::chrono::steady_clock::now();
     if (render) {
         const Mat4 w2s = worldToStage(app);

@@ -11,7 +11,7 @@
 
 namespace f3 {
 
-enum class HandHint { kWalk, kTurn, kUse, kGrab, kDraw, kFire, kHolster, kReload, kVats, kPunch, kCrouch, kStand, kPip, kLight, kPause, kPick, kBack, kCount };
+enum class HandHint { kWalk, kTurn, kUse, kGrab, kDraw, kFire, kHolster, kReload, kVats, kPunch, kCrouch, kStand, kPip, kLight, kPause, kPick, kBack, kFly, kCount };
 struct HandHintInfo {
     const char* name;   // en los ajustes y en la pista
     const char* brief;  // en los ajustes: cabe en el sitio de los valores
@@ -26,6 +26,7 @@ struct HandHintsInput {
     bool on = false;       // jugando con las manos y sin nada que lo tape
     bool menu = false, pip = false, armed = false, crouched = false, combat = false;
     bool weapon = false;   // lleva un arma equipada, en la mano o guardada
+    bool canFly = false;   // con el modo de volar puesto
     bool dry = false;      // el cargador vacío y con qué llenarlo
     bool valid[2] = {false, false};
     HandGesturesOutput out;

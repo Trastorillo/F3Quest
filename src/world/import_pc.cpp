@@ -72,7 +72,9 @@ PcImport importPcSaves(const EsmFile& esm, const std::string& folder, const Save
             bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         }
         std::string err;
-        const std::vector<uint8_t> save = packPcSave(esm, bytes, &err, now - (files.size() - 1 - i));
+        // Una partida de aquí, sacada con Export: vuelve tal cual, que lo dice su cabecera y no el nombre del fichero
+        SaveHeader mine;
+        const std::vector<uint8_t> save = readSaveHeader(bytes, mine) ? bytes : packPcSave(esm, bytes, &err, now - (files.size() - 1 - i));
         if (!save.empty() && store.write(store.newName(), save, &err)) ++out.done;
         else ++out.failed, out.errors += files[i].filename().string() + ": " + err + "; ";
         std::error_code e;

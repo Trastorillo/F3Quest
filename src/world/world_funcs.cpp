@@ -447,6 +447,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"StopLook", DO(if (k.w.looking_.erase(k.t)) k.w.log("  " + k.w.name(k.t) + " deja de mirar"))},
         {"KillQuestUpdates", DO(k.w.killUpdatesAt_ = k.w.time_)},
         {"SetLastExtDoorActivated", DO(k.w.lastExtDoor_ = k.form(0) ? k.form(0) : k.t)},
+        {"PlayMagicShaderVisuals", DO(if (k.t && k.form(0)) k.w.view_.magicShader(k.t, k.form(0), true, float(k.num(1))))},
+        {"StopMagicShaderVisuals", DO(if (k.t && k.form(0)) k.w.view_.magicShader(k.t, k.form(0), false, 0))},
         {"SetNoActivationSound", DO(k.w.noActivationSound_.insert(k.t))},
         {"ClearNoActivationSound", DO(k.w.noActivationSound_.erase(k.t))},
         {"SetLocationSpecificLoadScreensOnly", DO(k.w.placeScreensOnly_ = k.num(0) != 0)},  // load_screens.h
@@ -454,7 +456,6 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         // ---- sin efecto aquí (logros, efectos que no se pintan, uso mínimo de la IA): se conocen y dan 0
         {"AddAchievement", NOOP},
         {"AutoDisplayObjectives", NOOP},
-        {"PlayMagicShaderVisuals", NOOP}, {"StopMagicShaderVisuals", NOOP},
         {"SetMinimalUse", NOOP},
         {"ShowTutorialMenu", NOOP},
     };

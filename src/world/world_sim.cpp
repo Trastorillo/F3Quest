@@ -112,7 +112,7 @@ void GameWorld::indexActors() {
         if (it != packsOf.end()) return it->second;
         std::vector<uint32_t> v;
         uint32_t base = first;
-        for (int depth = 0; base && depth < 4; ++depth) {
+        for (int depth = 0; base && depth < 16; ++depth) {
             const Record* b = esm_.byFormId(base);
             if (!b || !esm_.subRecords(*b, subs, scratch)) break;
             uint32_t tpl = 0;

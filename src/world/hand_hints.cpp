@@ -26,6 +26,7 @@ const HandHintInfo& handHint(HandHint h) {
         {"Pause", "Left palm pinch", "Palm to face and pinch", "Turn your left palm towards your face and pinch.", 0},
         {"Menus", "Right laser", "Point and pinch", "Point with your right hand and pinch to choose. Pinch and drag to scroll. Up close, just touch it.", 1},
         {"Back", "Left pinch", "Pinch to go back", "In a menu, pinch once with your left hand to go back.", 0},
+        {"Fly", "Right hand flat", "Palm down, raise hand", "With Fly on, open your right hand, palm down. Raise it to go up, lower it to go down; further is faster.", 1},
     };
     return k[std::clamp(int(h), 0, int(HandHint::kCount) - 1)];
 }
@@ -58,6 +59,7 @@ HandHint HandHints::want(int hand, const HandHintsInput& in) const {
     const bool calm = calm_ > 6;
     if (hand) {
         if (in.combat) return pick({in.armed ? HandHint::kFire : in.weapon ? HandHint::kDraw : HandHint::kPunch});
+        if (in.canFly && !knows(HandHint::kFly) && rest_[int(HandHint::kFly)] <= 0) return HandHint::kFly;
         return calm ? pick({HandHint::kTurn, in.armed ? HandHint::kHolster : in.weapon ? HandHint::kDraw : no}) : no;
     }
     if (in.dry && in.armed && !knows(HandHint::kReload)) return pick({HandHint::kReload});
@@ -84,6 +86,7 @@ bool HandHints::update(const HandHintsInput& in) {
             if (o.vats && !was_.vats) did(HandHint::kVats);
             if (o.crouch && !was_.crouch) did(HandHint::kCrouch);
             if (o.jump && !was_.jump) did(HandHint::kStand);
+            if (o.lift != 0) did(HandHint::kFly, dt);
             if (o.pause && !was_.pause) did(HandHint::kPause);
             if (o.grab[1] && !in.armed && in.combat) did(HandHint::kPunch, dt / 2);
         } else {
@@ -189,6 +192,10 @@ Drawing drawing(HandHint h) {
         arrow(d, 50, down ? 92.0f : 8.0f, 0, s, 12), d.push_back({50, down ? 58.0f : 42.0f, 50, down ? 90.0f : 10.0f, 3.8f});
         break;
     }
+    case HandHint::kFly:
+        d.push_back({94, 50, 76, 50, 9}), d.push_back({72, 50, 52, 50, 10}), d.push_back({48, 50, 8, 50, 6}), d.push_back({62, 57, 42, 62, 5.4f});
+        arrow(d, 50, 6, 0, -1, 11), d.push_back({50, 8, 50, 34, 3.6f}), arrow(d, 50, 96, 0, 1, 11), d.push_back({50, 74, 50, 94, 3.6f});
+        break;
     case HandHint::kPip:
     case HandHint::kLight:
         d.push_back({8, 74, 62, 60, 13}), d.push_back({74, 54, 82, 52, 14}), d.push_back({80, 42, 92, 44, 5.4f});

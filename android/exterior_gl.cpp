@@ -310,7 +310,7 @@ void main() {
     c *= (uSurface >= 1 ? vec4(pow(vCol.rgb, vec3(2.2)), vCol.a) : vCol) * uTint;
     c.a *= uMatAlpha * vFall;
 //CUT
-    if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop)) discard;
+    if (c.a < uAlphaRef || (uAlphaTop > 0.0 && c.a >= uAlphaTop) || magicHole()) discard;
 //END
     if (uUnlit == 1) c.rgb *= uFxColor;
     if (uSurface >= 1) c.a = fxAlpha(c.a, c.rgb, uAdditive == 1 || uSurface == 2);
@@ -332,6 +332,7 @@ void main() {
 #endif
         rgb = c.rgb * (withLamp(lit, -1.0, more) + emissive);
     }
+    rgb = magicOver(rgb);
     highp float f = uFog.y > uFog.x ? 1.0 - pow(clamp((uFog.y - vDist) / (uFog.y - uFog.x), 0.0, 1.0), uFog.z) : 0.0;
     rgb = uAdditive == 1 ? rgb * (1.0 - f) : mix(rgb, uAdditive == 2 ? vec3(1.0) : uFogColor, f);
     if (uAdditive != 2) rgb = grade(rgb, uAdditive == 1 ? 0.0 : 1.0);
@@ -693,6 +694,12 @@ bool ExteriorView::init() {
     for (size_t at; (at = ofs.find("HOLE_SIDE")) != std::string::npos;) ofs.replace(at, 9, std::to_string(kHoleSide));
     bool linked = false;
     objectProg_ = link(fxgl::expand(kObjectVs), fxgl::expand(ofs.c_str()).c_str(), &linked);
+    if (!linked && fxgl::magic) {
+        XLOGE("exteriores: los objetos se pintan sin los efectos sobre personajes");
+        fxgl::magic = false;
+        glDeleteProgram(objectProg_);
+        objectProg_ = link(fxgl::expand(kObjectVs), fxgl::expand(ofs.c_str()).c_str(), &linked);
+    }
     if (!linked) {
         XLOGE("exteriores: los objetos se pintan sin efectos");
         glDeleteProgram(objectProg_);
@@ -798,6 +805,7 @@ bool ExteriorView::init() {
     }
     fxu_.find(objectProg_);
     fxs_.find(solidProg_);
+    magicC_.find(objectProg_), magicS_.find(solidProg_);
     for (int i = 0; i < 2; ++i)
         if (farProg_[i]) fxf_[i].find(farProg_[i]);
     lampT_.find(terrainProg_);
@@ -1973,6 +1981,11 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     SpaceWarp& warp = SpaceWarp::get();
     struct { const f3::CellScene* scene = nullptr; size_t placement = 0; const float* was = nullptr; } track;
     enum Pass { kSolid, kCut, kLod, kCore, kEdge, kBlend };  // como drawScene (main.cpp): el pelo, núcleo y bordes
+    bool holes = false;  // lo que se pinta ahora se está deshaciendo: hasta lo que tapa entero va con lo recortado
+    const auto melting = [](const Blended& b) {
+        f3::MagicLook look;
+        return b.cell->data->kind == f3::ExteriorKind::Objects && fxgl::Magic::get().look(b.cell->data->scene.placements[b.placement].refId, look) && look.hole < 1;
+    };
     auto drawShapes = [&](const Model& m, Pass pass, const float* placeM = nullptr,
                           const std::vector<f3::NifXform>* deltas = nullptr,
                           const std::vector<std::vector<float>>* pals = nullptr,
@@ -1991,7 +2004,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
         for (size_t turn = 0; turn < m.shapes.size(); ++turn) {
             const Shape& g = m.shapes[sorts ? turns[turn].second : turn];
             const bool hairPass = pass == kCore || pass == kEdge;
-            if (g.hair ? !hairPass : g.blend ? pass != kBlend : pass != kLod && pass != (g.solid() ? kSolid : kCut)) continue;
+            if (g.hair ? !hairPass : g.blend ? pass != kBlend : pass != kLod && pass != (g.solid() && !holes ? kSolid : kCut)) continue;
             const f3::FxShapeState* st = states && g.shape >= 0 && size_t(g.shape) < states->size() ? &(*states)[size_t(g.shape)] : nullptr;
             if (st && st->hidden) continue;
             fx->set(g.fx, st);
@@ -2123,6 +2136,12 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             if (kind == f3::ExteriorKind::Objects && !spots_.empty()) lamps.at(bp.center, bp.radius);
             else lamps.none();
         }
+        holes = false;
+        if (!distant) {
+            holes = melting(b);
+            if (holes && pass == kSolid) return;
+            (ou == &os_ ? magicS_ : magicC_).set(kind == f3::ExteriorKind::Objects ? bp.refId : 0);
+        }
         track.scene = nullptr;
         // Los objetos quietos de lejos ni se miran: si algo se mueve allí, no se nota
         if (warp.recording() && kind == f3::ExteriorKind::Objects && (pass == kSolid || pass == kCut || pass == kCore) &&
@@ -2137,7 +2156,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     // Los que van con el programa sencillo, al final, y en su mismo orden
     const auto plainFrom = std::stable_partition(near_.begin(), near_.end(), [&](const Blended& b) {
         const f3::Placement& p = b.cell->data->scene.placements[b.placement];
-        return !plain(b.dist2, spots_, p.center, p.radius);
+        f3::MagicLook look;
+        return !plain(b.dist2, spots_, p.center, p.radius) || fxgl::Magic::get().look(p.refId, look);
     });
     start(true, false);
     for (auto b = near_.begin(); b != plainFrom; ++b)
@@ -2149,7 +2169,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     drawTerrain();
     start(false, false);
     for (auto b = near_.begin(); b != plainFrom; ++b)
-        if (b->model->hasCut) drawOne(*b, kCut);
+        if (b->model->hasCut || melting(*b)) drawOne(*b, kCut);
     if (farTerrain_) start(false, true);
     for (auto b = plainFrom; b != near_.end(); ++b)
         if (b->model->hasCut) drawOne(*b, kCut);
@@ -2168,7 +2188,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     drawWater(vp, eye, fr);  // antes que los demás transparentes, que casi siempre están por encima del agua
     forget();
     for (const Blended& b : blended_) drawOne(b, kBlend);
-    fxu_.reset();
+    fxu_.reset(), magicC_.none();
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);

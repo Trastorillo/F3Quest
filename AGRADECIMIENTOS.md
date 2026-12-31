@@ -30,6 +30,12 @@ F3Quest no existiría sin el trabajo de estos proyectos.
 
 - Los diseñadores de las figuras de origami: Jacky Chan (bulldog), Roman Diaz (zorro, gorrión, vaca, calavera de vaca, caballito de mar y unicornio), Han Ji Woo (arpía), Gen Hagiwara (violín), Eric Joisel (ratón), Shun Kato (barco), Kyohei Katsuta (boda de zorros, novia, novio y panda rojo), Ronald Koh (conejo), Robert Lang (búho, cuco y reloj de cuco), Meng Weining (dragón), Chuya Miyamoto (la Muerte), Wonseon Seo (pez mariposa y ballena) y Hojyo Takashi (buda y violinista). Falta por identificar al del grifo: si lo sabes, cuéntalo en *Issues*. Plegado y escaneos de [Trastorillo](https://sketchfab.com/trastorillo), con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+## Quienes ayudan
+
+- **MeWhenINameMyself**, por su ayuda y sus ánimos.
+- **Fran Medina**, por los ánimos y las imágenes de los iconos.
+- **ItzJustGhostie**, por su ayuda probando el juego.
+
 ## Bibliotecas incluidas
 
 - [OpenXR SDK](https://github.com/KhronosGroup/OpenXR-SDK) de Khronos Group: el cargador de OpenXR (Apache 2.0).

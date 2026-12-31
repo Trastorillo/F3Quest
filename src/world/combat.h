@@ -54,6 +54,7 @@ struct HeldWeapon {
     const CellScene* scene = nullptr;
     std::string model;         // MODL del arma ("Weapons\1HandPistol\10mmPistol.NIF")
     float m[16];               // modelo -> mundo (columnas, como Placement::m)
+    uint32_t owner = 0;        // quién la lleva (0: va suelta)
 };
 
 // Lee el modelo de un HeldWeapon (ruta normalizada, "meshes\\...") como lo pintan las gafas y f3info. Con "#mochila"

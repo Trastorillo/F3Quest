@@ -68,6 +68,7 @@ public:
     std::function<bool(const float pos[3])> onRoomToWalk;
     std::function<bool(uint32_t base, std::vector<f3::FurnitureMarker>& out)> onFurnitureMarks;
     std::function<int(uint32_t base)> onRestGroup;  // el grupo que su modelo lleva puesto (f3::modelRestGroup)
+    std::function<void(uint32_t ref, uint32_t efsh, bool on, float seconds)> onMagicShader;
     std::function<void(uint32_t imad, bool on)> onImageEffect;
     // Vídeo de Data\\Video: true si empieza (done al acabar)
     std::function<bool(const std::string& file, std::function<void()> done)> onPlayVideo;    // fundidos (ApplyImageSpaceModifier)

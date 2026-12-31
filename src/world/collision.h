@@ -43,13 +43,13 @@ bool swimStep(SwimState& s, float pos[3], const float vel[3], float waterZ, floa
               const GroundFn& ground);
 
 // Vuelo de emergencia y Port Dev. B sube, A baja en el aire; al soltarlo se queda en el aire. vel: lo pedido, en unidades por segundo; hacia
-// abajo o arriba, si se mira hacia allí andando. Choca como andando, y al tocar el suelo se acaba. false: no vuela, y pos no se toca
+// abajo o arriba, si se mira hacia allí andando. lift: con la mano, sin botones, de -1 (bajar) a 1, y va más deprisa. Choca como andando, y al tocar el suelo se acaba. false: no vuela, y pos no se toca
 struct FlyState {
-    static constexpr float kRise = 240;
+    static constexpr float kRise = 240, kLift = 700;
     bool flying = false;
     float vz = 0;
 };
-bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, bool down, float dt, const WalkFn& walk);
+bool flyStep(FlyState& s, float pos[3], const float vel[3], bool up, bool down, float dt, const WalkFn& walk, float lift = 0);
 
 // Triángulo del escenario que choca (mundo)
 struct CollisionTri {
@@ -116,6 +116,9 @@ public:
     // zBottom y zTop de lo empinado que haya justo debajo y del suelo a menos de kRadius. false: vacío de verdad.
     bool supportHeight(float x, float y, float zTop, float zBottom, float& z) const;
 
+    // Suelo que en el original aguanta y que no se pinta (NifModel::floor), para no caer donde no se ve nada debajo de los pies
+    bool hiddenFloor(float x, float y, float zTop, float zBottom, float& z) const;
+
     // Material de lo que se pisa en (x, y) (lo más alto entre zBottom y zTop). false si no hay nada.
     bool groundSurface(float x, float y, float zTop, float zBottom, Surface& s) const;
 
@@ -151,8 +154,8 @@ public:
         int placement = -1;          // colocación tocada
     };
     // Rayo (dir unitario) contra la geometría que choca: el primer impacto a menos de maxDist
-    // rocks: solo las rocas
-    bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks = false) const;
+    // rocks: solo las rocas. walls: solo lo que frena al que anda (NifModel::soft)
+    bool raycast(const float o[3], const float dir[3], float maxDist, RayHit& hit, bool rocks = false, bool walls = false) const;
     // Rayo contra los cilindros de los personajes (sin contar ignorePlacement): el más cercano
     bool raycastActors(const float o[3], const float dir[3], float maxDist, RayHit& hit, int ignorePlacement = -1) const;
     // Añade los triángulos que tocan una caja (la caída con física, world/ragdoll.*; los pasos de los personajes)
@@ -191,6 +194,9 @@ private:
     // Superficie de apoyo de los tramos con peldaños separados. No tapa huecos bajo el tramo.
     struct Stair { int placement; float x, y, z, fx, fy, scale; };
     std::vector<Stair> stairs_;
+    struct Sheet { float a[3], b[3], c[3]; int placement; };
+    std::vector<Sheet> sheets_;  // NifModel::floor
+    std::unordered_map<uint64_t, std::vector<uint32_t>> sheetGrid_;
     std::vector<Tri> water_;  // superficies de agua de los modelos
     bool hasWaterPlane_ = false;
     float waterPlane_ = 0, waterArea_[4] = {0, 0, 0, 0};
@@ -209,6 +215,8 @@ private:
     bool rocks_ = false;  // hay alguna
     std::vector<uint8_t> building_;  // por colocación: del edificio o del terreno, no un mueble (por la carpeta de su modelo)
     std::vector<uint8_t> loose_;  // por colocación: su cuerpo tiene masa y se mueve (NifModel::looseMass)
+    std::vector<uint8_t> soft_;  // por colocación: no frena a nadie (NifModel::soft)
+    std::vector<uint8_t> moved_;  // por colocación: alguna de sus formas no está donde la puso el nivel (poseShapes)
     std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)
     std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
     std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos
@@ -217,6 +225,21 @@ private:
     std::unordered_map<uint64_t, std::vector<uint32_t>> grid_;
     mutable std::vector<uint32_t> stamp_;
     mutable uint32_t stampValue_ = 0;
+
+    // Para los rayos: un árbol de cajas, cada una con las dos en que se parte. Las casillas son columnas de arriba abajo, y en un
+    // sitio con pisos y mucha madera (el bar de Moriarty) cada rayo miraba miles de triángulos: 0,4 ms en un PC, y las gafas, que
+    // lanzan decenas por fotograma, no llegaban a tiempo al mirar hacia lo más lleno. Así son unas decenas
+    struct Box {
+        float lo[3], hi[3];
+        uint32_t first = 0;  // hoja: su primer triángulo en order_; si no, la segunda de sus cajas (la primera va detrás de ella)
+        uint32_t count = 0;  // hoja: cuántos; si no, 0
+    };
+    std::vector<Box> tree_;
+    std::vector<uint32_t> order_, leaf_, parent_;  // order_: triángulos por hojas. leaf_: la de cada triángulo. parent_: de cada caja
+    void plant();
+    void fit(uint32_t box);  // sus límites, por lo que tiene dentro
+    // Los triángulos que puede tocar el rayo, de cerca a lejos. f(índice, far): puede acortar far; true: basta
+    template <typename F> void alongRay(const float o[3], const float dir[3], float far, F&& f) const;
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
     void toGrid(uint32_t tri, bool add);

@@ -131,6 +131,16 @@ int main(int argc, char** argv) {
             check(at[2] > 150 && flight.flying, "B sube");
             for (int i=0; i<180; ++i) step(false, true);
             check(at[2] == 0 && !flight.flying, "A baja y aterriza");
+            const auto hand = [&](float lift, int n) { for (int i = 0; i < n; ++i) flyStep(flight, at, vel, false, false, 1.f/72, walk, lift); return at[2]; };
+            hand(-1, 30);
+            check(!flight.flying, "bajar la mano en tierra no despega");
+            const float slow = hand(0.15f, 72), quick = hand(1, 72) - slow;
+            check(slow > 40 && quick > 4 * slow && flight.flying, "la mano sube, y más deprisa cuanto más alta");
+            hand(0, 72);
+            const float still = at[2];
+            check(std::fabs(hand(0, 72) - still) < 1, "con la mano en el centro se queda en el aire");
+            hand(-1, 400);
+            check(at[2] == 0 && !flight.flying, "y bajándola llega al suelo y aterriza");
             const float look[2] = {0, 1}, aim[3] = {0, 0, -1};
             for (float y : {0.f, -500.f, 260.f, 1200.f}) {
                 float v[3] = {0, y, -550};
@@ -1773,6 +1783,10 @@ int animacionesCommand(int argc, char** argv);  // f3anima.cpp
 int sondaCommand(int argc, char** argv);  // tools/f3sonda.cpp
 int torretasCommand(int argc, char** argv);  // tools/f3torretas.cpp
 int billeteCommand(int argc, char** argv);  // tools/f3billete.cpp
+int anchorageCommand(int argc, char** argv);  // tools/f3anchorage.cpp
+int batallaCommand(int argc, char** argv);  // tools/f3batalla.cpp
+int giraCommand(int argc, char** argv);     // tools/f3gira.cpp
+int choqueCommand(int argc, char** argv);   // tools/f3choque.cpp
 int avisosCommand(int argc, char** argv);  // tools/f3avisos.cpp
 int refugioCommand(int argc, char** argv);  // tools/f3refugio.cpp
 int ventajasCommand(int argc, char** argv);  // tools/f3ventajas.cpp
@@ -1819,6 +1833,10 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "peleas") { const int r = peleasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "torretas") { const int r = torretasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "billete") { const int r = billeteCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "anchorage") { const int r = anchorageCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "batalla") { const int r = batallaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "gira") { const int r = giraCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "choque") { const int r = choqueCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "avisos") { const int r = avisosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }

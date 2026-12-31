@@ -345,6 +345,14 @@ int importaCommand(int argc, char** argv) {
         const auto list = store.list();
         check(before && r.done == 2 && r.failed == 1 && list.size() == 2 && !pcSavesWaiting(in.string()), "de tres ficheros elegidos, dos a la lista y uno que no es una partida");
         check(list.size() == 2 && list[0].player == "Mar\xC3\xAD" "a" && list[0].header.when > list[1].header.when, "con su nombre, y la última arriba");
+        // Una de las gafas, sacada con Export y traída otra vez
+        Bytes mine, back;
+        check(store.read(list[0].name, mine) && !mine.empty(), "se lee la que se va a sacar");
+        fs::create_directories(in);
+        std::ofstream(in / "000.fos", std::ios::binary).write(reinterpret_cast<const char*>(mine.data()), std::streamsize(mine.size()));
+        const std::string next = store.newName();
+        const PcImport again = importPcSaves(esm, in.string(), store);
+        check(again.done == 1 && again.failed == 0 && store.read(next, back) && back == mine && store.list().size() == 3, "una de las gafas vuelve idéntica, sin pisar ninguna");
         fs::remove_all(root);
     }
     std::mt19937 dice(7);

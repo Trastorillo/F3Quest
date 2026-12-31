@@ -117,6 +117,7 @@ public:
         const void* model;                      // con place, para reconocerlo de un fotograma a otro
         size_t place;
         float center[3], radius;
+        uint32_t owner = 0;                     // de quién es (0: suelto)
     };
     const std::vector<HeldThing>& heldThings();
     using MakeTexture = GLuint (*)(const f3::Image&);

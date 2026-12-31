@@ -191,7 +191,7 @@ Si aparece **LIVE REPORT**, puedes invitar al autor a observar un fallo. Al conf
 ## Controles
 
 - **Granadas**. Equipa una granada, mantén pulsado el gatillo derecho y suéltalo al mover la mano hacia delante. Si sueltas tarde, el juego conserva el impulso reciente del gesto.
-- **Vuelo de emergencia**. Si te quedas atascado, activa **Settings > Emergency Flight > Fly (B up, A down)**. Mantén **B** para subir y **A** para bajar. Suelta ambos para mantener la altura. Aterriza antes de desactivarlo. La opción queda guardada. Los mismos botones funcionan en el vuelo de desarrollador.
+- **Vuelo de emergencia**. Si te quedas atascado, activa **Settings > Emergency Flight > Fly (B up, A down)**. Mantén **B** para subir y **A** para bajar. Suelta ambos para mantener la altura. Sin mandos, abre la mano derecha con la palma hacia abajo: súbela para subir y bájala para bajar, más deprisa cuanto más la muevas; ciérrala para quedarte quieto en el aire. Aterriza antes de desactivarlo. La opción queda guardada. Los mismos botones funcionan en el vuelo de desarrollador.
 
 Casi como Fallout 3 en consola (Xbox 360 / PS3; no salió en PS4): cada acción va al botón que ocupa el mismo sitio en
 los mandos Touch, salvo B e Y, que están cambiados (saltar con la mano derecha es más cómodo). Lo que aún no existe en el port queda reservado.
@@ -257,6 +257,9 @@ Las partidas del Fallout 3 de PC (`.fos`, en `Documentos/My Games/Fallout3/Saves
 `Continue` y `Load`, y el fichero original no se toca. Pasan el personaje, lo que lleva, las misiones, el mapa, los
 contenedores, los muertos y los compañeros. No pasan los efectos de drogas a medias, lo que estuviera haciendo cada personaje ni
 lo que añadan mods que no estén en las gafas.
+
+`Export`, en el mismo menú, deja una copia de todas las partidas de las gafas (`.f3q`) en `Download/F3Quest`, para guardarlas en el
+PC o llevarlas a otras gafas; `Import` las trae de vuelta. El Fallout 3 de PC no abre los `.f3q`.
 
 Cada sesión deja su registro técnico en `Android/data/io.f3quest/files/registro_*.txt` (las 5 últimas, 2 MB como mucho cada
 una): versión, celdas, fases de misión, partidas, errores, fotogramas por segundo y tiempos. De los diálogos

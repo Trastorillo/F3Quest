@@ -126,6 +126,8 @@ public:
     }
     // Un personaje muere (para tumbarlo)
     virtual void actorDied(uint32_t ref) { (void)ref; }
+    // Un guion le pone o le quita un efecto a la superficie de algo (world/magic_shader.h). seconds <= 0: hasta que lo quite
+    virtual void magicShader(uint32_t ref, uint32_t efsh, bool on, float seconds) { (void)ref; (void)efsh; (void)on; (void)seconds; }
     // Se termina la creación de personaje: SetInCharGen 0 y StartQuest MS16 (la vista puede guardar la partida)
     virtual void charGenDone() {}
     // Se ha cargado una partida: hay que montar otra vez la celda del jugador, aunque ya esté en ella (las

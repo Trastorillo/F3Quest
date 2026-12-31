@@ -150,6 +150,24 @@ int libresCommand(int, char**) {
     { Sim s; s.fist(1); s.lean(1, 0, 32, 0.2f); s.in.menu = true; s.run(0.3f); check(s.o.turn[0] == 0, "en un menú no gira"); s.in.menu = false; s.run(0.2f); check(s.o.turn[0] == 0, "ni al cerrarlo"); }
     { Sim s; s.fist(0); s.fist(1); s.lean(0, 24, 0, 0.2f); s.lean(1, 0, 32, 0.2f); s.run(0.2f); check(s.o.move[1] > 0.9f && s.o.turn[0] > 0.8f && !s.buttons(), "se anda y se gira a la vez"); }
 
+    std::printf("volar: la derecha abierta, con la palma hacia abajo\n");
+    {
+        const FakePose open = kFakePoses[0];
+        const auto up = [&](Sim& s, float y) { s.slide(1, 0, y, 0, 0.4f); s.run(0.4f); return s.o.lift; };
+        { Sim s; s.pose[1] = &open; s.run(0.4f); check(up(s, 0.2f) == 0, "sin el modo de volar, nada"); }
+        { Sim s; s.in.canFly = true; s.pose[1] = &open; s.run(0.4f); check(s.o.lift == 0, "abrirla no despega"); s.slide(1, 0, 0.05f, 0, 1); check(s.o.lift == 0, "ni moverla un poco");
+          s.slide(1, 0, 0.14f, 0, 0.3f); check(s.o.lift > 0, "subirla con ganas, sí"); }
+        { Sim s; s.in.canFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f);
+          const float a = up(s, 0.07f), b = up(s, 0.07f), c = up(s, 0.1f);
+          std::printf("  a 7, 14 y 24 cm: %.2f, %.2f y %.2f\n", double(a), double(b), double(c));
+          check(a > 0.05f && b > 2 * a && c > 0.97f, "más alta, más deprisa");
+          check(std::fabs(up(s, -0.24f)) < 0.01f, "de vuelta al centro, quieto");
+          const float d = up(s, -0.09f), e = up(s, -0.14f);
+          check(d < -0.05f && e < 2 * d && e < -0.95f, "bajarla baja, igual");
+          s.pose[1] = &kFist; s.run(0.4f); check(s.o.lift == 0, "cerrarla deja quieto en el aire"); check(s.buttons() == 0, "y no aprieta nada"); }
+        { Sim s; s.in.canFly = s.in.flying = true; s.pose[1] = &open; s.roll[1] = 180; s.run(0.4f); check(up(s, 0.2f) == 0, "con la palma hacia arriba, nada"); }
+        { Sim s; s.in.canFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f); up(s, 0.2f); s.in.menu = true; s.run(0.1f); check(s.o.lift == 0, "con un menú delante, quieto"); }
+    }
     std::printf("agacharse, levantarse y saltar: la izquierda abierta y plana\n");
     const FakePose& open = kFakePoses[0];
     { Sim s; s.pose[0] = &open; s.run(0.4f); s.slide(0, 0, -0.14f, 0, 0.35f); s.run(0.3f); check(s.crouch == 1 && s.buttons() == 1, "bajarla con la palma hacia abajo: se agacha, una vez"); s.in.crouched = true;

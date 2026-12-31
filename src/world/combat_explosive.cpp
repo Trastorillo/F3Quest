@@ -561,7 +561,7 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
         if (c.off || !c.scene || c.placement < 0 || c.scene->placements[size_t(c.placement)].hidden) continue;
         if (c.weaponShown && !c.weapon.embedded() && !c.ashed && !(c.throwing && c.thrown)) {  // la granada ya va por el aire
             HeldWeapon h;
-            h.scene = c.scene;
+            h.scene = c.scene, h.owner = c.ref;
             h.model = c.gloveNode >= 0 ? c.glove + "#guante" : c.weapon.model;
             if (c.unfolded()) h.model += std::string("#sacada:") + weaponAnimPrefix(int(c.weapon.anim));
             std::memcpy(h.m, c.weaponM, sizeof(h.m));

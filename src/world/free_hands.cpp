@@ -317,6 +317,48 @@ void HandGestures::wave(const HandGesturesInput& in, const HandShape& s, bool ha
     else in.crouched ? crouch_.hit() : jump_.hit();
 }
 
+// La derecha abierta y plana, con la palma hacia abajo: una palanca de subir y bajar, con el centro donde se abrió
+void HandGestures::hover(const HandGesturesInput& in, const HandShape& s, bool have, float dt, HandGesturesOutput& o) {
+    Hover& H = hover_;
+    if (!in.canFly || in.menu || in.still || in.busy[1] || in.systemGesture[1] || pinch_[1].on) {
+        H = Hover();
+        return;
+    }
+    bool flat = false;
+    float y = 0;
+    if (have) {
+        float f[3], t[3], n[3];
+        axes(in.hand[1], f, t, n);  // en la derecha n sale por el dorso
+        y = in.hand[1].pos[kPalm][1];
+        const float open = (s.curl[0] + s.curl[1] + s.curl[2] + s.curl[3]) / 4;
+        // Al levantar o bajar el brazo la muñeca se tuerce: empezado, se le perdona más
+        flat = open < (H.on ? 0.36f : 0.22f) && std::fabs(f[1]) < (H.on ? 0.88f : 0.65f) && n[1] > (H.on ? 0.3f : 0.6f);
+    }
+    if (!flat) {
+        // Un parpadeo de las cámaras no corta: sigue como iba
+        if (H.on && (H.lost += dt) < (have ? 0.12f : 0.3f)) o.lift = H.lift;
+        else H = Hover();
+        return;
+    }
+    if (!H.on) H = Hover(), H.on = true, H.from = y;
+    H.lost = 0, H.time += dt;
+    if (H.time < kWaveSeen) {
+        H.from = y;
+        return;
+    }
+    // En el suelo el centro sigue a la mano poco a poco: despega si se sube con ganas, no por llevarla abierta
+    if (!in.flying) H.from = std::min(H.from + (y - H.from) * (1 - std::exp(-dt / 0.7f)), y);
+    const float off = y - H.from, dead = in.flying ? kLiftDead : kTakeOff;
+    float want = 0;
+    if (std::fabs(off) > dead) {
+        const float much = std::min(1.0f, (std::fabs(off) - kLiftDead) / (kLiftFull - kLiftDead));
+        want = (off > 0 ? 1.0f : -1.0f) * (0.06f + 0.94f * much * much);
+    }
+    H.lift += (want - H.lift) * (1 - std::exp(-dt / 0.06f));
+    if (want == 0 && std::fabs(H.lift) < 0.02f) H.lift = 0;
+    o.lift = H.lift;
+}
+
 // La mano de pistola: tres dedos cerrados y el índice estirado
 void HandGestures::pistol(const HandGesturesInput& in, const HandShape& s, float shut, bool have, float dt, HandGesturesOutput& o) {
     if (!have || in.systemGesture[1]) {
@@ -509,6 +551,7 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
     lean(in, shape[0], closed[0], have[0] && !touching_, dt, o);
     roll(in, shape[1], have[1] && !touching_, dt, o);
     wave(in, shape[0], have[0] && !touching_, dt);
+    hover(in, shape[1], have[1] && !touching_, dt, o);
     pistol(in, shape[1], closed[1], have[1] && !touching_, dt, o);
     wristLook(in, have[0], right, dt, o);
     if (in.menuPressed) pause();

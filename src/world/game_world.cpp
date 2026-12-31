@@ -221,7 +221,7 @@ void GameWorld::fillBase(RefState& s) {
     uint32_t baseId = s.base;
     LeveledScope leveled(s.ref);
     uint16_t wanted = 0xFFFF;
-    for (int depth = 0; depth < 4 && baseId; ++depth) {
+    for (int depth = 0; depth < 16 && baseId; ++depth) {
         const Record* b = esm_.byFormId(baseId);
         if (!b || !esm_.subRecords(*b, subs, scratch)) break;
         bool isActor = b->type == fourcc("NPC_") || b->type == fourcc("CREA");

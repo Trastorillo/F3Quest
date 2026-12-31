@@ -22,7 +22,7 @@ target_compile_definitions(f3quest PRIVATE F3_RELAY="${F3_RELAY}")
 target_link_options(f3quest PRIVATE -u ANativeActivity_onCreate)
 
 # Exteriores (terreno, celdas alrededor del jugador)
-target_sources(f3quest PRIVATE exterior_gl.cpp fx_gl.cpp)
+target_sources(f3quest PRIVATE exterior_gl.cpp fx_gl.cpp magic_gl.cpp)
 # SpaceWarp: profundidad y movimiento para que las gafas calculen la mitad de los fotogramas
 target_sources(f3quest PRIVATE space_warp.cpp stereo.cpp scope_gl.cpp)
 # Sombras del sol (modo Quality)

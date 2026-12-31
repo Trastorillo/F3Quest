@@ -22,7 +22,7 @@ class SaveStore;
 // when: cuándo se trajo, para el orden de la lista (0: ahora)
 std::vector<uint8_t> packPcSave(const EsmFile& esm, const std::vector<uint8_t>& fos, std::string* error = nullptr, uint64_t when = 0);
 
-// Los .fos que ha dejado la pantalla 2D en folder (copias suyas, por orden: el último, el más nuevo): cada uno, a la lista de
+// Los .fos (o partidas de aquí, de otras gafas o de una copia) que ha dejado la pantalla 2D en folder (copias suyas, por orden: el último, el más nuevo): cada uno, a la lista de
 // partidas, y se borra la copia, haya valido o no
 struct PcImport {
     int done = 0, failed = 0;

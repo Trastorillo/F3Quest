@@ -9,6 +9,7 @@
 #include <string>
 
 #include "bones_gl.h"
+#include "magic_gl.h"
 #include "relief_gl.h"
 #include "spot_gl.h"
 #include "sun_gl.h"
@@ -45,6 +46,9 @@ highp vec2 fxUv(highp vec2 uv) {
     return vec2(uv.x * uUvU.x + uv.y * uUvU.y + uUvU.z, uv.x * uUvV.x + uv.y * uUvV.y + uUvV.z);
 }
 float fxFall(highp vec3 n, highp vec3 toEye) {
+#ifdef MAGIC
+    vRim = uMagicOn == 0 ? 0.0 : 1.0 - abs(dot(n, toEye)) / max(length(n) * length(toEye), 1e-6);
+#endif
     if (uFalls == 0) return 1.0;
     highp float c = abs(dot(n, toEye)) / max(length(n) * length(toEye), 1e-6);
     highp float t = clamp((c - uFalloff.x) / (uFalloff.y - uFalloff.x), 0.0, 1.0);
@@ -121,10 +125,11 @@ inline std::string expand(const char* src, bool effects = true, bool close = tru
     put("//LAMPFS", std::string(spotCode()) + outsideLampCode());
     put("//SUNVS", sunVertexCode());
     put("//SUNFS", sunFragmentCode());
-    put("//FXVS", effects ? vertexCode() : plainVertexCode());
+    if (magic && effects && close) s.insert(s.find('\n') + 1, "#define MAGIC\n");
+    put("//FXVS", effects ? std::string(magicVertexCode()) + vertexCode() : std::string(plainVertexCode()));
     put("//GRADE", gradeCode());
     put("//BONES", std::string(f3x::BoneBuffer::kCode) + "  //");
-    put("//FXFS", effects ? std::string(fragmentCode()) + alphaCode() : std::string(plainFragmentCode()));
+    put("//FXFS", effects ? std::string(fragmentCode()) + alphaCode() + magicFragmentCode() : std::string(plainFragmentCode()) + magicFragmentCode());
     return s;
 }
 

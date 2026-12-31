@@ -172,6 +172,7 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     }
     // Partidas del PC: la fila sale de las gafas a elegirlas y, a la vuelta, un aviso con su OK y la lista nueva
     s.press('a'), s.check(s.take() == C::kImport, "Import");
+    if (!saves.empty()) s.press('d'), s.press('a'), s.check(s.take() == C::kExport, "Export");
     s.press('d');
     s.press('a'), s.shot("ajustes");
     s.press('a'), s.shot("ajustes1");

@@ -138,7 +138,7 @@ const Record* firstOf(const EsmFile& esm, uint32_t id, uint32_t type) {
 }
 // Registro del que sale un grupo de datos, siguiendo la plantilla (TPLT) mientras su indicador lo diga
 const Record* fromTemplate(const EsmFile& esm, const Record* r, uint16_t flag) {
-    for (int depth = 0; r && depth < 8; ++depth) {
+    for (int depth = 0; r && depth < 16; ++depth) {
         Subs sb;
         if (!esm.subRecords(*r, sb.s, sb.scratch)) return r;
         const SubRecord* acbs = sb.get(fourcc("ACBS"));

@@ -103,7 +103,7 @@ public class SetupActivity extends Activity {
         } else if (ready() && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)) launchTitle();
     }
 
-    /** Uno o varios .fos: el selector del sistema se abre en Download, que es donde se copian con el cable. */
+    /** Uno o varios .fos de un PC, o partidas de aquí sacadas con Export (.f3q): el selector del sistema se abre en Download, que es donde se copian con el cable. */
     private void pickSaves() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);

@@ -51,6 +51,7 @@ struct HandGesturesInput {
     bool still = false;          // el juego no le deja andar: se para
     bool busy[2] = {false, false};  // esa mano lleva algo cogido: moverla es para eso
     bool crouched = false;       // va agachado
+    bool canFly = false, flying = false;  // el modo de volar está puesto; y va por el aire
 };
 
 // Lo que haría cada botón del mando
@@ -63,6 +64,7 @@ struct HandGesturesOutput {
     bool press = false;             // pellizco derecho, para el láser de los menús
     bool draw = false, stow = false;  // sacar y guardar el arma (un solo fotograma)
     bool closePip = false;
+    float lift = 0;                 // volando: sube (hasta 1) o baja (hasta -1)
 };
 
 // El puño izquierdo cerrado es una palanca: el centro es como está al cerrarlo, e inclinarlo anda hacia ese lado (más, corre).
@@ -70,6 +72,8 @@ struct HandGesturesOutput {
 // casi no ven el pulgar, pero la mano entera sí: por eso no va con él. Un toque suyo en el índice recarga (izquierdo) o usa.
 // Con la izquierda abierta y plana: bajarla con la palma hacia abajo agacha; subirla con la palma hacia arriba levanta o, de
 // pie, salta. También se anda y se gira pellizcando y arrastrando. Usar: además, un pellizco corto con la derecha.
+// Con el modo de volar puesto, la derecha abierta y plana, con la palma hacia abajo: su altura al abrirla es el centro, y cuanto más
+// se sube o se baja desde ahí, más deprisa se sube o se baja. Cerrarla o girarla deja quieto en el aire.
 // Arma: con los otros tres dedos cerrados y el índice estirado, levantar el pulgar la saca y bajarlo la guarda. Ese índice es
 // el gatillo; el izquierdo, igual, V.A.T.S. Solo valen si antes se ha visto el índice estirado: cerrar la mano no dispara.
 // Pip-Boy: mirarse la muñeca izquierda como un reloj (y bajar el brazo o repetirlo, para cerrarlo), o tocarla con el índice derecho (un rato, la luz).
@@ -91,6 +95,7 @@ public:
     static constexpr float kRollDead = 0.14f, kRollFull = 0.52f, kGunDead = 0.26f, kGunFull = 0.70f;
     static constexpr float kFast = 1.1f;     // m/s: un golpe, no un giro
     static constexpr float kWave = 0.05f, kWaveSeen = 0.12f;  // lo que baja o sube la mano plana, y cuánto tiene que verse antes así
+    static constexpr float kLiftDead = 0.03f, kLiftFull = 0.22f, kTakeOff = 0.08f;  // volar: nada, a tope y lo que hay que subirla en el suelo
     static constexpr float kThumbUp = 0.6f, kThumbDown = 0.4f;  // lo que apunta hacia arriba en la mano de pistola
     static constexpr float kReady = 0.12f, kPull = 0.62f, kRelease = 0.48f, kStraight = 0.42f;  // gatillo, según HandShape::curl
     static constexpr float kReadyLeft = 0.25f;  // el puño izquierdo se cierra a menudo, para andar
@@ -124,6 +129,7 @@ private:
     void lean(const HandGesturesInput& in, const HandShape& s, float shut, bool have, float dt, HandGesturesOutput& o);
     void roll(const HandGesturesInput& in, const HandShape& s, bool have, float dt, HandGesturesOutput& o);
     void wave(const HandGesturesInput& in, const HandShape& s, bool have, float dt);
+    void hover(const HandGesturesInput& in, const HandShape& s, bool have, float dt, HandGesturesOutput& o);
     void pistol(const HandGesturesInput& in, const HandShape& s, float shut, bool have, float dt, HandGesturesOutput& o);
     void wristLook(const HandGesturesInput& in, bool have, const float right[3], float dt, HandGesturesOutput& o);
     void step(int dx, int dy);
@@ -138,6 +144,7 @@ private:
         float rest = 0, at = 0, time = 0, lost = 0, pos[3] = {0, 0, 0}, still = 0;
     } roll_;
     struct Wave { int side = 0; float time = 0, from = 0, wait = 0, lost = 0; } wave_;
+    struct Hover { bool on = false; float time = 0, from = 0, lost = 0, lift = 0; } hover_;
     float upTime_ = 0, downTime_ = 0;
     bool drawn_ = true, upSeen_ = false;  // drawn_: el gesto de sacarla ya ha contado, hasta deshacerlo
     float lookTime_ = 0, awayTime_ = 0, goneTime_ = 0;

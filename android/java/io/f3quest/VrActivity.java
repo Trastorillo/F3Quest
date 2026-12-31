@@ -184,6 +184,20 @@ public class VrActivity extends NativeActivity {
         return true;
     }
 
+    private volatile String exported = "";
+
+    /** Export del título: copia las partidas a Download/F3Quest en otro hilo. El resultado, en exported(). */
+    public boolean exportSaves() {
+        exported = "";
+        new Thread(() -> exported = SaveExport.run(this)).start();
+        return true;
+    }
+
+    /** "copiadas ya_estaban fallidas" cuando acaba; antes, "". */
+    public String exported() {
+        return exported;
+    }
+
     /** Import Saves del título: la pantalla 2D, eligiendo ya los .fos de un PC. */
     public boolean openImport() {
         return openSetup(SetupActivity.EXTRA_IMPORT);

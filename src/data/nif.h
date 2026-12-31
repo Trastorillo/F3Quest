@@ -218,7 +218,7 @@ void turnTangents(const NifXform& x, const std::vector<int8_t>& in, std::vector<
 struct NifModel;
 // Mallas de colisión de Havok de un modelo fijo (paredes, suelos), en el espacio del modelo y en unidades del juego: 9
 // números por triángulo. El juego todavía choca con lo que se pinta (world/collision.h); con esto las herramientas de PC lo
-// comparan con el nivel original. Solo lo que frena al jugador; skipped cuenta las formas que no se saben leer.
+// comparan con el nivel original, y el juego saca de aquí nifFooting. Solo lo que frena al jugador; skipped cuenta las formas que no se saben leer.
 bool loadNifCollision(const uint8_t* data, size_t size, const NifModel& model, std::vector<float>& tris,
                       std::map<std::string, int>* skipped = nullptr);
 
@@ -234,6 +234,12 @@ struct NifModel {
     std::shared_ptr<const NifFx> fx;            // solo en los objetos de las celdas que los traen (cell.cpp)
     std::shared_ptr<const NifRagdoll> ragdoll;  // solo en los esqueletos cargados con ActorBuilder (loadNifRagdoll)
     float looseMass = 0;  // masa de su cuerpo si se mueve con la física (se puede agarrar); solo en las celdas (cell.cpp)
+    // Lo que frena en el original y lo que no (nifFooting), solo en los objetos de las celdas. soft: no choca con nada, como las piedras
+    // pequeñas, los cables y las plantas; se atraviesa andando. floor: dónde se pisa, 9 números por triángulo; hay suelos que no se
+    // pintan (las plataformas de los puentes de Anchorage, entre los barrotes de una reja)
+    bool soft = false;
+    // walls: dónde frena, solo en los modelos de barrier(), que se pintan con huecos por los que cabía el jugador
+    std::vector<float> floor, walls;
     std::vector<NifStageSpot> stages;  // solo en los objetos de las celdas que se rompen (cell.cpp)
     std::vector<NifShape> shapes;
     size_t skippedEditorMarkers = 0;  // nodos EditorMarker descartados
@@ -343,6 +349,7 @@ bool placedSkeleton(const NifModel& skeleton, const std::vector<PlacedBone>& pos
 
 // Masa de los cuerpos de un objeto que se mueve con la física. 0: está fijo, lo mueve una animación o no trae cuerpo
 float nifLooseMass(const uint8_t* data, size_t size);
+void nifFooting(const uint8_t* data, size_t size, NifModel& model, bool walls = false);  // rellena soft, floor y, si se pide, walls
 
 // Tabla de bloques de un NIF, para los lectores que van aparte (efectos: src/data/nif_fx.h)
 struct NifBlocks {

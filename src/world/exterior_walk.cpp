@@ -113,6 +113,12 @@ bool ExteriorWalk::move(float pos[3], float dx, float dy, float& velZ, float dt)
             floor = (g + l) * 0.5f, has = true;
             break;
         }
+    // Donde no se ve suelo, el que el original pone sin pintarlo
+    if (guard && !rising && (!has || floor < z0 - CollisionWorld::kStepHeight)) {
+        const float down = wasOnGround ? CollisionWorld::kStepHeight : 2.0f - velZ * dt;
+        for (const Near& n : near)
+            if (n.shown && n.cw->hiddenFloor(pos[0], pos[1], z0 + 14, std::max(z0 - down, has ? floor : -1e30f), h)) floor = h, has = true;
+    }
     bool onGround = false;
     // De pie: se sigue el suelo, también cuesta abajo (hasta 2 escalones) en vez de caer a saltos
     if (!rising && has && (floor >= z0 - 2.0f || (wasOnGround && z0 - floor < CollisionWorld::kStepHeight * 2))) {

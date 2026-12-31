@@ -323,6 +323,23 @@ bool dumpNifBlocks(const uint8_t* data, size_t size, const std::string& type, st
     return true;
 }
 
+void nifFooting(const uint8_t* data, size_t size, NifModel& model, bool walls) {
+    std::vector<float> all;
+    std::map<std::string, int> skipped;
+    model.soft = false, model.floor.clear(), model.walls.clear();
+    if (!loadNifCollision(data, size, model, all, &skipped)) return;
+    model.soft = all.empty();
+    for (const auto& [what, n] : skipped) model.soft = model.soft && what.rfind("capa ", 0) == 0;  // lo que no se sabe leer, frena
+    if (model.looseMass > 0) return;  // se mueve: su suelo no se queda donde estaba
+    for (size_t i = 0; i + 9 <= all.size(); i += 9) {
+        const float *a = &all[i], *b = a + 3, *c = a + 6;
+        const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        if (std::fabs(n[2]) > 0.7f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])) model.floor.insert(model.floor.end(), a, a + 9);
+        else if (walls) model.walls.insert(model.walls.end(), a, a + 9);
+    }
+}
+
 float nifLooseMass(const uint8_t* data, size_t size) {
     Header h;
     if (!parseHeader(data, size, h, nullptr)) return 0;
@@ -616,6 +633,7 @@ bool loadNifCollision(const uint8_t* data, size_t size, const NifModel& model, s
         }
     };
     for (int32_t b = 0; b < n; ++b) {
+        if (type(b) == "bhkBlendCollisionObject" && skipped) ++(*skipped)["articulado"];
         if (type(b) != "bhkCollisionObject") continue;
         Reader r = reader(b);
         const int32_t target = r.i32();
