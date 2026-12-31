@@ -5,7 +5,7 @@
 
 namespace f3 {
 constexpr int kNews = 352;
-constexpr const char* kNewsTitle = "What's new in F3Quest 3.5.2";
+constexpr const char* kNewsTitle = "What's new in F3Quest 3.6";
 struct NewsItem { const char *what, *more; };
 constexpr NewsItem kNewsItems[] = {
     {"Fly a Vertibird", "Take off, cross the Wasteland and land where you like. Two friends can ride with you."},
