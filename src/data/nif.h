@@ -87,6 +87,7 @@ struct NifShape {
     // Solo con nifRelief y si la forma lo pide (bit 0x80 de sus flags)
     std::string mirror, mirrorMask;
     float mirrorScale = 0;
+    bool satin = false;  // ese metal, satinado: conserva su color y refleja sin negros (robots y vertibirds; kSatinDim en world/relief.h)
     float steel = 0;  // metal pelado: cuánto brilla y refleja aunque su mapa diga menos (steelBare en world/relief.h). 0: lo que diga
     bool alphaTest = false;
     bool alphaBlend = false;

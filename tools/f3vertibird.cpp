@@ -24,6 +24,7 @@
 #include "world/collision.h"
 #include "world/exterior.h"
 #include "world/player_body.h"
+#include "world/spot.h"
 #include "world/vertibird.h"
 
 using namespace f3;
@@ -165,6 +166,65 @@ int placed(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     const bool seat = buildPlayerBody(esm, gd, body, &err) && loadPlayerSeat(gd, vertibirdSeatPose(), body);
     std::printf("%zu piezas, %zu texturas, %zu triángulos; cabina %d; postura %d, ojos en (%.0f %.0f %.0f)\n", m.scene.placements.size(), imgs.size(), tris, m.cabin(), seat, body.seatEye[0], body.seatEye[1], body.seatEye[2]);
     return renderPreview(m.scene, imgs, cam, 800, 500, argv[4]) ? 0 : 1;
+}
+
+// El brillo del metal de la nave o de un robot (o de cualquier modelo) a mediodía, al amanecer, de noche y con la linterna
+int metal(const GameData& gd, int argc, char** argv) {
+    static constexpr struct { const char* name; float ambient[3], sun[3], dir[3]; bool lamp; } kLights[] = {
+        {"mediodia", {0.52f, 0.5f, 0.45f}, {0.85f, 0.8f, 0.66f}, {0.2f, -0.28f, 0.94f}, false},
+        {"amanecer", {0.38f, 0.36f, 0.34f}, {0.5f, 0.38f, 0.26f}, {0.9f, -0.35f, 0.25f}, false},
+        {"noche", {0.2f, 0.22f, 0.24f}, {0.12f, 0.13f, 0.16f}, {-0.5f, -0.4f, 0.77f}, false},
+        {"linterna", {0.2f, 0.22f, 0.24f}, {0.12f, 0.13f, 0.16f}, {-0.5f, -0.4f, 0.77f}, true}};
+    CellScene sc;
+    std::string err;
+    if (std::string(argv[5]) == "nave") {
+        VertibirdModel m;
+        if (!buildVertibird(gd, m, &err)) return std::puts(err.c_str()), 1;
+        Vertibird v;
+        v.here = true, v.yaw = 3.14159265f;
+        const float eye[3] = {600, -900, 170};
+        poseVertibird(m, v, eye);
+        sc = std::move(m.scene);
+    } else {
+        std::vector<uint8_t> buf;
+        NifModel m;
+        if (!gd.read(BsaArchive::normalize(argv[5]), buf) || !loadNif(buf.data(), buf.size(), m)) return std::puts("no se lee"), 1;
+        std::vector<int> st;
+        for (const NifShape& s : m.shapes) {
+            const auto add = [&](const std::string& t) {
+                if (t.empty()) return -1;
+                const auto it = std::find(sc.textures.begin(), sc.textures.end(), t);
+                if (it != sc.textures.end()) return int(it - sc.textures.begin());
+                return sc.textures.push_back(t), int(sc.textures.size()) - 1;
+            };
+            add(s.glow), add(s.relief), st.push_back(add(s.diffuse.empty() || s.diffuse.rfind("textures", 0) == 0 ? BsaArchive::normalize(s.diffuse) : "textures\\" + BsaArchive::normalize(s.diffuse)));
+        }
+        Placement p{};
+        p.m[0] = p.m[5] = p.m[10] = p.m[15] = 1, p.radius = 200;
+        sc.models.push_back(std::move(m)), sc.modelKeys.push_back(argv[5]), sc.shapeTexture.push_back(std::move(st)), sc.fxTexture.emplace_back(), sc.modelRig.push_back(-1), sc.placements.push_back(p);
+    }
+    PreviewCamera cam;
+    for (int k = 0; k < 3; ++k) cam.pos[k] = float(std::atof(argv[6 + k]));
+    cam.heading = float(std::atof(argv[9])) * 0.0174533f, cam.pitch = float(std::atof(argv[10])) * 0.0174533f, cam.fovDeg = 60;
+    for (float& c : sc.fogColor) c = 0.4f;
+    std::vector<Image> imgs(sc.textures.size());
+    std::vector<uint8_t> buf;
+    for (size_t i = 0; i < imgs.size(); ++i) if (gd.read(sc.textures[i], buf)) decodeSceneTexture(sc.textures[i], buf, imgs[i], 512);
+    PreviewMirrors mirrors;
+    mirrors.load(gd, sc.models);
+    setPreviewMirrors(&mirrors);
+    PointLight base;
+    base.radius = 640, base.colorG[0] = 0.75f, base.colorG[1] = 0.75f, base.colorG[2] = 0.68f;
+    bool ok = true;
+    for (const auto& l : kLights) {
+        for (int k = 0; k < 3; ++k) sc.ambientG[k] = l.ambient[k], sc.directionalG[k] = l.sun[k], sc.directionalDir[k] = l.dir[k];
+        sc.spots.clear();
+        const float sh = std::sin(cam.heading), ch = std::cos(cam.heading), dir[3] = {sh * std::cos(cam.pitch), ch * std::cos(cam.pitch), std::sin(cam.pitch)};
+        const float hand[3] = {cam.pos[0] - ch * 15 + sh * 30, cam.pos[1] + sh * 15 + ch * 30, cam.pos[2] - 25};
+        if (l.lamp) sc.spots.push_back(pipBoySpot(base, hand, dir));
+        ok = renderPreview(sc, imgs, cam, 560, 420, (std::string(argv[4]) + "_" + l.name + ".png").c_str()) && ok;
+    }
+    return ok ? 0 : 1;
 }
 
 int bad = 0;
@@ -434,6 +494,7 @@ int vertibirdCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "fichas") return records(esm, gd);
     if (what == "yermo" && argc > 4) return wasteland(esm, gd, argc, argv);
+    if (what == "metal" && argc > 10) return metal(gd, argc, argv);
     if (what == "puesto" && argc > 9) return placed(esm, gd, argc, argv);
     if (what == "encaje") return fit(gd);
     if (what == "nodos" && argc > 4) return pieces(gd, argv[4]);

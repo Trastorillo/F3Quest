@@ -55,9 +55,14 @@ int listSkeletons(const std::string& dir) {
         float mass = 0;
         int hinges = 0;
         for (const auto& b : r.bodies) mass += b.mass;
+        std::vector<int> joined(r.bodies.size(), 0);
+        for (const auto& j : r.joints) joined[size_t(j.child)] = 1;
+        std::string loose;  // sin articulación: el primero es la cadera; los demás irán fijos al de encima
+        for (size_t b = 0; b < r.bodies.size(); ++b) if (!joined[b]) loose += " " + m.nodes[size_t(r.bodies[b].node)].name + "<" + (m.nodes[size_t(r.bodies[b].node)].parent < 0 ? "" : m.nodes[size_t(m.nodes[size_t(r.bodies[b].node)].parent)].name);
         for (const auto& j : r.joints) hinges += j.hinge;
         std::printf("%-46s %s %2zu cuerpos (masa %.0f), %2zu articulaciones (%d bisagras)", path.c_str(), ok ? "sí" : "NO",
                     r.bodies.size(), mass, r.joints.size(), hinges);
+        std::printf(", sueltos:%s", loose.c_str());
         for (const auto& [t, k] : skipped) std::printf(", sin leer %s x%d", t.c_str(), k);
         std::puts("");
         if (path.find("_male\\") == std::string::npos) continue;

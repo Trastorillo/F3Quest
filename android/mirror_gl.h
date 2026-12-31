@@ -25,6 +25,7 @@ struct MirrorMap { GLuint id = 0; bool ready = false; };  // id 0 y ready: no se
 struct ShapeMirror {
     const MirrorMap *cube = nullptr, *mask = nullptr;
     float scale = 0, steel = 0;
+    bool satin = false;
     bool on() const { return cube && cube->id && (!mask || mask->ready); }
 };
 
@@ -35,7 +36,7 @@ public:
     ShapeMirror want(const f3::NifShape& s) {
         ShapeMirror m;
         if (!relief || s.unlit || s.mirror.empty()) return m;
-        m.cube = map(s.mirror, true), m.scale = s.mirrorScale, m.steel = s.steel;
+        m.cube = map(s.mirror, true), m.scale = s.mirrorScale, m.steel = s.steel, m.satin = s.satin;
         if (!s.mirrorMask.empty()) m.mask = map(s.mirrorMask, false);
         return m;
     }
@@ -97,7 +98,7 @@ class MirrorUniforms {
 public:
     void find(GLuint program) {
         scale_ = glGetUniformLocation(program, "uMirrorScale"), masked_ = glGetUniformLocation(program, "uMirrorMasked");
-        detail_ = glGetUniformLocation(program, "uDetail"), hasDetail_ = glGetUniformLocation(program, "uHasDetail"), steel_ = glGetUniformLocation(program, "uSteel");
+        detail_ = glGetUniformLocation(program, "uDetail"), hasDetail_ = glGetUniformLocation(program, "uHasDetail"), steel_ = glGetUniformLocation(program, "uSteel"), satin_ = glGetUniformLocation(program, "uSatin");
         cube_ = glGetUniformLocation(program, "uMirror"), mask_ = glGetUniformLocation(program, "uMirrorMask");
         forget();
     }
@@ -107,11 +108,12 @@ public:
         if (detail_ >= 0) glUniform1i(detail_, kDetailUnit), Mirrors::get().bindDetail();
         forget();
     }
-    void forget() { sent_ = sentSteel_ = -1, sentMasked_ = -1, sentDetail_ = -1, boundCube_ = boundMask_ = 0; }
+    void forget() { sent_ = sentSteel_ = -1, sentMasked_ = -1, sentDetail_ = sentSatin_ = -1, boundCube_ = boundMask_ = 0; }
     // Por cada forma con relieve. fine: con el grano de cerca. Deja puesta la unidad 0
     void set(const ShapeMirror& m, bool fine) {
         if (hasDetail_ >= 0 && int(fine) != sentDetail_) glUniform1i(hasDetail_, sentDetail_ = int(fine));
         if (steel_ >= 0 && m.steel != sentSteel_) glUniform1f(steel_, sentSteel_ = m.steel);
+        if (satin_ >= 0 && int(m.satin) != sentSatin_) glUniform1f(satin_, float(sentSatin_ = int(m.satin)));
         if (scale_ < 0) return;
         const float scale = m.on() ? m.scale : 0;
         if (scale != sent_) glUniform1f(scale_, sent_ = scale);
@@ -124,9 +126,9 @@ public:
     }
 
 private:
-    GLint scale_ = -1, masked_ = -1, cube_ = -1, mask_ = -1, detail_ = -1, hasDetail_ = -1, steel_ = -1;
+    GLint scale_ = -1, masked_ = -1, cube_ = -1, mask_ = -1, detail_ = -1, hasDetail_ = -1, steel_ = -1, satin_ = -1;
     float sent_ = -1, sentSteel_ = -1;
-    int sentMasked_ = -1, sentDetail_ = -1;
+    int sentMasked_ = -1, sentDetail_ = -1, sentSatin_ = -1;
     GLuint boundCube_ = 0, boundMask_ = 0;
 };
 

@@ -118,13 +118,28 @@ std::shared_ptr<Ragdoll> Ragdoll::create(const NifModel& skel, const std::vector
     std::vector<int> jointOf(n, -1);
     for (size_t j = 0; j < src.joints.size(); ++j)
         if (jointOf[size_t(src.joints[j].child)] < 0) jointOf[size_t(src.joints[j].child)] = int(j);
-    auto parentOf = [&](int b) { return jointOf[size_t(b)] < 0 ? -1 : src.joints[size_t(jointOf[size_t(b)])].parent; };
+    // Los que se quedan sin articulación (las del Protectron que no se leen: la que se rompe y las que resbalan) van fijos al del
+    // hueso de encima; sueltos, cada uno caía por su lado y estiraba el cuerpo entero
+    std::vector<int> stuck(n, -1);
+    auto parentOf = [&](int b) { return stuck[size_t(b)] >= 0 ? stuck[size_t(b)] : jointOf[size_t(b)] < 0 ? -1 : src.joints[size_t(jointOf[size_t(b)])].parent; };
+    std::vector<int> bodyAt(skel.nodes.size(), -1);
+    for (size_t b = 0; b < n; ++b) bodyAt[size_t(src.bodies[b].node)] = int(b);
+    auto under = [&](int b, int top) {  // ¿cuelga b de top?
+        for (size_t guard = 0; b >= 0 && guard <= n; ++guard, b = parentOf(b)) if (b == top) return true;
+        return false;
+    };
+    for (size_t b = 0; b < n; ++b) {
+        if (jointOf[b] >= 0) continue;
+        int up = skel.nodes[size_t(src.bodies[b].node)].parent;
+        while (up >= 0 && (bodyAt[size_t(up)] < 0 || under(bodyAt[size_t(up)], int(b)))) up = skel.nodes[size_t(up)].parent;
+        if (up >= 0) stuck[b] = bodyAt[size_t(up)];
+    }
 
     // Qué cuerpos se pegan a su padre: los pequeños por nombre y, si aún sobran, los más ligeros
     std::vector<bool> merged(n, false);
     size_t left = n;
     for (size_t b = 0; b < n; ++b)
-        if (parentOf(int(b)) >= 0 && followsParent(lowered(skel.nodes[size_t(src.bodies[b].node)].name))) merged[b] = true, --left;
+        if (stuck[b] >= 0 || (parentOf(int(b)) >= 0 && followsParent(lowered(skel.nodes[size_t(src.bodies[b].node)].name)))) merged[b] = true, --left;
     while (left > size_t(kMaxBodies)) {
         int light = -1;
         for (size_t b = 0; b < n; ++b)

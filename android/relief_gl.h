@@ -37,6 +37,7 @@ uniform mediump sampler2D uRelief;
 uniform int uHasRelief;
 uniform float uGloss;      // exponente del brillo; 0: no brilla
 uniform float uSteel;      // metal pelado: lo que brilla como poco (steelBare)
+uniform float uSatin;      // 1: satinado (steelSky)
 uniform mediump samplerCube uMirror;     // el entorno que reflejan los metales y los cristales (mirror_gl.h)
 uniform mediump sampler2D uMirrorMask;
 uniform int uMirrorMasked;  // 0: refleja según el alfa del relieve
@@ -73,7 +74,7 @@ vec3 steelAt(vec3 c) {
     float hi = max(max(g.r, g.g), max(g.b, 0.02)), lo = min(min(g.r, g.g), g.b);
     rSteel = uSteel * abs(vTan.w) * rAmount * clamp(1.3 - (hi - lo) / hi * STEEL_RUST, 0.1, 1.0) * min(hi * STEEL_LIGHT, 1.6);
     rShine = max(rShine, rSteel);
-    return c * (1.0 - rSteel * STEEL_DIM);
+    return c * (1.0 - rSteel * mix(STEEL_DIM, SATIN_DIM, uSatin));
 }
 void shineFrom(vec3 l, vec3 color, float att) {
     float facing = clamp(dot(rSmooth, l) * 4.0, 0.0, 1.0) * att;
@@ -95,7 +96,8 @@ vec3 mirrored(vec3 lit) {
     float mask = uMirrorMasked == 1 ? texture(uMirrorMask, vUv).r * rAmount : rShine;
     mask = max(mask * abs(vTan.w), rSteel);  // vTan.w: 1, o lo que le toca a cada chapa vieja (weatherPlates)
     vec3 to = reflect(-normalize(vToEye), rBump), seen;
-    if (uSteel > 0.0) seen = vec3(0.02 + 1.6 * smoothstep(0.2, 0.45, to.z) * (1.0 - 0.88 * smoothstep(0.48, 0.75, to.z)) +
+    if (uSatin > 0.5) seen = vec3(0.26 + 0.85 * smoothstep(-0.15, 0.5, to.z) * (1.0 - 0.45 * smoothstep(0.6, 0.95, to.z)));
+    else if (uSteel > 0.0) seen = vec3(0.02 + 1.6 * smoothstep(0.2, 0.45, to.z) * (1.0 - 0.88 * smoothstep(0.48, 0.75, to.z)) +
                                      0.18 * smoothstep(0.1, 0.4, -to.z) * (1.0 - 0.8 * smoothstep(0.4, 0.8, -to.z)));  // steelSky
     else seen = texture(uMirror, to).rgb;
     seen *= (mask * RELIEF_MIRROR) * min(RELIEF_MIRROR_LIGHT * sqrt(max(lit, 0.0)), vec3(1.0));
@@ -111,7 +113,7 @@ inline std::string reliefDefines() {
     return "#define DETAIL_FAR " + std::to_string(f3::kDetailFar) + "\n#define DETAIL_TEXELS " + std::to_string(f3::kDetailTexels) + "\n#define DETAIL_COLOR " +
            std::to_string(f3::kDetailColor) + "\n#define DETAIL_SLOPE " + std::to_string(f3::kDetailSlope) + "\n#define RELIEF 1\n#define RELIEF_FAR " + std::to_string(f3::kReliefFar) + "\n#define RELIEF_FADE " + std::to_string(f3::kReliefFade) +
            "\n#define RELIEF_SHINE " + std::to_string(f3::kShine) + "\n#define RELIEF_MIRROR " + std::to_string(f3::kMirror) + "\n#define RELIEF_MIRROR_LIGHT " + std::to_string(f3::kMirrorLight) + "\n#define RELIEF_MIRROR_SOFT " + std::to_string(f3::kMirrorSoft) +
-           "\n#define STEEL_RUST " + std::to_string(f3::kSteelRust) + "\n#define STEEL_LIGHT " + std::to_string(f3::kSteelLight) + "\n#define STEEL_DIM " + std::to_string(f3::kSteelDim) + "\n";
+           "\n#define STEEL_RUST " + std::to_string(f3::kSteelRust) + "\n#define STEEL_LIGHT " + std::to_string(f3::kSteelLight) + "\n#define STEEL_DIM " + std::to_string(f3::kSteelDim) + "\n#define SATIN_DIM " + std::to_string(f3::kSatinDim) + "\n";
 }
 
 // Las tangentes de una forma, a continuación de sus vértices en el mismo búfer (que ya está puesto, con su VAO). count: los

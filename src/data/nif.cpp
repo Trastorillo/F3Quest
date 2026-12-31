@@ -1063,7 +1063,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
         if (!sh.relief.empty() && !has("glass") && !has("brain_") && !has("decal"))
             for (const char* robot : {"\\sentrybot", "\\snowsentrybot", "\\mrhandy", "\\misterhandy", "\\mistergutsy", "\\robobrain", "\\eyebot", "turret", "libertyprime", "protectron"})
                 if (has(robot)) {
-                    sh.steel = 0.36f, sh.mirrorScale = 1.45f, gloss = 50;
+                    sh.steel = 0.36f, sh.mirrorScale = 1.45f, gloss = 32, sh.satin = true;  // con el de la Magnum, de pie en la puerta de Megaton quedaban casi negros
                     break;
                 }
         if (!sh.relief.empty() && sh.steel <= 0 && !sh.alphaBlend)  // también las que ya reflejaban algo: el motor y las aletas del portón de Megaton
@@ -1073,6 +1073,7 @@ bool loadNif(const uint8_t* data, size_t size, NifModel& out, std::string* error
                     sh.steel = 0.27f, sh.mirrorScale = 1.0f, gloss = 40;
                     // Con el acero entero, unas chapas tan grandes son negras con rayas blancas y no se les ve la textura
                     if (rootHas("megatongates") || rootHas("megatongatehouseout")) sh.steel = 0.1f, sh.mirrorScale = 0.5f, gloss = 20;
+                    else if (has("\\vertibird") || has("\\dlc03vertibird")) gloss = 28, sh.satin = true;
                     else if (rootHas("megatongatehouse") && !has("\\metalfuselag04")) sh.steel = 0.13f, sh.mirrorScale = 0.6f, gloss = 25;  // menos el motor
                     else if (has("\\metalscrapshingle") || has("\\metalscrapbeams")) sh.steel = 0.2f, sh.mirrorScale = 0.8f, gloss = 30;
                     break;
