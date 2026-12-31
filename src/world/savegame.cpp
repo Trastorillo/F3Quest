@@ -831,6 +831,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
         std::vector<uint32_t> all = hooks_.actors->questsFollowed();
         io(w, all);
     });
+    if (vertibird.world) add(fourcc("VBRD"), [&](SaveWriter& w) { io(w, vertibird.world, vertibird.pos[0], vertibird.pos[1], vertibird.pos[2], vertibird.yaw); });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
@@ -932,6 +933,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     looking_.clear();
     origamiFound_.clear();
     kitsGiven_ = -1;
+    vertibird = {};
     whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
     whaleGuess_ = -1, whaleWait_ = 0, friendDrunk_[0] = friendDrunk_[1] = toast_ = false, saidDrunk_ = 0;
     wandererWait_ = 0, clueAt_ = 0;
@@ -1003,6 +1005,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
             if (whaleSecret_.stage < 0 || whaleSecret_.stage > WhaleSecret::kFound || whaleSecret_.mine < 0 || whaleSecret_.mine > 9 || whaleSecret_.theirs < 0 || whaleSecret_.theirs > 9) whaleSecret_ = {};
         }
         else if (s.tag == fourcc("RADI")) io(r, x_.onAir);
+        else if (s.tag == fourcc("VBRD")) {
+            io(r, vertibird.world, vertibird.pos[0], vertibird.pos[1], vertibird.pos[2], vertibird.yaw);
+            if (!r.ok() || !vertibird.sane()) vertibird = {};
+        }
         else if (s.tag == kBody) for (uint32_t& slot : bodySlots) io(r, slot);
         else if (s.tag == kChar) {
             const auto back = std::find_if(secs.begin(), secs.end(), [](const SaveSection& x) { return x.tag == kBack; });

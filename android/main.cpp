@@ -3092,12 +3092,22 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
 void updateVertibird(App& app, float dt) {
     VertibirdView& v = app.vertibird;
     f3::Vertibird& c = v.craft;
-    const bool guest = visiting(app), can = !guest && app.options.vertibird && app.game.active() && app.exterior.active() && !app.coop.active();
+    const bool guest = visiting(app);
+    // Dónde se quedó va con la partida: al cargar una que lo tenga, sigue pedido
+    f3::GameWorld* gw = guest || app.coop.active() || !app.game.active() ? nullptr : app.game.world();
+    if (gw && v.loads != gw->loads()) {
+        v.loads = gw->loads();
+        if (c.aboard) leaveSeat(app);
+        c.leave();
+        if (gw->vertibird.world) app.options.vertibird = true;
+    }
+    if (gw && !c.aboard && !app.options.vertibird) gw->vertibird = {};
+    const bool can = gw && app.options.vertibird && app.exterior.active();
     if (guest && !c.aboard && (!app.game.active() || !followHost(app, dt)) && c.here) c.leave();
     if (!can && !c.here && !v.voice) return;  // con el ruido aún puesto, sigue hasta callarlo
     if (c.here && !c.aboard && !guest) {
         const float far = std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]);
-        if (!can || app.exterior.worldId() != v.world || far > 14000) c.leave();  // si sigue pedido, viene otra vez
+        if (!can || app.exterior.worldId() != v.world || far > 14000) c.leave();  // vuelve a estar al acercarse a donde se quedó
     }
     if (!c.aboard) v.ask = std::max(0.0f, v.ask - dt);
     if (can || (guest && c.here)) {
@@ -3105,7 +3115,12 @@ void updateVertibird(App& app, float dt) {
         v.upload([](const f3::Image& im) { return makeTexture(im); }, [](const f3::CellScene& sc, size_t mi, size_t si) {
             return makeGpuShape(sc.models[mi].shapes[si], int(si), false, sc.shapeTexture[mi][si], sc.textures);
         });
-        if (can && v.ready() && !c.here && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
+        const bool parked = can && gw->vertibird.world;
+        if (parked && v.ready() && !c.here && gw->vertibird.near(app.exterior.worldId(), app.player)) {
+            c.park(gw->vertibird), v.world = gw->vertibird.world;
+            LOGI("vertibird: donde se dejó, en (%.0f %.0f %.0f)", c.pos[0], c.pos[1], c.pos[2]);
+        }
+        if (can && !parked && v.ready() && !c.here && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
             v.ask = 3;
             if (c.call(app.player, app.playerYaw, vertibirdWorld(app))) {
                 v.world = app.exterior.worldId(), v.refused = false;
@@ -3119,6 +3134,10 @@ void updateVertibird(App& app, float dt) {
     }
     if (!app.options.vertibird) v.refused = false, v.ask = 0;
     if (c.here && !c.aboard && !guest && !menuInFront(app)) c.update({}, dt, {});  // se le paran las hélices
+    if (gw && c.here && !c.flying && app.options.vertibird) {
+        gw->vertibird.world = v.world, gw->vertibird.yaw = c.yaw;
+        std::memcpy(gw->vertibird.pos, c.pos, sizeof c.pos);
+    }
     const float hub[3] = {0, -149, 440};
     float at[3];
     c.toWorld(hub, at);

@@ -100,6 +100,20 @@ bool Vertibird::landable(const VertibirdWorld& w, float x, float y, float z, flo
     return true;
 }
 
+bool ParkedVertibird::near(uint32_t where, const float at[3]) const {
+    return world && where == world && std::hypot(pos[0] - at[0], pos[1] - at[1]) < kNear;
+}
+bool ParkedVertibird::sane() const {
+    bool ok = std::isfinite(yaw) && std::fabs(yaw) < 100;
+    for (float x : pos) ok = ok && std::isfinite(x) && std::fabs(x) < 1e6f;
+    return ok;
+}
+void Vertibird::park(const ParkedVertibird& p) {
+    *this = Vertibird();
+    here = true, yaw = p.yaw;
+    std::memcpy(pos, p.pos, sizeof pos);
+}
+
 bool Vertibird::call(const float at[3], float facing, const VertibirdWorld& w) {
     Vertibird v;
     float best = 1e9f;

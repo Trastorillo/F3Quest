@@ -98,6 +98,21 @@ int premioCommand(int argc, char** argv) {
     check(p.cs.dropItem(kRepairKit, 1) && p.cs.playerInventory().count(kRepairKit) == listed - 1, "se puede soltar");
     const std::vector<uint8_t> dropped = p.w->saveGame();
     check(p.w->loadGame(dropped, &err) && kits() == listed - 1, "y la partida se guarda y se abre con él en el suelo " + err);
+    {   // El Vertibird se queda donde se dejó, también en la partida guardada
+        ParkedVertibird& v = p.w->vertibird;
+        const uint32_t world = esm.byEditorId("Wasteland")->formId;
+        const float at[3] = {-2931, -21602, 12966}, by[3] = {-1500, -20000, 13000}, far[3] = {40000, 20000, 9000};
+        v.world = world, v.yaw = 1.25f, std::memcpy(v.pos, at, sizeof at);
+        const std::vector<uint8_t> parked = p.w->saveGame();
+        check(p.w->loadGame(before, &err) && !p.w->vertibird.world, "el Vertibird no pasa a otra partida que no lo tenía");
+        check(p.w->loadGame(parked, &err) && v.world == world && v.yaw == 1.25f && !std::memcmp(v.pos, at, sizeof at), "y se guarda dónde se dejó " + err);
+        check(v.near(world, by) && !v.near(world, far) && !v.near(world + 1, by), "está al volver cerca, y no lejos ni en otro mundo");
+        Vertibird c;
+        c.park(v);
+        check(c.here && !c.flying && !c.aboard && c.yaw == 1.25f && !std::memcmp(c.pos, at, sizeof at), "en el mismo sitio, parado");
+        v.pos[1] = std::nanf("");
+        check(p.w->loadGame(p.w->saveGame(), &err) && !p.w->vertibird.world, "y un sitio roto se olvida, sin perder la partida");
+    }
     check(p.w->loadGame(before, &err) && !p.w->origamiFound() && !p.w->kitsOwed() && !kits(), "otra partida, de cero");
     std::printf("%d fallos\n", failures);
     return failures ? 1 : 0;

@@ -31,6 +31,16 @@ struct VertibirdInput {
     float forward = 0, side = 0, turn = 0, lift = 0;  // de -1 a 1: adelante, derecha, girar a la derecha, subir
 };
 
+// Dónde se ha quedado, para que siga ahí al volver: al salir de un interior, tras un viaje o al cargar la partida (va con ella,
+// GameWorld::vertibird). world 0: no hay ninguno
+struct ParkedVertibird {
+    static constexpr float kNear = 13000;       // a menos, está; si no, solo se recuerda
+    uint32_t world = 0;
+    float pos[3] = {0, 0, 0}, yaw = 0;
+    bool near(uint32_t where, const float at[3]) const;
+    bool sane() const;                          // lo leído de una partida
+};
+
 class Vertibird {
 public:
     static constexpr float kSpeed = 1200, kBack = 450, kSide = 450, kLift = 420;  // unidades/s
@@ -54,6 +64,7 @@ public:
     // Busca sitio llano cerca de at, a ser posible delante, y lo deja posado con el morro de lado. false: no cabe
     bool call(const float at[3], float facing, const VertibirdWorld& w);
     void leave() { *this = Vertibird(); }
+    void park(const ParkedVertibird& p);  // otra vez donde se dejó, parado
     // En las gafas de un invitado: donde lo lleva el anfitrión
     void follow(const float at[3], float heading, bool inAir, float props, float engines, float dt);
     // Cada fotograma, con alguien a bordo o sin nadie. Devuelve lo que acaba de pasar

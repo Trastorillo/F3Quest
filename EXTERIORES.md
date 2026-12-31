@@ -272,6 +272,8 @@ en toda su longitud si se pone en (0, -200, 220). De la cabina se quita todo lo 
 - Sin mandos, sentado, la mano no tiene sitio para bajar: pilotando (`HandGesturesInput::craft`) 4 cm ya bajan y 12 son a tope, y
   levantarla de las piernas a su altura no sube.
 - Dentro no hacen daño al jugador y no se guarda hasta bajar.
+- Se queda donde se deja (`ParkedVertibird`, `GameWorld::vertibird`): al salir de un interior, tras un viaje o al cargar, que va en la
+  partida (sección VBRD; las versiones de antes se la saltan). Para traerlo al lado, se quita y se pone otra vez en Settings.
 - Con amigos lo pone y lo pilota el anfitrión, y los invitados suben a su lado (`kVertibirdSeats`). Cada postura lleva detrás un
   paquete `kRide` con el sitio del aparato en ese momento; `seatFriend` sienta a cada uno en el de aquí, para que no tiemble a toda
   velocidad. Cada invitado se ve en el asiento de al lado del piloto, y al otro invitado, detrás. La idea viene de los mods de J3X

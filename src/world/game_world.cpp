@@ -353,6 +353,7 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
         return false;
     }
     ++loads_;
+    vertibird = {};
     setCell(player(), cell->formId);
     enterCell(cell->formId);
     rt_.newGame();

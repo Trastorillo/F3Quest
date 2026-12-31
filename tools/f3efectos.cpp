@@ -9,6 +9,7 @@
 //       que hay que pintar, con 2 y con 3 celdas alrededor
 //   f3info efectos <Data> memoria <celda>...  lo que ocupan en la GPU las texturas de una celda interior y sus mapas de brillo
 //   f3info efectos <Data> inventario     tipos de bloque de efectos: en cuántos nif salen, en todo el juego y en Megatón
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -703,6 +704,74 @@ int windCheck(const std::string& dir) {
     return ok ? 0 : 1;
 }
 
+// Los sitios que empiezan por prefix, andando y girando la cabeza a 72 Hz pegado a cada efecto: nada puede encenderse y apagarse
+// de un fotograma a otro, ni salir un número roto
+int flicker(const std::string& dir, const std::string& prefix) {
+    EsmFile esm;
+    GameData gd;
+    if (!openAll(dir, esm, gd)) return 1;
+    int bad = 0, cells = 0, seen = 0;
+    std::map<std::string, int> worst;
+    for (const Record& c : esm.records()) {
+        if (c.type != fourcc("CELL")) continue;
+        const std::string id = esm.editorId(c);
+        if (id.rfind(prefix, 0) != 0) continue;
+        CellScene sc;
+        std::string err;
+        if (!buildCell(esm, gd, id, sc, &err)) continue;
+        ++cells;
+        std::vector<std::array<float, 3>> at;
+        for (const Placement& p : sc.placements)
+            if (p.model >= 0 && sc.models[size_t(p.model)].fx && at.size() < 60) at.push_back({p.m[12], p.m[13], p.m[14]});
+        SceneFx fx;
+        FxFrame frame;
+        FxView v;
+        v.dt = 1 / 72.0f;
+        float maxStep = 0;
+        for (const auto& a : at) {
+            std::vector<std::vector<FxShapeState>> was(sc.placements.size()), was2(sc.placements.size());
+            float light1 = -1, light2 = -1;
+            for (int f = 0; f < 144; ++f) {
+                const float k = f / 72.0f, yaw = 0.8f * std::sin(k * 2.2f), pitch = 0.5f * std::sin(k * 3.1f);
+                const float side = 60 * std::sin(k * 1.7f);
+                v.eye[0] = a[0] + side, v.eye[1] = a[1] - 160 + 150 * k, v.eye[2] = a[2] + 20;
+                v.fwd[0] = -std::sin(yaw) * std::cos(pitch), v.fwd[1] = std::cos(yaw) * std::cos(pitch), v.fwd[2] = std::sin(pitch);
+                v.side[0] = std::cos(yaw), v.side[1] = std::sin(yaw), v.side[2] = 0;
+                v.time += double(v.dt);
+                frame.begin(v);
+                fx.update(sc, v, frame, [](int) { return 0u; }, {});
+                for (const FxVertex& q : frame.vertices) if (!std::isfinite(q.pos[0] + q.pos[1] + q.pos[2])) { ++worst["vertice roto en " + id]; break; }
+                for (size_t i = 0; i < sc.placements.size(); ++i) {
+                    const auto* s = sc.placements[i].model >= 0 ? fx.shapes(int(i)) : nullptr;
+                    if (!s) continue;
+                    ++seen;
+                    if (was[i].size() == s->size() && was2[i].size() == s->size())
+                        for (size_t n = 0; n < s->size(); ++n) {
+                            auto val = [](const FxShapeState& x) { return x.hidden ? 0.0f : x.alpha; };
+                            const float x = val((*s)[n]), y = val(was[i][n]), z = val(was2[i][n]);
+                            bool broken = !std::isfinite((*s)[n].alpha);
+                            for (float d : (*s)[n].delta.r) broken = broken || !std::isfinite(d);
+                            for (float d : (*s)[n].delta.t) broken = broken || !std::isfinite(d);
+                            const std::string name = sc.modelKeys[size_t(sc.placements[i].model)] + " forma " + std::to_string(n) + " en " + id;
+                            if (broken) ++worst["roto: " + name];
+                            else if ((x - y) * (y - z) < 0 && std::min(std::fabs(x - y), std::fabs(y - z)) > 0.25f) ++worst["parpadea: " + name];
+                            maxStep = std::max(maxStep, std::fabs(x - y));
+                        }
+                    was2[i] = was[i], was[i] = *s;
+                }
+                float light = 0;
+                for (size_t q = 0; q < frame.vertices.size(); q += 4) light += frame.vertices[q].color[3] / 255.0f;
+                if (light2 >= 0 && (light - light1) * (light1 - light2) < 0 && std::min(std::fabs(light - light1), std::fabs(light1 - light2)) > 0.3f * std::max(6.0f, light1)) ++worst["partículas a saltos en " + id];
+                light2 = light1, light1 = light;
+            }
+        }
+        std::printf("%s: %zu efectos, salto mayor %.2f\n", id.c_str(), at.size(), double(maxStep));
+    }
+    for (const auto& w : worst) std::printf("  %6d  %s\n", w.second, w.first.c_str()), ++bad;
+    std::printf("%d sitios, %d estados mirados\n%d mal\n", cells, seen, bad);
+    return bad || !cells;
+}
+
 }  // namespace
 
 int efectosCommand(int argc, char** argv) {
@@ -777,6 +846,7 @@ int efectosCommand(int argc, char** argv) {
         return 0;
     }
     if (what == "viento") return windCheck(argv[2]);
+    if (what == "parpadeo") return flicker(argv[2], argc > 4 ? argv[4] : "Vault101");
     if (what == "datos") return statistics(argv[2]);
     if (what == "sitios" && argc > 4) return places(argv[2], argv[4], argc > 5 ? argv[5] : "");
     if (what == "nif" && argc > 4) return showNifs(argv[2], argc - 4, argv + 4);

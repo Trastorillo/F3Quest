@@ -18,6 +18,7 @@ struct VertibirdView {
     f3::Vertibird craft;
     uint32_t world = 0;                   // en qué mundo está
     float ask = 0;                        // s hasta volver a buscarle sitio
+    uint32_t loads = 0;                   // la partida que se está jugando (GameWorld::loads)
     bool refused = false;                 // ya se ha dicho que aquí no cabe
     // El piloto: dónde tenía la cabeza en la sala al sentarse, y cuánto gira la sala respecto al aparato
     bool anchored = false;
