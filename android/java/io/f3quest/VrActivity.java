@@ -55,6 +55,30 @@ public class VrActivity extends NativeActivity {
         return new RelaySocket();
     }
 
+    private WorldRadio radio;
+
+    /** Llamado desde C++ (la radio del Vertibird), una vez. */
+    public synchronized WorldRadio worldRadio() {
+        if (radio == null) radio = new WorldRadio();
+        return radio;
+    }
+
+    @Override
+    protected void onPause() {
+        synchronized (this) {
+            if (radio != null) radio.hush(true);
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        synchronized (this) {
+            if (radio != null) radio.hush(false);
+        }
+    }
+
     private android.net.wifi.WifiManager.WifiLock wifi;
     private android.net.wifi.WifiManager.MulticastLock broadcasts;
 
@@ -97,6 +121,10 @@ public class VrActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        synchronized (this) {
+            if (radio != null) radio.close();
+            radio = null;
+        }
         dropBeacons();
         if (wifi != null && wifi.isHeld()) wifi.release();
         if (broadcasts != null && broadcasts.isHeld()) broadcasts.release();

@@ -357,6 +357,54 @@ std::vector<uint8_t> packHands(uint32_t from, const Pose& p) {
     return w.out;
 }
 
+bool Radio::on() const {
+    for (uint8_t b : uuid) if (b) return true;
+    return false;
+}
+
+bool Radio::set(const std::string& id) {
+    uint8_t out[16] = {};
+    if (!id.empty()) {
+        if (id.size() != 36) return false;
+        size_t n = 0;
+        for (size_t i = 0; i < id.size(); ++i) {
+            if (i == 8 || i == 13 || i == 18 || i == 23) {
+                if (id[i] != '-') return false;
+                continue;
+            }
+            const char c = id[i];
+            const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (v < 0) return false;
+            out[n / 2] = uint8_t(out[n / 2] << 4 | v), ++n;
+        }
+    }
+    std::memcpy(uuid, out, sizeof uuid);
+    return true;
+}
+
+std::string Radio::id() const {
+    if (!on()) return {};
+    std::string s;
+    for (size_t i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) s += '-';
+        s += "0123456789abcdef"[uuid[i] >> 4], s += "0123456789abcdef"[uuid[i] & 15];
+    }
+    return s;
+}
+
+// Con el mismo número de elección (dos a la vez), una cualquiera, pero la misma en todas las gafas
+bool Radio::newer(const Radio& o) const {
+    return stamp != o.stamp ? stamp > o.stamp : std::memcmp(uuid, o.uuid, sizeof uuid) > 0;
+}
+
+std::vector<uint8_t> packRadio(uint32_t from, const Pose& p) {
+    if (!p.radio.stamp) return {};
+    Writer w = start(Kind::kRadio, from);
+    w.u32(p.radio.stamp);
+    w.out.insert(w.out.end(), p.radio.uuid, p.radio.uuid + 16);
+    return w.out;
+}
+
 std::vector<uint8_t> packRide(uint32_t from, const Pose& p) {
     if (!p.ride.on) return {};
     Writer w = start(Kind::kRide, from);
@@ -468,6 +516,14 @@ Packet unpack(const uint8_t* data, size_t size) {
                 for (int f = 0; f < 5; ++f)
                     for (int s = 0; s < 3; ++s) getDir(r, k.pose.fingers[h].dir[f][s]), getDir(r, k.pose.fingers[h].hinge[f][s]);
             }
+            break;
+        }
+        case uint32_t(Kind::kRadio): {
+            k.kind = Kind::kRadio;
+            k.pose.radio.stamp = r.u32();
+            for (uint8_t& b : k.pose.radio.uuid) b = uint8_t(r.u8());
+            // Una vuelta entera a la cuenta no se da eligiendo emisoras: es de alguien que quiere que no se pueda cambiar
+            if (!k.pose.radio.stamp || k.pose.radio.stamp > 1000000) return bad;
             break;
         }
         case uint32_t(Kind::kRide): {

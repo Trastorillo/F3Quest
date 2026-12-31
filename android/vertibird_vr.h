@@ -1,6 +1,7 @@
 // El Vertibird en las gafas: lo carga en otro hilo, lo sube poco a poco y lo pinta. Cómo vuela, en world/vertibird.h; los mandos
 // y subirse a él, en main.cpp.
 #pragma once
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <future>
@@ -10,6 +11,7 @@
 #include "data/dds.h"
 #include "gpu_shape.h"
 #include "log.h"
+#include "world/cabin_radio.h"
 #include "world/vertibird.h"
 
 struct VertibirdView {
@@ -40,7 +42,12 @@ struct VertibirdView {
                 std::vector<uint8_t> buf;
                 l->images.resize(l->model.scene.textures.size());
                 for (size_t i = 0; i < l->images.size(); ++i)
-                    if (data->read(l->model.scene.textures[i], buf)) f3::decodeSceneTexture(l->model.scene.textures[i], buf, l->images[i], 1024);
+                    if (l->model.scene.textures[i] == f3::kRadioTexture) {  // lo que se ve en ella lo pone paint
+                        f3::Image& im = l->images[i];
+                        im.width = f3::CabinRadio::kWide, im.height = f3::CabinRadio::kHigh;
+                        im.rgba.assign(size_t(im.width) * size_t(im.height) * 4, 255);
+                        for (size_t k = 0; k < im.rgba.size(); ++k) if (k % 4 != 3) im.rgba[k] = 8;
+                    } else if (data->read(l->model.scene.textures[i], buf)) f3::decodeSceneTexture(l->model.scene.textures[i], buf, l->images[i], 1024);
                 return l;
             });
             return;
@@ -66,16 +73,26 @@ struct VertibirdView {
             F3LOG(ANDROID_LOG_INFO, "vertibird: %zu piezas, %zu texturas, cabina %d", sc.placements.size(), textures_.size(), model_->model.cabin());
         }
     }
+    // La pantalla de la radio. Solo cuando cambia
+    void paint(const vrtext::Canvas& c) {
+        const auto& all = model_->model.scene.textures;
+        const size_t i = size_t(std::find(all.begin(), all.end(), f3::kRadioTexture) - all.begin());
+        if (i >= textures_.size() || !textures_[i]) return;
+        glBindTexture(GL_TEXTURE_2D, textures_[i]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, c.w, c.h, GL_RGBA, GL_UNSIGNED_BYTE, c.px.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
     bool cabin() const { return model_ && model_->model.cabin(); }
     // Una vez por fotograma. eye: entre los dos ojos
     void pose(const float eye[3], const f3::CellScene& outside) {
         if (!ready() || !craft.here) return;
         f3::poseVertibird(model_->model, craft, eye);
         for (size_t i = 0; i < model_->model.scene.placements.size(); ++i) shown_[i] = !model_->model.scene.placements[i].hidden;
-        // Dentro no da el sol: la luz que entra por las ventanas y la de los paneles
+        // Dentro el sol da flojo: es sobre todo la luz que entra por el cristal. Las lámparas las pone el modelo (kGlows)
         for (int k = 0; k < 3; ++k) {
-            shade_.ambientG[k] = std::min(1.0f, 0.16f + 0.75f * outside.ambientG[k] + 0.18f * outside.directionalG[k]);
-            shade_.directionalG[k] = 0, shade_.directionalDir[k] = outside.directionalDir[k], shade_.fogColor[k] = outside.fogColor[k];
+            shade_.ambientG[k] = std::min(1.0f, 0.12f + 0.7f * outside.ambientG[k] + 0.1f * outside.directionalG[k]);
+            shade_.directionalG[k] = 0.3f * outside.directionalG[k], shade_.directionalDir[k] = outside.directionalDir[k], shade_.fogColor[k] = outside.fogColor[k];
         }
         shade_.fogNear = 1e6f, shade_.fogFar = 2e6f, shade_.fogPower = 1;
     }
@@ -83,7 +100,7 @@ struct VertibirdView {
         if (!ready() || !craft.here) return;
         using M = f3::VertibirdModel;
         auto& ps = model_->model.scene.placements;
-        const auto inner = [&](size_t i) { return int(i) == model_->model.part[M::kCabin] || int(i) == model_->model.part[M::kSeats]; };
+        const auto inner = [&](size_t i) { return int(i) == model_->model.part[M::kCabin] || int(i) == model_->model.part[M::kSeats] || int(i) == model_->model.part[M::kThings] || int(i) == model_->model.part[M::kScreen]; };
         for (int turn = 0; turn < 2; ++turn) {
             bool any = false;
             for (size_t i = 0; i < ps.size(); ++i) ps[i].hidden = !shown_[i] || inner(i) != (turn == 0), any = any || !ps[i].hidden;

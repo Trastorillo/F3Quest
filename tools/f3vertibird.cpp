@@ -1,5 +1,6 @@
 // f3info vertibird <Data> fichas                 los registros del juego con un modelo de Vertibird, y lo que miden
 //                         nodos <modelo.nif>     sus piezas, con su nodo, sus medidas y sus animaciones
+//                         triangulos <modelo.nif>
 //                         vuelo                  despega, frena ante un muro, pasa una montaña, se posa y baja el piloto
 //                         yermo <celda>...       lo mismo en el Yermo de verdad, a la puerta de esas celdas interiores
 //                         puesto <salida.png> <x> <y> <z> <rumbo> <inclinación> [hélices 0-1] [motores rad]   el que se pilota, desde ahí
@@ -25,6 +26,7 @@
 #include "world/exterior.h"
 #include "world/player_body.h"
 #include "world/spot.h"
+#include "world/cabin_radio.h"
 #include "world/vertibird.h"
 
 using namespace f3;
@@ -52,6 +54,22 @@ int records(const EsmFile& esm, const GameData& gd) {
                         lo[2], hi[2]);
         }
     }
+    return 0;
+}
+
+// Los triángulos de un modelo, para verlos en otro programa: forma, vértices y coordenadas de la textura
+int triangles(const GameData& gd, const char* path) {
+    std::vector<uint8_t> bytes;
+    NifModel m;
+    if (!gd.read(path, bytes) || !loadNif(bytes.data(), bytes.size(), m)) return 1;
+    for (size_t s = 0; s < m.shapes.size(); ++s)
+        for (size_t i = 0; i < m.shapes[s].indices.size(); ++i) {
+            const size_t v = m.shapes[s].indices[i];
+            const NifShape& q = m.shapes[s];
+            if (i % 3 == 0) std::printf("%zu", s);
+            std::printf(" %.2f %.2f %.2f %.4f %.4f", q.positions[v * 3], q.positions[v * 3 + 1], q.positions[v * 3 + 2], q.uvs.empty() ? 0 : q.uvs[v * 2], q.uvs.empty() ? 0 : q.uvs[v * 2 + 1]);
+            if (i % 3 == 2) std::puts("");
+        }
     return 0;
 }
 
@@ -143,6 +161,19 @@ int picture(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     return renderPreview(sc, imgs, cam, 800, 500, argv[4]) ? 0 : 1;
 }
 
+// Emisoras de mentira, como las da WorldRadio.java
+std::string radioId(int i) {
+    char s[40];
+    std::snprintf(s, sizeof s, "b1201e74-2979-44d8-866e-%012d", i + 1);
+    return s;
+}
+std::string radioList(const std::string& code, int n) {
+    static const char* const kNames[] = {"Radio Uno", "Classic Swing FM", "Radio Paradise", "Jazz & Blues 24h", "La Voz de la Montaña", "Радио Джаз", "Une radio avec un nom vraiment très très long 101.5"};
+    std::string s = code + "\n";
+    for (int i = 0; i < n; ++i) s += radioId(i) + "\t" + kNames[i % 7] + "\t" + (i % 3 ? "128K" : "ES") + "\n";
+    return s;
+}
+
 int placed(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     VertibirdModel m;
     std::string err;
@@ -158,7 +189,15 @@ int placed(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     std::vector<Image> imgs(m.scene.textures.size());
     std::vector<uint8_t> buf;
     for (size_t i = 0; i < imgs.size(); ++i)
-        if (gd.read(m.scene.textures[i], buf)) decodeSceneTexture(m.scene.textures[i], buf, imgs[i], 512);
+        if (m.scene.textures[i] == kRadioTexture) {
+            CabinRadio r;
+            vrtext::Canvas c;
+            MenuHits hits;
+            r.aboard(true), r.give(radioList("", 40)), r.press({0, 0, 0, 0, MenuHit::kRow, 2}), r.hear(CabinRadio::kOn, "Radio Paradise");
+            const MenuHit over{0, 0, 0, 0, MenuHit::kRow, 4};
+            r.draw(c, hits, &over);
+            imgs[i].width = c.w, imgs[i].height = c.h, imgs[i].rgba = c.px;
+        } else if (gd.read(m.scene.textures[i], buf)) decodeSceneTexture(m.scene.textures[i], buf, imgs[i], 512);
         else std::printf("falta %s\n", m.scene.textures[i].c_str());
     size_t tris = 0;
     for (const Placement& p : m.scene.placements) for (const NifShape& s : m.scene.models[size_t(p.model)].shapes) tris += p.hidden ? 0 : s.indices.size() / 3;
@@ -484,9 +523,106 @@ int wasteland(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
 }
 }  // namespace
 
+// La pantalla de la radio: lo que se señala desde cada asiento es lo que se elige, y la elección llega a los demás
+int radio() {
+    std::puts("La radio del Vertibird");
+    CabinRadio r;
+    std::vector<std::string> asked, played;
+    r.look = [&](const std::string& c) { asked.push_back(c); };
+    r.play = [&](const std::string& i) { played.push_back(i); };
+    vrtext::Canvas c;
+    MenuHits hits;
+    r.aboard(true);
+    check(asked.size() == 1 && asked[0].empty() && played.empty(), "al subir pide las más oídas y no suena nada");
+    r.give(radioList("ES", 5));
+    r.draw(c, hits, nullptr);
+    const auto rows = [&] { return std::count_if(hits.all.begin(), hits.all.end(), [](const MenuHit& h) { return h.kind == MenuHit::kRow; }); };
+    check(!rows(), "la lista de otro país no vale");
+    r.give(radioList("", 40));
+    check(r.draw(c, hits, nullptr) && rows() == CabinRadio::kRows && !r.draw(c, hits, nullptr), "sale la lista, y solo se pinta al cambiar");
+    // Desde los dos asientos, con el aparato girado, señalar cada zona y pulsarla
+    int wrong = 0, clicks = 0, out = 0;
+    for (int seat = 0; seat < 2; ++seat)
+        for (float yaw : {0.0f, 1.3f, -2.6f}) {
+            Vertibird v;
+            v.here = true, v.yaw = yaw, v.pos[0] = 5000, v.pos[1] = -3000, v.pos[2] = 900;
+            const auto metres = [&](const float w[3], float o[3]) { o[0] = (w[0] - v.pos[0]) / 70, o[1] = (w[2] - v.pos[2]) / 70, o[2] = -(w[1] - v.pos[1]) / 70; };
+            float mw[3], rw[3], ew[3], mid[3], right[3], eye[3], model[16];
+            v.radioScreen(mw, rw), v.toWorld(kVertibirdSeats[seat].eye, ew);
+            metres(mw, mid), metres(rw, right), metres(ew, eye);
+            radioPanel(mid, right, model);
+            MenuPointer p;
+            MenuPointer::Panel panel;
+            panel.id = &r, panel.model = model, panel.hits = &hits, panel.halfW = kRadioWide / 2 / 70, panel.halfH = kRadioHigh / 2 / 70;
+            // La derecha del panel tiene que ser la derecha de quien mira
+            const float look[3] = {mid[0] - eye[0], mid[1] - eye[1], mid[2] - eye[2]};
+            if (look[2] * (right[0] - mid[0]) - look[0] * (right[2] - mid[2]) > 0) ++wrong;
+            for (const MenuHit& h : hits.all) {
+                MenuPointer::Ray ray;
+                ray.valid = true;
+                const float x = ((h.x0 + h.x1) / 2 - 0.5f) * 2 * panel.halfW, y = (0.5f - (h.y0 + h.y1) / 2) * 2 * panel.halfH;
+                for (int k = 0; k < 3; ++k) ray.from[k] = eye[k], ray.dir[k] = mid[k] + model[k] * x + model[4 + k] * y - eye[k];
+                ray.from[1] -= 0.3f, ray.dir[1] += 0.3f;  // de la mano, no de los ojos
+                const float l = std::sqrt(ray.dir[0] * ray.dir[0] + ray.dir[1] * ray.dir[1] + ray.dir[2] * ray.dir[2]);
+                for (float& d : ray.dir) d /= l;
+                int got = 0;
+                for (int t = 0; t < 60; ++t) {
+                    ray.press = t > 30 && t < 40;
+                    const MenuPointer::Out o = p.update(1.0f / 72, ray, panel);
+                    if (o.click) ++got, wrong += o.hit.kind != h.kind || o.hit.index != h.index;
+                }
+                clicks += got, wrong += got != 1;
+            }
+            MenuPointer::Ray away;
+            away.valid = true, away.from[0] = eye[0], away.from[1] = eye[1], away.from[2] = eye[2], away.dir[1] = 1, away.dir[2] = 0;
+            out += p.update(1.0f / 72, away, panel).on;
+        }
+    check(!wrong && clicks == 6 * int(hits.all.size()) && !out, "desde los dos asientos se pulsa justo lo que se señala");
+    const auto row = [&](int i) { return r.press({0, 0, 0, 0, MenuHit::kRow, i}); };
+    const auto button = [&](int i) { return r.press({0, 0, 0, 0, MenuHit::kButton, i}); };
+    row(3);
+    check(played.size() == 1 && played[0] == radioId(3) && r.tuned().stamp == 1, "elegir una la pone");
+    r.hear(CabinRadio::kOn, ""), row(3);
+    check(played.back().empty() && !r.tuned().on() && r.tuned().stamp == 2, "y otra vez, la apaga");
+    row(5), r.hear(CabinRadio::kFailed, ""), row(5);
+    check(played.size() == 4 && played[2] == played[3], "una que no sonaba se vuelve a intentar");
+    r.scroll(1000), r.draw(c, hits, nullptr);
+    check(rows() == 5, "se llega al final de la lista");
+    button(0), r.give("?\nES\tSpain\t900\nJP\tJapan\t300\n"), row(1);
+    check(asked.size() == 3 && asked[1] == "?" && asked[2] == "JP", "por países");
+    r.give("JP\n!");
+    for (int i = 0; i < 11 * 72; ++i) r.update(1.0f / 72);
+    check(asked.size() == 4 && asked[3] == "JP", "sin internet, lo intenta otra vez al rato");
+    for (int i = 0; i < 20; ++i) button(4);
+    const float low = r.volume();
+    for (int i = 0; i < 20; ++i) button(5);
+    check(low == 0 && r.volume() == 1, "el volumen, de nada a todo");
+    // Entre los que van a bordo
+    CabinRadio a, b;
+    std::string heard;
+    b.play = [&](const std::string& i) { heard = i; };
+    a.aboard(true), a.give(radioList("", 9)), a.press({0, 0, 0, 0, MenuHit::kRow, 7});
+    check(b.adopt(a.tuned()) && heard.empty(), "quien no va a bordo no la oye");
+    b.aboard(true);
+    check(heard == radioId(7) && !b.adopt(a.tuned()), "al subir, la que hay puesta");
+    b.give(radioList("", 9)), b.press({0, 0, 0, 0, MenuHit::kRow, 1});
+    check(a.adopt(b.tuned()) && a.tuned().id() == radioId(1) && !b.adopt(a.tuned()), "el copiloto la cambia para los dos");
+    a.press({0, 0, 0, 0, MenuHit::kRow, 2}), b.press({0, 0, 0, 0, MenuHit::kRow, 4});
+    const f3net::Radio x = a.tuned(), y = b.tuned();
+    a.adopt(y), b.adopt(x);
+    check(a.tuned().id() == b.tuned().id(), "eligiendo los dos a la vez, acaban con la misma");
+    b.aboard(false);
+    check(heard.empty(), "al bajar se calla");
+    b.forget(), b.aboard(true);
+    check(!b.tuned().stamp && heard.empty(), "en otra partida empieza apagada");
+    std::printf(bad ? "%d fallos\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}
+
 int vertibirdCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     if (std::string(argv[3]) == "vuelo") return flight();
+    if (std::string(argv[3]) == "radio") return radio();
     EsmFile esm;
     GameData gd;
     std::string err;
@@ -497,6 +633,7 @@ int vertibirdCommand(int argc, char** argv) {
     if (what == "metal" && argc > 10) return metal(gd, argc, argv);
     if (what == "puesto" && argc > 9) return placed(esm, gd, argc, argv);
     if (what == "encaje") return fit(gd);
+    if (what == "triangulos" && argc > 4) return triangles(gd, argv[4]);
     if (what == "nodos" && argc > 4) return pieces(gd, argv[4]);
     if (what == "piezas" && argc > 10) return picture(esm, gd, argc, argv);
     return 2;

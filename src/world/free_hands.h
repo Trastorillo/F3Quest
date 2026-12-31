@@ -51,7 +51,7 @@ struct HandGesturesInput {
     bool menuPressed = false;    // el gesto de menú del sistema, con la izquierda
     bool systemGesture[2] = {false, false};  // está llamando al menú de las gafas: no es para el juego
     bool menu = false;           // hay un menú delante: los gestos eligen en él
-    bool pointer = false;        // y se maneja con el láser (menu_pointer.h): el pellizco derecho es suyo
+    bool pointer = false;        // y se maneja con el láser (menu_pointer.h): el pellizco derecho es suyo. Sin menu, la pantalla de radio del Vertibird: la izquierda sigue pilotando
     bool pip = false;            // es el Pip-Boy: mirarse otra vez la muñeca lo cierra
     bool pipWrist = false;       // y está en la muñeca: lo cierra bajar el brazo
     bool vats = false;           // es V.A.T.S.: los gatillos siguen valiendo

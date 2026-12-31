@@ -17,6 +17,7 @@ add_library(f3data STATIC
     src/data/dds.cpp
     src/data/png.cpp
     src/data/session_log.cpp
+    src/world/cabin_radio.cpp
     src/world/cell.cpp
     src/world/collision.cpp
     src/world/exterior_walk.cpp

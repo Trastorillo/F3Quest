@@ -433,9 +433,9 @@ void HandGestures::pistol(const HandGesturesInput& in, const HandShape& s, float
     }
     if (shut < 0.45f) upSeen_ = false;
     // Señalar en un menú es la misma mano: al cerrarlo hay que deshacerla para que cuente
-    if (in.menu) drawn_ = true, upSeen_ = false, upTime_ = downTime_ = 0;
+    if (in.menu || in.pointer) drawn_ = true, upSeen_ = false, upTime_ = downTime_ = 0;
     else if (shut < 0.45f || s.curl[0] > 0.55f || downTime_ > 0.1f) drawn_ = false;
-    if (in.menu || shut < 0.55f || pinch_[1].on) {
+    if (in.menu || in.pointer || shut < 0.55f || pinch_[1].on) {
         upTime_ = downTime_ = 0;
         return;
     }

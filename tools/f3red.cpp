@@ -368,6 +368,37 @@ void testRide(const Wifi& net) {
     check(!left, "y si deja de decir dónde está, ya no lo hay");
 }
 
+void testRadioPackets() {
+    std::puts("La emisora del Vertibird");
+    std::mt19937 rng(6);
+    bool whole = true;
+    size_t size = 0;
+    for (int i = 0; i < 20000 && whole; ++i) {
+        Pose p;
+        p.radio.stamp = 1 + rng() % 1000000;
+        if (i % 5) for (uint8_t& b : p.radio.uuid) b = uint8_t(rng());
+        const auto d = packRadio(5, p);
+        size = d.size();
+        const Packet k = unpack(d.data(), d.size());
+        Radio back;
+        whole = k.kind == Kind::kRadio && k.from == 5 && k.pose.radio.stamp == p.radio.stamp && back.set(k.pose.radio.id()) && !std::memcmp(back.uuid, p.radio.uuid, 16);
+    }
+    check(whole && size < 40, "ida y vuelta, " + std::to_string(size) + " bytes");
+    Pose p;
+    check(packRadio(5, p).empty(), "sin tocarla no se dice nada");
+    Radio r;
+    check(!r.set("https://example.com/radio.mp3") && !r.set("b1201e74-2979-44d8-866e-02f74347a8dZ") && !r.set("b1201e74297944d8866e02f74347a8d0") && !r.on(), "una dirección no es una emisora");
+    check(r.set("B1201E74-2979-44d8-866e-02f74347a8d0") && r.id() == "b1201e74-2979-44d8-866e-02f74347a8d0", "un número sí");
+    p.radio = r, p.radio.stamp = 4000000000u;
+    const auto far = packRadio(5, p);
+    check(unpack(far.data(), far.size()).kind == Kind::kBad, "una elección imposible de cambiar se tira");
+    p.radio.stamp = 3;
+    const auto good = packRadio(5, p);
+    size_t cut = 0;
+    for (size_t n = 0; n < good.size(); ++n) cut += unpack(good.data(), n).kind != Kind::kBad;
+    check(!cut, "cortada se tira");
+}
+
 void testRidePackets() {
     std::puts("El Vertibird");
     std::mt19937 rng(4);
@@ -1067,7 +1098,8 @@ int cabin(const std::string& dir, const std::string& out) {
     if (!buildVertibird(gd, m, &err) || !loadPlayerSeat(gd, vertibirdSeatPose(), body)) return std::printf("sin cabina o sin postura: %s\n", err.c_str()), 1;
     Vertibird v;
     v.here = v.flying = true, v.power = 1;
-    const float home[3] = {0, 0, 0};
+    float home[3];  // desde dentro, que es cuando no se pinta el casco
+    v.toWorld(kVertibirdSeats[0].eye, home);
     poseVertibird(m, v, home);
     const size_t own = m.scene.textures.size();
     for (const std::string& t : body.textures) m.scene.textures.push_back(t);
@@ -1267,6 +1299,7 @@ int redCommand(int argc, char** argv) {
     std::puts("Movimiento");
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testRidePackets();
+    testRadioPackets();
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testRide(n);
     testLinks();
     testSeal();

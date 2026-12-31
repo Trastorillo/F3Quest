@@ -261,7 +261,9 @@ hora del cielo se adelanta en la página (`SkySystem::setShift`: solo el cielo, 
 
 Settings > Flight > Vertibird (test). Fuera se posa uno en el llano más cercano. No es del juego original: usa su
 casco (`vehicles\vertibird.nif`, el único con motores y hélices sueltos y sin girar) y la cabina de Broken Steel, que tiene el mismo ancho
-en toda su longitud si se pone en (0, -200, 220). A la cabina se le quita el panel de las rendijas de delante, que no dejaba ver.
+en toda su longitud si se pone en (0, -200, 220). De la cabina se quita todo lo de delante de los pilotos por encima del salpicadero
+(`openCockpit`), que solo dejaba una rendija, y se ponen unas costillas finas; los dos asientos suben `kRaise` y el salpicadero baja
+`kDrop`. Atrás lleva objetos del juego (`kThings`) y tres luces (`kGlows`). `puesto` la pinta desde donde se diga.
 
 - `src/world/vertibird.*`: vuelo, frenado ante las paredes, sitios donde posarse y piezas. `android/vertibird_vr.h`: carga y pintado.
   `pilotVertibird` y `updateVertibird` (main.cpp): mandos, subir, bajar y sonido.
@@ -271,4 +273,9 @@ en toda su longitud si se pone en (0, -200, 220). A la cabina se le quita el pan
   paquete `kRide` con el sitio del aparato en ese momento; `seatFriend` sienta a cada uno en el de aquí, para que no tiemble a toda
   velocidad. Cada invitado se ve en el asiento de al lado del piloto, y al otro invitado, detrás. La idea viene de los mods de J3X
   (AGRADECIMIENTOS.md). Las versiones hasta la 3.4 no entienden `kRide` y siguen como antes. Lo prueba `red tres vertibird <Data>`.
+- Entre los dos asientos de delante hay una pantalla con emisoras de internet, las del directorio de la página Radio Mundial de
+  Trastorillo (radio-browser.info). Se señala con la mano o el mando derechos (`pointRadio`, main.cpp) y suena la misma para todos:
+  `kRadio` lleva el número de la emisora en el directorio y cuántas se han elegido ya (gana la última), nunca una dirección. Cada
+  gafa la busca y la pone por su cuenta, solo por https, con el reproductor de Android (`WorldRadio.java`, `android/world_radio.*`).
+  Qué se ve y qué se elige, en `src/world/cabin_radio.*`; lo prueba `f3info vertibird <Data> radio`.
 - `f3info vertibird <Data> vuelo` y `yermo <celda>...` lo prueban; `puesto` lo pinta.

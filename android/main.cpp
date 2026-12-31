@@ -47,6 +47,7 @@
 #include "world/origami.h"
 #include "world/report.h"
 #include "vertibird_vr.h"
+#include "world_radio.h"
 #include "world/whale.h"
 #include "world/wanderer.h"
 #include "world/actor.h"
@@ -516,6 +517,16 @@ struct App {
     bool jetpack = false, debugVisit = false;    // Port Dev: puede volar; y está en la visita de un Live Report
     f3::FlyState fly;
     VertibirdView vertibird;
+    struct {
+        f3::CabinRadio desk;
+        WorldRadio air;
+        f3::MenuHits hits;
+        f3::MenuHit over;
+        vrtext::Canvas canvas;
+        bool hovered = false, pointed = false, visit = false, up = false, painted = false;  // pointed: el rayo cae en la pantalla
+        float ask = 0;
+        int heard = 0;
+    } radio;  // la del Vertibird
     f3::HandFlight handFlight;  // despegar y aterrizar con las dos palmas
     bool updateTold = false;  // el aviso de versión nueva, en el título
     double updateAsk = 0;
@@ -2371,9 +2382,50 @@ void updateHandHints(App& app, const float elbow[2][3], const float wrist[2][3],
     }
 }
 
+// ¿Se puede señalar la pantalla de radio del Vertibird? Desde los asientos de delante, con las manos o con los mandos
+bool radioInReach(const App& app) {
+    return app.radio.up && app.vertibird.craft.aboard && app.vertibird.ready() && app.vertibird.cabin() && app.state == XR_SESSION_STATE_FOCUSED;
+}
+
+// El mando o la mano derecha señala la pantalla: el rayo sale solo si cae en ella, para no estorbar volando
+void pointRadio(App& app, const float eye[3], XrTime now) {
+    auto& r = app.radio;
+    const HandInput& hands = HandInput::get();
+    f3::MenuPointer::Ray ray;
+    if (hands.on()) {
+        ray.valid = hands.ray(ray.from, ray.dir), ray.press = hands.out().press;
+        ray.finger = ray.valid && hands.finger(ray.tip, ray.point);
+    } else if (app.aimSpace != XR_NULL_HANDLE) {
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        ray.valid = XR_SUCCEEDED(xrLocateSpace(app.aimSpace, app.space, now, &loc)) && (loc.locationFlags & need) == need;
+        const XrQuaternionf& q = loc.pose.orientation;
+        ray.from[0] = loc.pose.position.x, ray.from[1] = loc.pose.position.y, ray.from[2] = loc.pose.position.z;
+        ray.dir[0] = -2 * (q.x * q.z + q.w * q.y), ray.dir[1] = -2 * (q.y * q.z - q.w * q.x), ray.dir[2] = -(1 - 2 * (q.x * q.x + q.y * q.y));
+        ray.press = app.triggerDown;
+    }
+    float w[2][3], s[2][3];
+    app.vertibird.craft.radioScreen(w[0], w[1]);
+    const Mat4 m = worldToStage(app);
+    for (int i = 0; i < 2; ++i)
+        for (int k = 0; k < 3; ++k) s[i][k] = m.m[k] * w[i][0] + m.m[4 + k] * w[i][1] + m.m[8 + k] * w[i][2] + m.m[12 + k];
+    float model[16];
+    f3::radioPanel(s[0], s[1], model);
+    f3::MenuPointer::Panel p;
+    p.id = &r, p.model = model, p.hits = &r.hits;
+    p.halfW = f3::kRadioWide / 2 / kUnitsPerMeter, p.halfH = f3::kRadioHigh / 2 / kUnitsPerMeter;
+    const f3::MenuPointer::Out o = app.menuRay.pointer.update(std::min(app.frameDt, 0.1f), ray, p);
+    r.pointed = o.on || o.down;
+    r.hovered = o.hover, r.over = o.hit;
+    if (o.scroll) r.desk.scroll(o.scroll);
+    if (o.click && r.desk.press(o.hit)) haptic(app, 0.3f, 30);
+    if (r.pointed) app.menuRay.show(o, p, ray.from, eye, app.compass.color);
+    else app.menuRay.hide();
+}
+
 // Sin mandos, los menús se manejan con el láser que sale de la mano derecha: señalar elige, pellizcar acepta y arrastrar mueve
 // la lista. De cerca, el índice toca la pantalla. Con todo ya colocado: lo que pulse cuenta para el fotograma siguiente
-void updateMenuRay(App& app, const XrVector3f& headPos) {
+void updateMenuRay(App& app, const XrVector3f& headPos, XrTime now) {
     const HandInput& hands = HandInput::get();
     f3::MenuPointer::Panel p;
     enum { kNone, kTitle, kRace, kPip, kGame } where = kNone;
@@ -2385,6 +2437,11 @@ void updateMenuRay(App& app, const XrVector3f& headPos) {
     }
     app.menuRayOn = where != kNone;
     if (where != kPip) app.pip.pointWait = 0;  // otra partida empieza su cuenta de cero
+    if (!menuInFront(app) && radioInReach(app)) {
+        const float eye[3] = {headPos.x, headPos.y, headPos.z};
+        return pointRadio(app, eye, now);
+    }
+    app.radio.pointed = app.radio.hovered = false;
     f3::MenuPointer::Ray ray;
     ray.valid = where != kNone && hands.ray(ray.from, ray.dir);
     ray.finger = ray.valid && hands.finger(ray.tip, ray.point);
@@ -2898,6 +2955,43 @@ bool followHost(App& app, float dt) {
     return true;
 }
 
+// Al entrar en la partida de otro, o al volver, la emisora de la de antes no cuenta: manda la que suene allí
+void radioPlace(App& app) {
+    if (const bool visit = visiting(app); visit != app.radio.visit) app.radio.visit = visit, app.radio.desk.forget();
+}
+
+// La radio del Vertibird: suena mientras se va a bordo, y la misma para todos (poseFriend y updateBody dicen la de cada uno)
+void updateRadio(App& app, float dt) {
+    auto& r = app.radio;
+    const VertibirdView& v = app.vertibird;
+    radioPlace(app);
+    const bool aboard = v.craft.aboard && v.cabin();
+    if (aboard && !r.up) {
+        if (!r.air.init(app.env, app.android->activity->clazz)) return;
+        r.desk.look = [&r](const std::string& code) { r.air.look(code); };
+        r.desk.play = [&r](const std::string& id) {
+            LOGI("radio del vertibird: %s", id.empty() ? "apagada" : id.c_str());
+            id.empty() ? r.air.stop() : r.air.play(id);
+        };
+        r.up = true;
+    }
+    if (!r.up) return;
+    r.desk.aboard(aboard);
+    if (!aboard) return;
+    r.desk.update(dt);
+    if ((r.ask -= dt) <= 0) {  // cada pregunta cruza a Java: no hace falta en todos los fotogramas
+        r.ask = 0.2f;
+        if (const std::string list = r.air.list(); !list.empty()) r.desk.give(list);
+        const int state = r.air.state();
+        if (state != r.heard) LOGI("radio del vertibird: %s", state == 1 ? "buscando" : state == 2 ? "sonando" : state == 3 ? "no suena" : "callada");
+        r.heard = state;
+        r.desk.hear(state, r.air.name());
+        const float loud = std::min(1.0f, r.desk.volume() * app.options.volumeGain(f3::GameOptions::kRadio) * app.options.volumeGain(f3::GameOptions::kMaster));
+        r.air.volume(loud, loud);
+    }
+    if (v.ready() && (r.desk.draw(r.canvas, r.hits, r.hovered ? &r.over : nullptr) || !r.painted)) app.vertibird.paint(r.canvas), r.painted = true;
+}
+
 void boardVertibird(App& app) {
     VertibirdView& v = app.vertibird;
     v.seat = visiting(app) ? 1 : 0;
@@ -3046,7 +3140,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.vats = app.systemsUp && app.combat.vatsActive();
         const bool pip = pipboyCapturesInput(app.pip) && app.pip.character;
         f.look[0] = app.lookStage[0], f.look[1] = app.lookStage[1], f.look[2] = app.lookStage[2];
-        f.pointer = f.menu && app.menuRayOn;
+        f.pointer = f.menu ? app.menuRayOn : app.radio.pointed;
         f.pip = pip && app.pip.character->menus().kind() == f3::CharacterMenus::kPipBoy;
         f.pipWrist = f.pip && !app.pip.floatingSet;
         f.map = pip && (app.pip.character->menus().mapShown() || app.pip.character->menus().questsShown());
@@ -3955,6 +4049,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
             q.seat = !v.craft.aboard ? f3net::Ride::kNone : v.seat ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
             std::memcpy(q.pos, v.craft.pos, sizeof q.pos);
         }
+        radioPlace(app);
+        app.coopPose.radio = app.radio.desk.tuned();
         app.coopMine = true;
     }
     std::vector<f3::NifXform> world;
@@ -4530,6 +4626,7 @@ void updateHelp(App& app, float dt) {
         f3net::Pose p;
         // La voz viene de su cabeza, y de lejos se sigue oyendo; si está en otro sitio, en los dos oídos
         const bool near = app.help.friendPose(i, p);
+        if (near && app.radio.desk.adopt(p.radio)) LOGI("radio del vertibird: la cambia un amigo");
         // En el Vertibird, cada invitado se ve a sí mismo al lado del piloto, y al otro invitado, detrás. El piloto, al segundo detrás
         if (const VertibirdView& v = app.vertibird; near && v.craft.here && p.ride.seat) {
             const bool pilot = p.ride.seat == f3net::Ride::kPilot;
@@ -5112,6 +5209,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     // Con algo en la mano no se dispara, no se golpea y no se entra en V.A.T.S. (el gatillo no podría elegir)
     app.handBusy = app.loose.held() ? 0.4f : std::max(0.0f, app.handBusy - dt);
     if (app.loose.held()) ci.trigger = 0, ci.vats = false;
+    if (app.radio.pointed) ci.trigger = 0;  // ese gatillo es de la pantalla del Vertibird
     if (app.handBusy > 0) ci.fight = false;
     // Sin arma pegan las dos manos, si no llevan nada ni sujetan el panel
     const bool bare = gw && ci.fight && !menus && !app.pip.open && app.character && !app.character->playerWeapon();
@@ -6090,6 +6188,7 @@ void renderFrame(App& app) {
     if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))
         app.extras.update(app.esm, app.gameData, app.exterior.active() ? nullptr : &app.loaded->scene, app.animTime - animBefore);
     updateVertibird(app, std::min(app.frameDt, 0.1f));
+    updateRadio(app, std::min(app.frameDt, 0.1f));
     if (app.video.active()) {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -6176,7 +6275,7 @@ void renderFrame(App& app) {
         app.compass.setHand(app.rawHand[0].valid && !app.bodyPalette.empty() && !app.bulletOn ? elbow[0] : nullptr, wrist[0], at, app.frameDt);
         updateHandHints(app, elbow, wrist, at);
     }
-    updateMenuRay(app, headPos);
+    updateMenuRay(app, headPos, fs.predictedDisplayTime);
     parts.poseMs += msSince(poseStart);
     const auto drawStart = std::chrono::steady_clock::now();
     const double coverBefore = parts.coverMs;

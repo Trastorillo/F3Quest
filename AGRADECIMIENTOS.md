@@ -26,6 +26,8 @@ F3Quest no existiría sin el trabajo de estos proyectos.
 - [Pilotable Vertibird](https://www.nexusmods.com/fallout3/mods/13955), de **J3X**, y
   [J3X Vertibird Plus](https://www.nexusmods.com/fallout3/mods/21874), la versión que lo continúa: la idea de pilotar un
   Vertibird por el Yermo. El nuestro está hecho de cero, sin armas, y no lleva archivos ni código de esos mods.
+- [radio-browser.info](https://www.radio-browser.info): el directorio libre de emisoras de internet de la radio del Vertibird, el
+  mismo que usa [Radio Mundial](https://trastorillo.github.io/RadioMundial/), de Trastorillo.
 - [Strikers-Quest-MR](https://github.com/LanceSweatpants/Strikers-Quest-MR): el ejemplo de salas por internet que se miró
   para plantear las nuestras. No se copia código de él.
 

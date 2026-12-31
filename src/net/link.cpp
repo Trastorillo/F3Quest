@@ -165,6 +165,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
     }
     if (k.kind == Kind::kOther) return takeOtherPacket(k.inner, now);
     if (k.kind == Kind::kHands) return track_.addFingers(k.pose.time, k.pose.fingers);
+    if (k.kind == Kind::kRadio) return track_.addRadio(k.pose.radio);
     if (k.kind == Kind::kRide) return track_.addRide(k.pose.time, k.pose.ride);
     if (k.kind != Kind::kPose) return;
     heard_ = now;
@@ -179,10 +180,11 @@ void Link::passOn(const std::vector<uint8_t>& packet) {
 void Link::takeOtherPacket(const std::vector<uint8_t>& inner, double now) {
     if (cfg_.role != Role::kGuest) return;
     const Packet k = unpack(inner.data(), inner.size());
-    if (k.protocol != kProtocol || (k.kind != Kind::kPose && k.kind != Kind::kHands && k.kind != Kind::kRide && k.kind != Kind::kVoice)) return;
+    if (k.protocol != kProtocol || (k.kind != Kind::kPose && k.kind != Kind::kHands && k.kind != Kind::kRide && k.kind != Kind::kRadio && k.kind != Kind::kVoice)) return;
     if (k.from != otherId_) otherId_ = k.from, other_.clear(), otherVoice_.clear();
     if (k.kind == Kind::kPose) other_.add(k.seq, k.pose, now);
     else if (k.kind == Kind::kHands) other_.addFingers(k.pose.time, k.pose.fingers);
+    else if (k.kind == Kind::kRadio) other_.addRadio(k.pose.radio);
     else if (k.kind == Kind::kRide) other_.addRide(k.pose.time, k.pose.ride);
     else if (otherVoice_.size() < 100) otherVoice_.insert(otherVoice_.end(), k.voice.begin(), k.voice.end());
 }
@@ -335,7 +337,7 @@ void Link::receive(double now) {
         ++stats_.received, stats_.receivedBytes += n;
         const Packet k = unpack(buf, n);
         if (k.kind == Kind::kBad) { ++stats_.bad; continue; }
-        if (heardFrom && peer_ && k.from == peer_ && from == peerAt_ && (k.kind == Kind::kPose || k.kind == Kind::kHands || k.kind == Kind::kRide || k.kind == Kind::kVoice))
+        if (heardFrom && peer_ && k.from == peer_ && from == peerAt_ && (k.kind == Kind::kPose || k.kind == Kind::kHands || k.kind == Kind::kRide || k.kind == Kind::kRadio || k.kind == Kind::kVoice))
             heardFrom(k.kind, {buf, buf + n});
         take(k, from, now);
     }
@@ -376,6 +378,10 @@ void Link::update(double now, const Pose* mine) {
         p.time = clockMs(now);
         send(peerAt_, packPose(id_, ++seq_, p));
         if (const auto ride = packRide(id_, p); !ride.empty()) send(peerAt_, ride);
+        if (now >= radioAt_) {
+            radioAt_ = now + kRadioEvery;
+            if (const auto radio = packRadio(id_, p); !radio.empty()) send(peerAt_, radio);
+        }
         if (now >= fingersAt_) {  // los dedos, en una de cada dos
             fingersAt_ = now + 0.75 / double(kFingersHz);
             if (const auto hands = packHands(id_, p); !hands.empty()) send(peerAt_, hands);

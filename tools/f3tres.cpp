@@ -13,6 +13,7 @@
 #include "coop_friends.h"
 #include "fake_nat.h"
 #include "relay_pc.h"
+#include "world/cabin_radio.h"
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/friend_body.h"
@@ -288,7 +289,14 @@ int flight(const std::string& dir) {
         p.ride.seat = !aboard[i] ? f3net::Ride::kNone : i ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
         std::memcpy(p.ride.pos, v.pos, sizeof v.pos);
     };
+    CabinRadio radio[3];
+    const auto listen = [&](f3net::Pose& p, int i) {
+        for (int k = 0; k < 2; ++k)
+            if (f3net::Pose q; r.p(i).help.friendPose(k, q)) radio[i].adopt(q.radio);
+        p.radio = radio[i].tuned();
+    };
     a.dress = [&](f3net::Pose& p) {
+        listen(p, 0);
         Vertibird& v = craft[0];
         const float k = float(t.now - from) * 0.8f;
         v.here = v.flying = true, v.power = 1, v.yaw = std::remainder(k, 6.2831853f);
@@ -296,6 +304,7 @@ int flight(const std::string& dir) {
         sit(p, 0);
     };
     for (int i = 1; i < 3; ++i) r.p(i).dress = [&, i](f3net::Pose& p) {
+        listen(p, i);
         f3net::Pose h;
         if (r.p(i).help.visit().friendPlace(h) && h.ride.on) craft[i].follow(h.ride.pos, h.ride.yaw, h.ride.flying, h.ride.power, h.ride.tilt, 0.02f);
         else craft[i].here = false;
@@ -326,6 +335,13 @@ int flight(const std::string& dir) {
         }
     }
     CHECK(!lost && most < 6, "volando 6 s los tres: cada uno ve a los otros dos en su asiento (" + std::to_string(most) + " de error, " + std::to_string(lost) + " de " + std::to_string(n) + " sin ver)");
+    // La radio: la pone uno cualquiera y la oyen los tres
+    for (int who : {0, 2, 1}) {
+        const std::string id = "b1201e74-2979-44d8-866e-00000000000" + std::to_string(who + 1);
+        radio[who].aboard(true), radio[who].give("\n" + id + "\tRadio\t\n"), radio[who].press({0, 0, 0, 0, MenuHit::kRow, 0});
+        t.run(2);
+        CHECK(radio[0].tuned().id() == id && radio[1].tuned().id() == id && radio[2].tuned().id() == id, "la emisora que elige " + r.p(who).name + " suena para los tres");
+    }
     // Se aleja con Bob en tierra: lo suben con ellos, no lo dejan caer a su lado
     const int before = b.besides;
     aboard[1] = false, b.aboards = 0, out = 30000, t.run(4);

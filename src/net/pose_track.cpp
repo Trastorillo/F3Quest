@@ -64,7 +64,7 @@ bool PoseTrack::add(uint32_t seq, const Pose& p, double now) {
     if (!any_) base_ = p.time;
     const double t = double(int32_t(p.time - base_)) / 1000;  // sin problema cuando el contador da la vuelta
     // Tras un corte largo el otro puede haber parado su reloj (gafas en reposo): se empieza de cero
-    if (any_ && now - last_ > kLost) samples_.clear(), fingers_.clear(), rides_.clear(), offset_ = now - t;
+    if (any_ && now - last_ > kLost) samples_.clear(), fingers_.clear(), rides_.clear(), radio_ = {}, offset_ = now - t;
     if (any_ && (seq == newest_ || (!samples_.empty() && int32_t(seq - samples_.front().seq) <= 0))) return false;
     auto it = samples_.end();
     while (it != samples_.begin() && int32_t(std::prev(it)->seq - seq) > 0) --it;
@@ -158,7 +158,7 @@ bool PoseTrack::at(double now, Pose& out) const {
 }
 
 bool PoseTrack::poseAt(double t, Pose& out) const {
-    struct Hands { const PoseTrack& me; double t; Pose& out; ~Hands() { me.fingersAt(t, out), me.rideAt(t, out); } } hands{*this, t, out};  // se salga por donde se salga
+    struct Hands { const PoseTrack& me; double t; Pose& out; ~Hands() { me.fingersAt(t, out), me.rideAt(t, out), out.radio = me.radio_; } } hands{*this, t, out};  // se salga por donde se salga
     const Sample& last = samples_.back();
     if (t >= last.t) {
         out = last.p;

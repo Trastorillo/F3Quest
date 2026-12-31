@@ -38,6 +38,17 @@ struct Ride {
     float pos[3] = {0, 0, 0}, yaw = 0, power = 0, tilt = 0;
 };
 
+// La emisora de internet que suena en el Vertibird (world/cabin_radio.h): su número en el directorio, nunca una dirección, y cuántas
+// se han elegido ya: gana la última. Todo ceros: apagada
+struct Radio {
+    uint32_t stamp = 0;  // 0: nadie ha tocado la radio
+    uint8_t uuid[16] = {};
+    bool on() const;
+    bool set(const std::string& id);  // "b1201e74-2979-44d8-866e-02f74347a8d0", o vacío. false: no es un número de esos
+    std::string id() const;           // vacío: apagada
+    bool newer(const Radio& than) const;
+};
+
 struct Pose {
     uint32_t time = 0;                 // reloj de quien la envía (ms)
     uint32_t place = 0;                // formID de la celda interior o del mundo exterior (0: en ninguna aún)
@@ -55,6 +66,7 @@ struct Pose {
     bool armed = false, onGround = true;
     bool flying = false;               // con la mochila: va en run (packPose), que volando no hace falta
     Ride ride;                         // y este en el suyo (kRide)
+    Radio radio;                       // y esta (kRadio), de tarde en tarde
     bool seated = false;               // no se envían: el asiento que le toca en las gafas de quien lo ve
     float seatPos[3] = {0, 0, 0}, seatYaw = 0;
     Fingers fingers[2];                // van en su propio paquete (kHands). Sin ellos valen index, grip y thumb
@@ -109,7 +121,7 @@ struct Mail {
 
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
 enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
-                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13, kOther = 14, kRide = 15 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
+                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13, kOther = 14, kRide = 15, kRadio = 16 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
 
 // kOther: con dos invitados, el anfitrión le pasa a cada uno la postura, los dedos y la voz del otro, tal como le llegan (Packet::inner).
 // Una versión de antes lo tira, y a él no lo ve
@@ -212,7 +224,7 @@ struct Packet {
     uint32_t from = 0;
     uint32_t seq = 0;                  // kPose
     Hello hello;
-    Pose pose;                         // en kHands, solo time y fingers; en kRide, time y ride
+    Pose pose;                         // en kHands, solo time y fingers; en kRide, time y ride; en kRadio, radio
     Beacon beacon;
     WorldPart world;
     Mail mail;
@@ -225,6 +237,7 @@ std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p);
 // Los dedos de p, con su reloj (time). Vacío si no hay ninguna mano sin mando
 std::vector<uint8_t> packHands(uint32_t from, const Pose& p);
 // El Vertibird, con el reloj de p. Vacío si no lo hay
+std::vector<uint8_t> packRadio(uint32_t from, const Pose& p);  // vacío si nadie la ha tocado
 std::vector<uint8_t> packRide(uint32_t from, const Pose& p);
 std::vector<uint8_t> packBye(uint32_t from);
 std::vector<uint8_t> packSeek(uint32_t from);

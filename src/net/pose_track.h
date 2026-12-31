@@ -27,6 +27,7 @@ public:
     void addFingers(uint32_t time, const Fingers f[2]);
     // El Vertibird, que también llega aparte (packRide)
     void addRide(uint32_t time, const Ride& r);
+    void addRadio(const Radio& r) { if (r.newer(radio_)) radio_ = r; }
     // Dónde está ahora. false: nunca ha llegado nada, o hace más de kGone
     bool at(double now, Pose& out) const;
     double silence(double now) const { return any_ ? now - last_ : 1e9; }
@@ -39,6 +40,7 @@ private:
     std::deque<Sample> samples_;
     struct Touch { double t; Fingers f[2]; };
     std::deque<Touch> fingers_;
+    Radio radio_;
     struct Trip { double t; Ride r; };
     std::deque<Trip> rides_;
     void rideAt(double t, Pose& out) const;

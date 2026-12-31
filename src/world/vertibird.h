@@ -11,12 +11,13 @@
 namespace f3 {
 
 // Espacio del modelo: el morro hacia -Y, el suelo en z = 0
-constexpr float kVertibirdEye[3] = {44, -316, 179};    // los ojos del piloto
-constexpr float kVertibirdSeat[3] = {44, -306, 92};    // el suelo bajo su asiento
 
 // Los asientos: el del piloto, el de su lado, donde se ve cada invitado, y uno de atrás, donde ve al otro. turn: cuánto está girado
 struct VertibirdSeat { float eye[3], floor[3], turn; };
-constexpr VertibirdSeat kVertibirdSeats[3] = {{{44, -316, 179}, {44, -306, 92}, 0}, {{-45, -315, 179}, {-45, -305, 92}, 0}, {{50, -98, 240}, {60, -98, 153}, -1.5707963f}};
+constexpr float kRadioWide = 43, kRadioHigh = 26;  // la pantalla de la radio (cabin_radio.h)
+constexpr const char* kRadioTexture = "textures\\f3quest\\radio.dds";
+constexpr float kRaise = 10;  // los dos de delante, algo más altos que en el juego: así se ve por encima del salpicadero
+constexpr VertibirdSeat kVertibirdSeats[3] = {{{44, -316, 179 + kRaise}, {44, -306, 92 + kRaise}, 0}, {{-45, -315, 179 + kRaise}, {-45, -305, 92 + kRaise}, 0}, {{50, -98, 240}, {60, -98, 153}, -1.5707963f}};
 
 struct VertibirdWorld {
     // Lo más alto que se pisa en (x, y) entre top y bottom. false: no hay nada
@@ -55,6 +56,8 @@ public:
     Note update(const VertibirdInput& in, float dt, const VertibirdWorld& w);
     // ¿Se puede subir desde ahí, mirando hacia dir (horizontal)?
     bool within(const float feet[3], const float dir[2]) const;
+    // La pantalla de la radio, en el mundo: su centro y el centro de su borde derecho, vista desde los asientos
+    void radioScreen(float middle[3], float right[3]) const;
     // Dónde pisa el piloto al bajar. false: no hay sitio
     bool exitSpot(const VertibirdWorld& w, float out[3], bool right = false) const;  // right: el que va a su lado
     // Empuja a quien anda contra el casco posado, en horizontal
@@ -71,9 +74,9 @@ private:
 
 // Las piezas, en este orden, en CellScene::placements. Las que falten no están (parts[i] < 0)
 struct VertibirdModel {
-    enum Part { kHull, kLeftEngine, kRightEngine, kLeftProp, kRightProp, kLeftBlur, kRightBlur, kCabin, kSeats, kParts };
+    enum Part { kHull, kLeftEngine, kRightEngine, kLeftProp, kRightProp, kLeftBlur, kRightBlur, kCabin, kSeats, kThings, kScreen, kParts };
     CellScene scene;
-    int part[kParts] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    int part[kParts] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     bool cabin() const { return part[kCabin] >= 0; }
 };
 bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* error = nullptr);
@@ -82,5 +85,7 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]);
 
 // La postura del piloto (loadPlayerSeat). Sin Broken Steel no está
 const char* vertibirdSeatPose();
+// Lo que da radioScreen, ya en metros y con Y arriba -> la matriz del panel para señalarlo (MenuPointer::Panel::model)
+void radioPanel(const float middle[3], const float right[3], float model[16]);
 
 }  // namespace f3

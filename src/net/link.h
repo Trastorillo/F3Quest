@@ -93,6 +93,7 @@ public:
     // otro. El invitado: dónde está el otro, su voz, y lo que se cuenta de él
     std::function<void(Kind, const std::vector<uint8_t>&)> heardFrom;
     void passOn(const std::vector<uint8_t>& packet);
+    static constexpr double kRadioEvery = 0.5;  // s entre una vez y otra de decir qué emisora suena
     bool otherPose(double now, Pose& out) const { return peer_ && other_.at(now, out); }
     std::vector<VoiceFrame> takeOtherVoice() { return std::exchange(otherVoice_, {}); }
     std::vector<Other> takeOther() { return std::exchange(otherIn_, {}); }
@@ -131,6 +132,7 @@ private:
     State state_ = State::kOff;
     std::string version_, name_;
     double now_ = -1, heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, fingersAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;
+    double radioAt_ = 0;
     State refused_ = State::kSearching;
     uint32_t theirTime_ = 0;
     double theirTimeAt_ = 0;

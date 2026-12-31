@@ -1,6 +1,7 @@
 #include "world/vertibird.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <string_view>
@@ -314,24 +315,160 @@ void moveShape(NifShape& s, const NifXform& x) {
     }
 }
 
-// Las lunas de delante son una rendija entre dos paneles oscuros, y desde el asiento casi no se ve por dónde se va: se quita el panel
-void openWindscreen(NifModel& cabin) {
-    for (NifShape& s : cabin.shapes) {
-        std::vector<uint16_t> keep;
-        for (size_t t = 0; t + 2 < s.indices.size(); t += 3) {
-            const float *a = &s.positions[s.indices[t] * 3u], *b = &s.positions[s.indices[t + 1] * 3u], *c = &s.positions[s.indices[t + 2] * 3u];
-            const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-            const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
-            const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            const float x = std::fabs(a[0] + b[0] + c[0]) / 3, y = (a[1] + b[1] + c[1]) / 3, z = (a[2] + b[2] + c[2]) / 3;
-            const bool frame = y < -186 && x < 92 && z > -76 && std::fabs(n[1]) > 0.5f * len;                  // el panel de las rendijas
-            const bool visor = y < -170 && x < 92 && z > -48 && z < -24 && n[2] < 0 && std::fabs(n[0]) < 0.4f * len;  // y la visera de encima
-            if (len > 0 && x > 21 && (frame || visor)) continue;
-            for (int k = 0; k < 3; ++k) keep.push_back(s.indices[t + size_t(k)]);
+// ---- La parte de delante de la cabina. La del juego tiene por ventana una rendija entre el salpicadero y el techo, y desde el asiento casi
+// no se ve por dónde se va. Se quita todo lo que hay por delante del arco de los pilotos y por encima del salpicadero, este baja un
+// poco, y en su lugar van unas costillas del mismo metal. Medidas en las de la cabina
+
+constexpr float kArch = -109.5f, kSill = -70, kWallSill = -78, kBoxTop = -50, kDrop = 8;  // el arco; el borde del salpicadero y el de las paredes; el cajón de las pantallas
+
+struct Corner { float p[3], n[3], uv[2], tan[4] = {127, 0, 0, 127}, color[4] = {255, 255, 255, 255}; };
+
+Corner between(const Corner& a, const Corner& b, float k) {
+    Corner o;
+    for (int i = 0; i < 3; ++i) o.p[i] = a.p[i] + (b.p[i] - a.p[i]) * k, o.n[i] = a.n[i] + (b.n[i] - a.n[i]) * k;
+    for (int i = 0; i < 2; ++i) o.uv[i] = a.uv[i] + (b.uv[i] - a.uv[i]) * k;
+    for (int i = 0; i < 4; ++i) o.color[i] = a.color[i] + (b.color[i] - a.color[i]) * k, o.tan[i] = i == 3 ? a.tan[i] : a.tan[i] + (b.tan[i] - a.tan[i]) * k;
+    return o;
+}
+
+// Parte un polígono por el plano p[axis] = at
+void split(const std::vector<Corner>& in, int axis, float at, std::vector<Corner>& below, std::vector<Corner>& above) {
+    below.clear(), above.clear();
+    for (size_t i = 0; i < in.size(); ++i) {
+        const Corner &a = in[i], &b = in[(i + 1) % in.size()];
+        const float da = a.p[axis] - at, db = b.p[axis] - at;
+        if (da <= 0) below.push_back(a);
+        if (da >= 0) above.push_back(a);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            const Corner m = between(a, b, da / (da - db));
+            below.push_back(m), above.push_back(m);
         }
-        s.indices = std::move(keep);
     }
 }
+
+
+void rebuild(NifShape& s, const std::vector<std::vector<Corner>>& polygons) {
+    const bool tan = !s.tangents.empty(), color = !s.colors.empty();
+    s.positions.clear(), s.normals.clear(), s.uvs.clear(), s.indices.clear(), s.tangents.clear(), s.colors.clear();
+    for (const auto& g : polygons) {
+        const size_t first = s.positions.size() / 3;
+        for (const Corner& c : g) {
+            s.positions.insert(s.positions.end(), c.p, c.p + 3), s.normals.insert(s.normals.end(), c.n, c.n + 3), s.uvs.insert(s.uvs.end(), c.uv, c.uv + 2);
+            for (int k = 0; k < 4 && tan; ++k) s.tangents.push_back(int8_t(std::lround(c.tan[k])));
+            for (int k = 0; k < 4 && color; ++k) s.colors.push_back(uint8_t(std::lround(c.color[k])));
+        }
+        for (size_t k = 1; k + 1 < g.size(); ++k) for (const size_t v : {first, first + k, first + k + 1}) s.indices.push_back(uint16_t(v));
+    }
+}
+
+// Una costilla de sección cuadrada que pasa por esos puntos. La textura, un trozo de la viga gris del arco
+void rib(std::vector<std::vector<Corner>>& out, std::initializer_list<std::array<float, 3>> path, float half) {
+    const std::vector<std::array<float, 3>> at(path);
+    for (size_t i = 0; i + 1 < at.size(); ++i) {
+        float f[3], len = 0;
+        for (size_t k = 0; k < 3; ++k) f[k] = at[i + 1][k] - at[i][k], len += f[k] * f[k];
+        len = std::sqrt(len);
+        for (float& x : f) x /= len;
+        // Dos lados cualesquiera, a escuadra con la costilla
+        const float ref[3] = {std::fabs(f[0]) > 0.8f ? 0.0f : 1.0f, std::fabs(f[0]) > 0.8f ? 1.0f : 0.0f, 0};
+        float u[3] = {f[1] * ref[2] - f[2] * ref[1], f[2] * ref[0] - f[0] * ref[2], f[0] * ref[1] - f[1] * ref[0]};
+        const float ul = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        for (float& x : u) x /= ul;
+        const float w[3] = {u[1] * f[2] - u[2] * f[1], u[2] * f[0] - u[0] * f[2], u[0] * f[1] - u[1] * f[0]};
+        const float more = half * 0.6f;  // los tramos se meten uno en otro: sin huecos en los codos
+        for (int side = 0; side < 4; ++side) {
+            const float *n = side % 2 ? w : u, *e = side % 2 ? u : w, sign = side < 2 ? 1.0f : -1.0f;
+            std::vector<Corner> g;
+            for (const auto& [along, across] : {std::pair<int, float>{0, -1.0f}, {0, 1.0f}, {1, 1.0f}, {1, -1.0f}}) {
+                Corner c;
+                for (size_t k = 0; k < 3; ++k) {
+                    c.p[k] = at[i + size_t(along)][k] + f[k] * (along ? more : -more) + n[k] * sign * half + e[k] * across * half;
+                    c.n[k] = n[k] * sign;
+                }
+                c.uv[0] = 0.875f + 0.03f * across, c.uv[1] = 0.55f + (along ? std::min(0.35f, len * 0.004f) : 0.0f);
+                g.push_back(c);
+            }
+            // Que mire hacia fuera
+            const float *a = g[0].p, *b = g[1].p, *d = g[2].p;
+            const float x[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, y[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+            const float face = (x[1] * y[2] - x[2] * y[1]) * g[0].n[0] + (x[2] * y[0] - x[0] * y[2]) * g[0].n[1] + (x[0] * y[1] - x[1] * y[0]) * g[0].n[2];
+            if (face < 0) std::reverse(g.begin(), g.end());
+            out.push_back(std::move(g));
+        }
+    }
+}
+
+void openCockpit(NifModel& cabin) {
+    const auto soft = [](float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return x * x * (3 - 2 * x); };
+    for (size_t si = 0; si < cabin.shapes.size(); ++si) {
+        NifShape& s = cabin.shapes[si];
+        const size_t nv = s.positions.size() / 3;
+        if (s.normals.size() != nv * 3 || s.uvs.size() != nv * 2 || (!s.tangents.empty() && s.tangents.size() != nv * 4) || (!s.colors.empty() && s.colors.size() != nv * 4)) continue;
+        for (size_t v = 0; v + 2 < s.positions.size(); v += 3) s.positions[v + 2] -= kDrop * soft(-109, -128, s.positions[v + 1]) * soft(-112, -76, s.positions[v + 2]);
+        std::vector<std::vector<Corner>> keep;
+        std::vector<Corner> low, high, front, back;
+        for (size_t i = 0; i + 2 < s.indices.size(); i += 3) {
+            std::vector<Corner> g(3);
+            float mid[3] = {0, 0, 0};
+            for (size_t k = 0; k < 3; ++k) {
+                const size_t v = s.indices[i + k];
+                std::memcpy(g[k].p, &s.positions[v * 3], sizeof g[k].p), std::memcpy(g[k].n, &s.normals[v * 3], sizeof g[k].n), std::memcpy(g[k].uv, &s.uvs[v * 2], sizeof g[k].uv);
+                for (size_t q = 0; q < 4; ++q) {
+                    if (!s.tangents.empty()) g[k].tan[q] = s.tangents[v * 4 + q];
+                    if (!s.colors.empty()) g[k].color[q] = s.colors[v * 4 + q];
+                }
+                for (int q = 0; q < 3; ++q) mid[q] += g[k].p[q] / 3;
+            }
+            if (g[0].p[1] > kArch && g[1].p[1] > kArch && g[2].p[1] > kArch) { keep.push_back(g); continue; }
+            // El cajón de las pantallas, entre los dos asientos, asoma algo más
+            const bool box = si == 1 && std::fabs(mid[0]) < 22.5f && mid[1] < -185;
+            split(g, 2, box ? kBoxTop : si ? kSill : kWallSill, low, high);
+            if (low.size() > 2) keep.push_back(low);
+            if (high.size() < 3) continue;
+            split(high, 1, kArch, front, back);
+            if (back.size() > 2) keep.push_back(back);
+        }
+        if (si == 1) {
+            rib(keep, {{0, -204, -62}, {0, -197, -36}, {0, -178, -15}, {0, -148, -4}, {0, -108, 0}}, 1.8f);
+            for (const float x : {1.0f, -1.0f}) rib(keep, {{x * 88, -189, -70}, {x * 86, -178, -38}, {x * 80, -160, -14}, {x * 73, -136, -4}, {x * 66, -108, -1}}, 1.8f);
+            rib(keep, {{104, -150, -72}, {101, -152, -44}, {82, -157, -13}, {40, -159, -7}, {0, -160, -6}, {-40, -159, -7}, {-82, -157, -13}, {-101, -152, -44}, {-104, -150, -72}}, 1.8f);
+            // La tapa del cajón
+            std::vector<Corner> lid;
+            for (const auto& q : {std::pair<float, float>{-22, -207}, {22, -207}, {22, -193}, {-22, -193}})
+                lid.push_back({{q.first, q.second, kBoxTop}, {0, 0, 1}, {0.875f + q.first * 0.001f, 0.6f + (q.second + 200) * 0.003f}});
+            keep.push_back(lid);
+            // Detrás de la pared del fondo, que tiene rendijas entre las costillas y se veía el cielo
+            constexpr float kBack[3][2] = {{197, -72}, {227, -8}, {227, 68}};  // y, z
+            for (int k = 0; k < 2; ++k) {
+                std::vector<Corner> wall;
+                for (const auto& [x, up] : {std::pair<float, int>{-100, k + 1}, {100, k + 1}, {100, k}, {-100, k}})
+                    wall.push_back({{x, kBack[up][0], kBack[up][1]}, {0, -1, 0}, {0.875f + x * 0.0003f, 0.6f + float(up) * 0.05f}});
+                keep.push_back(wall);
+            }
+        }
+        rebuild(s, keep);
+    }
+}
+
+// Lo que lleva a bordo, todo del juego. En las medidas de la cabina; turn, en cuartos de vuelta
+struct Thing { const char* model; float x, y, z, turn; };
+constexpr Thing kThings[] = {
+    {"clutter\\footlocker\\footlocker01", -26, 172, -67, 1},
+    {"clutter\\junk\\toolbox01", 42, 174, -52, 1},
+    {"clutter\\hamradio\\hamradio", -90, 176, -1, 1},
+    {"clutter\\office\\clipboard01", 88, 150, -8, 0.3f},
+    {"clutter\\fireextinguisher\\fireextinguisher01", 113, 13, -22, 2},
+    {"clutter\\health\\firstaidkit01", -98, 19, -12, 2},
+    {"clutter\\consoles\\intercom01", 113, 22, 28, 2},
+    {"dungeons\\vault\\lights\\vemergencylightsconce01", 0, 75, 57.5f, 0},
+    {"dungeons\\vault\\lights\\vemergencylightsconce01", 0, -4, 66.5f, 0},
+};
+
+constexpr float kRadioFront = -192.4f, kRadioTop = -50.5f;  // la pantalla de la radio
+
+// Sus luces: la de atrás, la del paso y el resplandor de los mandos
+struct Glow { float x, y, z, r, g, b, radius; };
+constexpr Glow kGlows[] = {{0, 80, 40, 0.60f, 0.40f, 0.20f, 300}, {0, -10, 50, 0.42f, 0.28f, 0.14f, 230}, {0, -160, -52, 0.34f, 0.22f, 0.10f, 130}};
 
 using M4 = float[16];
 void mul(const float a[16], const float b[16], float o[16]) {
@@ -385,14 +522,14 @@ bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* erro
     }
     NifModel cabin, seat;
     if (load("meshes\\dlc03\\vehicles\\vertibirdinterior\\dlc03vertibirdinterior01.nif", cabin)) {
-        openWindscreen(cabin);
+        openCockpit(cabin);
         NifXform at;
         std::memcpy(at.t, kCabinAt, sizeof at.t);
         for (NifShape& s : cabin.shapes) moveShape(s, at);
         out.part[V::kCabin] = addPiece(sc, std::move(cabin), "vertibird|7");
         // Los asientos, donde los pone la celda de Broken Steel: x, y, z y hacia dónde miran (0: hacia el morro)
         struct Chair { bool pilot; float x, y, z, turn; };
-        constexpr Chair kChairs[] = {{true, 44, -106, -94, 0}, {true, -45, -105, -94, 0}, {false, -56, 143, -32, 1}, {false, -64, 62, -32, 1}, {false, 60, 102, -33, -1}, {false, 63, 143, -33, -1}, {false, 71, 63, -33, -1}};
+        constexpr Chair kChairs[] = {{true, 44, -106, -94 + kRaise, 0}, {true, -45, -105, -94 + kRaise, 0}, {false, -56, 143, -32, 1}, {false, -64, 62, -32, 1}, {false, 60, 102, -33, -1}, {false, 63, 143, -33, -1}, {false, 71, 63, -33, -1}};
         NifModel seats;
         for (const Chair& c : kChairs) {
             if (!load(c.pilot ? "meshes\\dlc03\\furniture\\dlc03chairvertibird02.nif" : "meshes\\dlc03\\furniture\\dlc03chairvertibird01.nif", seat)) break;
@@ -404,6 +541,41 @@ bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* erro
             for (NifShape& s : seat.shapes) moveShape(s, x), seats.shapes.push_back(std::move(s));
         }
         if (!seats.shapes.empty()) out.part[V::kSeats] = addPiece(sc, std::move(seats), "vertibird|8");
+        NifModel things;
+        for (const Thing& g : kThings) {
+            NifModel one;
+            if (!load((std::string("meshes\\") + g.model + ".nif").c_str(), one)) continue;
+            const float a = g.turn * kPi / 2;
+            NifXform x;
+            const float r[9] = {std::cos(a), -std::sin(a), 0, std::sin(a), std::cos(a), 0, 0, 0, 1};
+            std::memcpy(x.r, r, sizeof r);
+            x.t[0] = g.x + kCabinAt[0], x.t[1] = g.y + kCabinAt[1], x.t[2] = g.z + kCabinAt[2];
+            for (NifShape& s : one.shapes) moveShape(s, x), things.shapes.push_back(std::move(s));
+        }
+        if (!things.shapes.empty()) out.part[V::kThings] = addPiece(sc, std::move(things), "vertibird|9");
+        // La pantalla de la radio, delante del cajón de las del juego. La imagen la pone quien la pinta
+        NifShape screen;
+        for (const auto& [x, z] : {std::pair<float, float>{kRadioWide / 2, kRadioTop}, {kRadioWide / 2, kRadioTop - kRadioHigh}, {-kRadioWide / 2, kRadioTop - kRadioHigh}, {-kRadioWide / 2, kRadioTop}}) {
+            for (const float v : {x + kCabinAt[0], kRadioFront + kCabinAt[1], z + kCabinAt[2]}) screen.positions.push_back(v);
+            for (const float v : {0.0f, 1.0f, 0.0f}) screen.normals.push_back(v);
+            screen.uvs.push_back(x > 0 ? 0.0f : 1.0f), screen.uvs.push_back(z == kRadioTop ? 0.0f : 1.0f);
+        }
+        screen.indices = {0, 1, 2, 0, 2, 3}, screen.unlit = true, screen.name = "Radio", screen.diffuse = kRadioTexture;
+        for (float& e : screen.emissive) e = 1;
+        NifModel radio;
+        radio.shapes.push_back(std::move(screen));
+        out.part[V::kScreen] = addPiece(sc, std::move(radio), "vertibird|10");
+        for (const Glow& g : kGlows) {
+            PointLight l{};
+            l.colorG[0] = g.r, l.colorG[1] = g.g, l.colorG[2] = g.b, l.radius = g.radius;
+            for (int k = 0; k < 3; ++k) l.color[k] = std::pow(l.colorG[k], 2.2f);
+            sc.lights.push_back(l);
+        }
+        for (const int k : {V::kCabin, V::kSeats, V::kThings}) {
+            if (out.part[k] < 0) continue;
+            Placement& p = sc.placements[size_t(out.part[k])];
+            for (size_t i = 0; i < sc.lights.size(); ++i) p.lights[p.lightCount++] = int(i);
+        }
     }
     return true;
 }
@@ -417,12 +589,16 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]) {
     // Desde dentro el casco sobra: solo se le ven trozos del tren de aterrizaje metidos en la cabina
     const bool inside = m.cabin() && std::fabs(x) < 150 && y > -412 && y < 25 && dz > 85 && dz < 295;
     const bool near = dx * dx + dy * dy + dz * dz < 2500.0f * 2500.0f, fast = v.power > 0.45f;
+    for (size_t i = 0; i < m.scene.lights.size() && i < std::size(kGlows); ++i) {
+        const float at[3] = {kGlows[i].x + kCabinAt[0], kGlows[i].y + kCabinAt[1], kGlows[i].z + kCabinAt[2]};
+        v.toWorld(at, m.scene.lights[i].pos);
+    }
     for (int k = 0; k < V::kParts; ++k) {
         if (m.part[k] < 0) continue;
         Placement& p = m.scene.placements[size_t(m.part[k])];
         const int side = k == V::kRightEngine || k == V::kRightProp || k == V::kRightBlur;
         const bool prop = k == V::kLeftProp || k == V::kRightProp, blur = k == V::kLeftBlur || k == V::kRightBlur;
-        p.hidden = !v.here || ((k == V::kCabin || k == V::kSeats) && !near) || (blur && !fast) || (k == V::kHull && inside);
+        p.hidden = !v.here || ((k == V::kCabin || k == V::kSeats || k == V::kThings || k == V::kScreen) && !near) || (blur && !fast) || (k == V::kHull && inside);
         if (p.hidden) continue;
         std::memcpy(p.m, base, sizeof base);
         float t[16];
@@ -433,6 +609,17 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]) {
         v.toWorld(mid, p.center);
         p.radius = 720;
     }
+}
+
+void Vertibird::radioScreen(float middle[3], float right[3]) const {
+    const float a[3] = {0, kRadioFront + kCabinAt[1], kRadioTop - kRadioHigh / 2 + kCabinAt[2]}, b[3] = {a[0] - kRadioWide / 2, a[1], a[2]};
+    toWorld(a, middle), toWorld(b, right);
+}
+
+void radioPanel(const float a[3], const float b[3], float model[16]) {
+    const float x = b[0] - a[0], z = b[2] - a[2], l = std::max(1e-4f, std::hypot(x, z));  // siempre de pie: el aparato no cabecea
+    const float m[16] = {x / l, 0, z / l, 0, 0, 1, 0, 0, -z / l, 0, x / l, 0, a[0], a[1], a[2], 1};
+    std::memcpy(model, m, sizeof m);
 }
 
 const char* vertibirdSeatPose() { return kSeatPose; }
