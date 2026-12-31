@@ -28,6 +28,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 
 - Las cucarachas de la huida del Refugio 101 vuelven a atacar, y los perros de los saqueadores y de Talon Company también. Desde la 2.6.6 no hacían nada al verte.
 - Las patrullas de los Proscritos y otros personajes neutrales con un radio de vigilancia avisan a quien se acerca y, si no se aparta, atacan, como en el original.
+- Al salir a un exterior, la pantalla de carga espera a que esté cargado el horizonte, hasta 6 segundos más.
 
 ## Estado de la versión 3.0.1
 

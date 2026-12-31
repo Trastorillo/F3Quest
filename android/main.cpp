@@ -612,6 +612,7 @@ struct App {
     bool spaceWarp = false;  // las gafas tienen XR_FB_space_warp
     // Animaciones sueltas de los personajes, y la del jugador al nacer: su cámara manda sobre la posición
     VideoVr video;  // PlayBink e introducción: el mundo no se pinta mientras dura
+    double sceneryFrom = 0;  // desde cuándo (reloj de la pantalla de carga) solo falta el horizonte; 0: no se espera. El mundo, parado
     LoadScreenVr loading;  // pantalla de carga: tapa el mundo hasta que se puede jugar (updateLoading)
     TitleMenuVr title;  // pantalla de título al abrir la app (title_menu_vr.h): el mundo no se pinta mientras está
     bool titleBack = false, titleMore = false;
@@ -1340,15 +1341,23 @@ void updateLoading(App& app, const XrPosef& head) {
                             (app.loadDone && !app.loaded && !app.exterior.error().empty()) || app.loading.seconds() > LoadScreenVr::kLimitSeconds;
         const bool starting = app.newGame && !app.game.active();  // las misiones y la partida se leen con la celda ya puesta
         const bool here = app.exterior.active() ? app.exterior.ready(app.player) : app.ready && app.loaded;
-        if (failed || (here && !starting && !app.move.wanted)) {
-            LOGI("pantalla de carga: %.1f s%s, fotograma más largo %.0f ms", app.loading.seconds(), failed ? " (sin acabar)" : "",
-                 app.loading.worstFrame() * 1000);
+        const bool playable = here && !starting && !app.move.wanted;
+        const bool all = !app.exterior.active() || app.exterior.sceneryReady(app.player);
+        if (!playable || failed) app.sceneryFrom = 0;
+        else if (!all && !app.sceneryFrom) app.sceneryFrom = std::max(0.001, app.loading.seconds());
+        const double waited = app.sceneryFrom ? app.loading.seconds() - app.sceneryFrom : 0;
+        if (failed || (playable && (all || waited > LoadScreenVr::kScenerySeconds))) {
+            LOGI("pantalla de carga: %.1f s%s, %.1f esperando al horizonte%s, fotograma más largo %.0f ms", app.loading.seconds(), failed ? " (sin acabar)" : "",
+                 waited, all || failed ? "" : " (sin acabar)", app.loading.worstFrame() * 1000);
+            app.sceneryFrom = 0;
             app.loading.close();
             f3a::titleMusic(false);
         } else if (app.loading.wantsPlayer() && !starting && app.character) {
             app.loading.setPlayer(app.character->menus().loadPlayer());
         }
     }
+    if (!app.loading.active()) app.sceneryFrom = 0;
+    app.exterior.hurry(app.loading.active());
     app.loading.update(head);
 }
 
@@ -2930,7 +2939,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     app.lastTime = now;
     app.frameDt = dt;
     if (dt > 0.1f) dt = 0.1f;
-    app.animTime += app.systemsUp ? dt * app.combat.timeScale() : dt;  // V.A.T.S. para o frena el mundo
+    if (!app.sceneryFrom) app.animTime += app.systemsUp ? dt * app.combat.timeScale() : dt;  // V.A.T.S. para o frena el mundo
     if (app.exterior.active()) app.exterior.animate(dt), app.exterior.animateFaces(app.player, dt);
     if (app.ready && app.loaded && !app.exterior.active()) {
         app.doorAnim.update(app.loaded->scene, dt, &app.loaded->collision);  // puertas que se mueven

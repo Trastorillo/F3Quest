@@ -23,6 +23,8 @@ public:
     };
     // Pasado este tiempo se quita sola aunque la carga no haya avisado: nunca se queda puesta para siempre
     static constexpr double kLimitSeconds = 120;
+    // En un exterior, cuando ya se puede andar espera a que esté el horizonte, pero no más de esto
+    static constexpr double kScenerySeconds = 6;
 
     void initGl() { gl_ = true; }
     // En cuanto estén el ESM y los BSA. Lo que hace falta siempre se lee aquí una vez

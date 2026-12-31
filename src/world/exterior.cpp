@@ -1025,11 +1025,19 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     // Lo que ya está en cola y no se ha empezado se vuelve a decidir
     for (const Job& j : queue_) wanted_.erase(j.key());
     queue_.clear();
+    cx_ = cx, cy_ = cy;
+    std::set<uint64_t> whole;  // celdas enteras ya entregadas
+    for (const Job& j : delivered_)
+        if (j.kind == ExteriorKind::Objects) whole.insert(Worldspace::key(j.x, j.y));
     std::set<uint64_t> lodWanted;
     for (int dy = -terrainRadius_; dy <= terrainRadius_; ++dy)
         for (int dx = -terrainRadius_; dx <= terrainRadius_; ++dx) {
             int x = cx + dx, y = cy + dy;
             bool objects = dist(x, y) <= objectRadius_;
+            if (scenery_ && objects && dist(x, y) > kNear && ws_->cell(x, y) && !whole.count(Worldspace::key(x, y))) {
+                Job ground{ExteriorKind::Terrain, 0, x, y};  // el suelo, mientras llega la celda entera
+                if (wanted_.insert(ground.key()).second) queue_.push_back(ground);
+            }
             Job j{objects ? ExteriorKind::Objects : ExteriorKind::Terrain, 0, x, y};
             if (wanted_.count(j.key()) || !ws_->cell(x, y)) continue;
             queue_.push_back(j);
@@ -1043,9 +1051,9 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
         wanted_.insert(j.key());
     }
     // Primero las celdas con objetos, de cerca a lejos; luego el anillo de terreno; luego el LOD
-    auto rank = [](const Job& j) {
+    auto rank = [this](const Job& j) {
         switch (j.kind) {
-            case ExteriorKind::Objects: return 0;
+            case ExteriorKind::Objects: return scenery_ && !near(j) ? 4 : 0;
             case ExteriorKind::Terrain: return 1;
             case ExteriorKind::LodTerrain: return 2;
             default: return 3;
@@ -1076,8 +1084,27 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
             ++i;
         }
     }
+    if (scenery_ && !sceneryLeft()) scenery_ = false;
     if (!queue_.empty()) cv_.notify_one();
     return out;
+}
+
+void ExteriorStreamer::sceneryFirst() {
+    std::lock_guard<std::mutex> lk(mu_);
+    scenery_ = true;
+}
+
+size_t ExteriorStreamer::sceneryLeft() const {
+    auto part = [&](ExteriorKind k, int x, int y) { return k != ExteriorKind::Objects || near({k, 0, x, y}); };
+    size_t n = busy_ && part(doing_.kind, doing_.x, doing_.y);
+    for (const Job& j : queue_) n += part(j.kind, j.x, j.y);
+    for (const auto& c : ready_) n += part(c->kind, c->x, c->y);
+    return n;
+}
+
+size_t ExteriorStreamer::pendingScenery() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return sceneryLeft();
 }
 
 size_t ExteriorStreamer::reloadLodObjects() {
@@ -1135,6 +1162,7 @@ void ExteriorStreamer::run() {
             job = queue_.front();
             queue_.pop_front();
             ++busy_;
+            doing_ = job;
             if (job.lod()) ++busyLod_;
         }
         auto cell = std::make_unique<ExteriorCell>();

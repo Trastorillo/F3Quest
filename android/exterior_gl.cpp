@@ -998,6 +998,7 @@ void ExteriorView::update(const float player[3]) {
         streamer_ = std::make_unique<f3::ExteriorStreamer>(esm_, data_, world_, kObjectRadius, kTerrainRadius,
                                                             [this](f3::ExteriorCell& c) { prepare(c); },
                                                             kLodCells, kLodObjectCells);
+        if (hurry_) streamer_->sceneryFirst();
     }
     int cx = f3::cellCoord(player[0]), cy = f3::cellCoord(player[1]);
     if (cx != skyCellX_ || cy != skyCellY_) {
@@ -1156,7 +1157,7 @@ void ExteriorView::releaseTex(const std::string& path) {
 bool ExteriorView::uploadTimeLeft() const { return !uploadedAny_ || nowMs() < uploadDeadline_; }
 
 void ExteriorView::uploadSome() {
-    uploadDeadline_ = nowMs() + kUploadMs;
+    uploadDeadline_ = nowMs() + (hurry_ ? kHurryMs : kUploadMs);
     uploadedAny_ = false;
     while (!uploadOrder_.empty() && uploadTimeLeft()) {
         auto it = cells_.find(uploadOrder_.front());
@@ -2260,6 +2261,19 @@ const ExteriorView::Cell* ExteriorView::objectsCellAt(float x, float y) const {
 bool ExteriorView::ready(const float player[3]) const {
     const Cell* c = objectsCellAt(player[0], player[1]);
     return c && c->uploaded;
+}
+
+bool ExteriorView::sceneryReady(const float player[3]) const {
+    const int cx = f3::cellCoord(player[0]), cy = f3::cellCoord(player[1]);
+    if (!ready(player) || !streamer_ || cx != centerX_ || cy != centerY_ || streamer_->pendingScenery()) return false;
+    for (const auto& [k, c] : cells_)
+        if (!c.uploaded && c.data && (c.data->kind != f3::ExteriorKind::Objects || std::max(std::abs(c.data->x - cx), std::abs(c.data->y - cy)) <= 1)) return false;
+    return true;
+}
+
+void ExteriorView::hurry(bool on) {
+    if (on && !hurry_ && streamer_) streamer_->sceneryFirst();
+    hurry_ = on;
 }
 
 bool ExteriorView::terrainHeight(float x, float y, float& h) const {

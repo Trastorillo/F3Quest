@@ -1299,6 +1299,47 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         }
         return 0;
     }
+    if (cmd == "horizonte") {
+        // Lo que tarda en llegar cada parte al salir a un exterior, en el orden en que la pide el juego (sin subirla a la GPU)
+        if (argc < 6) { std::fprintf(stderr, "uso: horizonte <Data> <mundo> <x> <y> [carga]\n"); return 1; }
+        auto esmP = std::make_shared<EsmFile>();
+        auto gdP = std::make_shared<GameData>();
+        if (!openData(argv[2], *esmP, *gdP)) return 1;
+        auto wsP = std::make_shared<Worldspace>();
+        std::string e;
+        if (!wsP->open(*esmP, argv[3], &e)) return 1;
+        const int cx = std::atoi(argv[4]), cy = std::atoi(argv[5]);
+        std::set<std::string> claimed;
+        const auto t0 = std::chrono::steady_clock::now();
+        ExteriorStreamer st(esmP, gdP, wsP, 2, 4, [&](ExteriorCell& c) {
+            std::vector<uint8_t> buf;
+            for (const auto* list : {&c.scene.textures, &c.terrain.textures})
+                for (const std::string& t : *list)
+                    if (claimed.insert(t).second && gdP->read(t, buf)) { Image im; if (!ddsBlocks(buf.data(), buf.size(), im, 1024)) decodeDds(buf.data(), buf.size(), im, 1024); }
+        }, 40, 12);
+        const bool loading = argc > 6 && std::string(argv[6]) == "carga";
+        if (loading) st.sceneryFirst();
+        st.center(cx, cy);
+        double first = 0, scenery = 0, last[4] = {};
+        int count[4] = {};
+        for (bool more = true; more;) {
+            more = st.pending() > 0;
+            auto got = st.takeReady();
+            if (!got.empty()) st.center(cx, cy);  // como en el juego: se vuelve a decidir cuando llega algo
+            for (auto& c : got) {
+                const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                const int k = c->kind == ExteriorKind::Objects ? 0 : c->kind == ExteriorKind::Terrain ? 1 : c->kind == ExteriorKind::LodTerrain ? 2 : 3;
+                if (c->x == cx && c->y == cy && !k) first = s;
+                last[k] = s, ++count[k];
+            }
+            if (!scenery && first && !st.pendingScenery()) scenery = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        std::printf("el paisaje a los %.2f s; ", scenery);
+        std::printf("la celda del jugador a los %.2f s; %d celdas enteras %.2f, %d de terreno %.2f, %d bloques de horizonte %.2f, %d de edificios %.2f\n", first,
+                    count[0], last[0], count[1], last[1], count[2], last[2], count[3], last[3]);
+        return first > 0 && !st.pendingLod() ? 0 : 1;
+    }
     if (cmd == "lodcheck" || cmd == "lodrender") {
         if (argc < 6 || (cmd == "lodrender" && argc < 7)) return 2;
         EsmFile esm;

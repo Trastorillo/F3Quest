@@ -73,6 +73,10 @@ public:
     void update(const float player[3]);
     // La celda del jugador está en la GPU y tiene colisiones
     bool ready(const float player[3]) const;
+    // Y además las de al lado, el suelo de alrededor y el horizonte
+    bool sceneryReady(const float player[3]) const;
+    // Con la pantalla de carga puesta: eso va primero y se sube más por fotograma (no hay mundo que pintar)
+    void hurry(bool on);
     // Pinta el mundo. vp: vista-proyección (mundo del juego -> recorte, columnas). eye: ojo en el mundo.
     void setWhale(const f3::WhaleFlight* w) { whale_ = w; }  // en cada fotograma; nullptr: no hay partida
     // cover: sin lo que tapan los edificios y el terreno (modo Quality). Solo para los ojos, no para la mira
@@ -316,7 +320,8 @@ private:
     bool uploadCell(Cell& c);
     // Subidas a la GPU por tiempo, no por número: cada fotograma hasta kUploadMs (siempre al menos una cosa, para
     // que no se atasque con una textura grande). Antes eran 2 texturas y 8 modelos, fuesen como fuesen.
-    static constexpr double kUploadMs = 2.0;
+    static constexpr double kUploadMs = 2.0, kHurryMs = 7.0;
+    bool hurry_ = false;
     double uploadDeadline_ = 0;  // en ms del reloj monotónico
     bool uploadedAny_ = false;
     bool uploadTimeLeft() const;

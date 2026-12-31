@@ -214,6 +214,10 @@ public:
     // Centra la carga en la celda (cx, cy). Devuelve lo que ya se entregó y ahora sobra (con un margen de
     // una celda para no cargar y descargar al andar por el borde).
     std::vector<Unload> center(int cx, int cy);
+    // Detrás de una pantalla de carga: las celdas de al lado, el suelo de las demás y el horizonte van antes que lo que queda
+    // cerca. Andando no: el horizonte viejo sigue puesto hasta que llega el nuevo. Se apaga solo al llegar el horizonte
+    void sceneryFirst();
+    size_t pendingScenery() const;  // lo que falta de eso (sin contar lo que ya se ha dado con takeReady)
     // Celdas terminadas desde la última llamada
     std::vector<std::unique_ptr<ExteriorCell>> takeReady();
     size_t pending() const;
@@ -252,6 +256,12 @@ private:
     std::vector<std::unique_ptr<ExteriorCell>> ready_;
     std::vector<Job> delivered_;
     int busy_ = 0, busyLod_ = 0;
+    static constexpr int kNear = 1;  // celdas de al lado, para sceneryFirst
+    bool scenery_ = false;
+    int cx_ = 0, cy_ = 0;
+    Job doing_{};  // la que se está cargando, si busy_
+    bool near(const Job& j) const { return std::max(std::abs(j.x - cx_), std::abs(j.y - cy_)) <= kNear; }
+    size_t sceneryLeft() const;  // con el cerrojo puesto
     bool stop_ = false;
     std::thread thread_;
 };
