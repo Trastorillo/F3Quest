@@ -44,7 +44,7 @@ peticiones para encontrarse, y ese tiempo no cuenta.
 
 ## Tres jugadores
 
-El servidor ya lo admite, pero el juego no hasta la 2.8.1. El anfitrión abre una segunda conexión en `/room/<CÓDIGO>/third` y por ahí entra
+El servidor lo admite desde la 2.8.1 y el juego desde la 3.3. El anfitrión abre una segunda conexión en `/room/<CÓDIGO>/third` y por ahí entra
 el tercero: son dos parejas en la misma sala, y el anfitrión le cuenta a cada invitado lo que tiene que saber del otro. Mientras nadie la
 abra, la sala es de dos, como hasta ahora, y las versiones anteriores ni la ven ni reciben nada distinto. Está todo explicado al principio
 de `salas.js`. Tres jugadores que pasen por el servidor gastan el doble que dos.

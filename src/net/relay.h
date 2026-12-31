@@ -97,7 +97,7 @@ public:
     std::vector<Event> takeEvents() { return std::move(events_); }
 
     // Para Udp
-    size_t send(size_t channel, const std::vector<uint8_t>& data);
+    size_t send(size_t channel, const std::vector<uint8_t>& data, bool sure = false);  // sure: por el servidor, aunque haya conexión directa
     bool receive(size_t channel, std::vector<uint8_t>& out);
     void clear(size_t channel) { inbox_[channel].clear(); }
 

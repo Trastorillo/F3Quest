@@ -724,7 +724,6 @@ void HelpSignal::write() const {
 
 void HelpSignal::updateOnline(double now) {
     relay_.log = relay2_.log = log;
-    if (relay_.hosting() && !net_.raised() && !guestHere()) relay_.leave();
     // La segunda plaza, mientras no la tenga alguien de la red local
     const std::string code = two_ && relay_.hosting() && (!visit2_.link().friendId() || visit2_.link().friendRelayed()) ? relay_.code() : "";
     if (code != secondOf_ || (!code.empty() && !relay2_.active())) {
@@ -732,16 +731,22 @@ void HelpSignal::updateOnline(double now) {
         secondOf_ = code;
         if (!code.empty()) relay2_.hostThird(relay_);
     }
+    // La sala se cierra un poco después que esa plaza: con ella el servidor cierra las dos, y se perdería la despedida
+    if (relay2_.active()) secondAt_ = now;
+    if (relay_.hosting() && !net_.raised() && !guestHere() && now - secondAt_ > 0.5) relay_.leave();
     if (relay_.joined()) {  // mientras se siga su baliza, o se esté allí
         const auto& f = net_.found();
         if (!relay_.in() || net_.scanning() || visit_.busy() || std::any_of(f.begin(), f.end(), [](const Beacons::Found& o) { return o.at.relayed(); })) usedAt_ = now;
         if (now - usedAt_ > 5) relay_.leave();
+        // Su baliza puede seguir, para otro: quien ha vuelto no le ocupa el sitio
+        if (homeAt_ >= 0 && !visit_.busy() && now - homeAt_ > 1) relay_.leave(), net_.forgetOnline();
         // Tampoco se va con quien se ha bloqueado
         if (std::any_of(blocked_.begin(), blocked_.end(), [&](const auto& b) { return b.first == relay_.friendWho(); })) {
             relay_.leave(), net_.forgetOnline();
             say(help_text::kPublicGone);
         }
     }
+    if (homeAt_ >= 0 && (!relay_.joined() || visit_.busy())) homeAt_ = -1;
     // Quien entra en una sala pública y no viene ocupa el sitio de otro
     for (int i = 0; i < 2; ++i) {
         Seat& s = seats_[i];
@@ -874,10 +879,11 @@ void HelpSignal::goBack() {
     if (!guestHere()) return;
     if (reporting_) return endReport(help_text::kLiveOver);
     const std::string who = everyone();
+    const bool both = visit_.guestHere() && visit2_.guestHere();
     closeDoors();
     net_.lower();
     two_ = false;
-    say(help_text::left(who));
+    say(help_text::left(who, both));
 }
 
 void HelpSignal::news(int i, FriendVisit::News n, const std::string& why) {
@@ -899,8 +905,8 @@ void HelpSignal::news(int i, FriendVisit::News n, const std::string& why) {
             say(help_text::arrived(who));
             if (world_ && world_->makingHero()) say(help_text::kMakeHero);
             return;
-        case N::kBack: return say(help_text::kHome);
-        case N::kEnded: return say(help_text::ended(who));
+        case N::kBack: return homeAt_ = now_, say(help_text::kHome);
+        case N::kEnded: return homeAt_ = now_, say(help_text::ended(who));
         case N::kLostHost: return say(help_text::cut(who));
         case N::kGuestHere:
             if (reporting_) return devCame_ = true, say(help_text::liveHere(who));

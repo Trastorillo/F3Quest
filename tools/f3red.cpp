@@ -8,6 +8,7 @@
 //                                   (ip: solo a esa dirección, sin avisar a toda la red; -: a toda la red)
 //   red baliza ...                  la baliza de ayuda (f3baliza.cpp)
 //   red visita ...                  viajar a la partida del amigo (f3visita.cpp)
+//   red tres ...                    salas de tres (f3tres.cpp)
 //   red foto <Data> <salida> [NPC arma ropa...]    cómo se ve al otro (salida_*.png), con la postura pasada por los paquetes
 //   red hueco <Data> <celda>...     dónde se aparta el segundo jugador al empezar en el mismo punto
 //   red coste <Data>                lo que cuesta posar al otro en cada fotograma
@@ -44,6 +45,7 @@ bool openGameData(const EsmFile& esm, const std::string& dir, GameData& gd, std:
 int balizaCommand(int argc, char** argv);
 int visitaCommand(int argc, char** argv);
 int internetCommand(int argc, char** argv);
+int tresCommand(int argc, char** argv);
 int vozCommand(int argc, char** argv);
 
 namespace {
@@ -1040,6 +1042,7 @@ int redCommand(int argc, char** argv) {
     if (mode == "baliza") return balizaCommand(argc, argv);
     if (mode == "visita") return visitaCommand(argc, argv);
     if (mode == "internet") return internetCommand(argc, argv);
+    if (mode == "tres") return tresCommand(argc, argv);
     if (mode == "voz") return vozCommand(argc, argv);
     if (mode == "foto" && argc > 4) return photos(argv[3], argv[4], {argv + 5, argv + argc});
     if (mode == "hueco" && argc > 4) return room(argv[3], argc - 4, argv + 4);

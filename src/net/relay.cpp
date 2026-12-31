@@ -227,9 +227,9 @@ void Relay::flush(double now, bool all) {
     batch_.clear();
 }
 
-size_t Relay::send(size_t channel, const std::vector<uint8_t>& data) {
+size_t Relay::send(size_t channel, const std::vector<uint8_t>& data, bool sure) {
     if (!friendHere() || channel >= kChannels || data.empty() || data.size() + 3 > kBiggest) return 0;
-    if (direct_.up() && data.size() <= kMaxPacket) direct_.send(channel, data), ++stats_.direct;
+    if (!(sure && in_ && other_) && direct_.up() && data.size() <= kMaxPacket) direct_.send(channel, data), ++stats_.direct;
     else if (in_ && other_) batch(channel, data);
     else return 0;
     return data.size();

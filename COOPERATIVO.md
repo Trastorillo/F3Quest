@@ -940,3 +940,24 @@ servidor que lo compruebe, y no hay insignia.
 
 Se prueba con `f3info red internet portdev <Data>`, y contra un servidor de verdad con `f3info red internet portdev <Data> ws://localhost:8788 <clave>` (`local.mjs` con `F3_FAST=15`). El aspecto se mira con
 `f3info body <Data> <salida> --quien MisterBurkeRef`. Sin probar: dos gafas de verdad.
+
+## 20. Salas de tres (3.3)
+
+Al lanzar una baliza el juego pregunta para cuántos es (`HelpSignal::askGuests`). Para uno, todo va como antes. Para dos, la baliza sigue puesta
+hasta que la partida se llena, y cuando uno se va su sitio vuelve a quedar libre. Se apaga cuando no queda nadie. Live Report es siempre para uno.
+
+- **Dos visitas en el anfitrión.** `visit_` y `relay_` son la primera plaza; `visit2_` y `relay2_`, la segunda (`/room/<CÓDIGO>/third`). Un invitado solo tiene la
+  primera. Los invitados no hablan entre ellos: todo pasa por el anfitrión, que es quien tiene el mundo. En la misma wifi cada uno entra por su puerta (`Beacons::doors`).
+- **El otro invitado.** El anfitrión le pasa a cada uno las posturas, las manos y la voz del otro tal como llegan (`Kind::kOther`), y le cuenta quién es, cómo es y si tiene el
+  chat de voz (`net::Other`: `Here`, `Look`, `Voice`, `Gone`). Las versiones anteriores tiran las dos cosas, y por eso el protocolo sigue siendo el mismo.
+- **El mundo.** `FriendTrades` junta los tratos de los dos: lo que cambia se les cuenta a ambos, y lo que contesta el mundo, a quien lo ha pedido. Cada uno tiene su pantalla de ordenador.
+- **Las peleas.** Para los enemigos hay dos visitantes (`CombatWorld::visitorRef`), cada uno con su salud y sus menús. Los disparos, granadas y minas de uno los ve también el otro.
+- **La voz** se oye entre dos cuando los dos la tienen puesta. Si llega un desconocido y el anfitrión la tenía puesta, se apaga y se le avisa.
+- **La lista pública** se pide en `/public/<LISTA>/3`, que incluye las que ya tienen a uno. Las versiones anteriores no ven esas. Quien ocupa un sitio de una baliza pública
+  y no viaja en 3 minutos lo pierde.
+- **Al despedirse** la segunda plaza se cierra medio segundo antes que la sala: el servidor cierra las dos a la vez y se perdería el aviso.
+
+Se prueba con `f3info red tres salas|mundo|local <Data>` y `f3info red tres pelea <Data> SuperDuperMart`: tres partidas de verdad con un servidor de mentira. Contra
+`servidor/local.mjs`, `f3info red tres anfitrion <Data> ws://localhost:8787 Alice 60`, y cada invitado con `f3info red internet grabar`; también con un invitado de la 3.2.
+
+**Sin comprobar [S]:** tres gafas de verdad, y cuánto baja el rendimiento con dos cuerpos más en pantalla.

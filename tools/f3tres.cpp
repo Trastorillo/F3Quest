@@ -1,0 +1,601 @@
+// Salas de tres (world/help_signal, con sitio para dos invitados), sin gafas y con un servidor de mentira:
+//   red tres salas <Data>           la pregunta, la lista pública hasta que se llena, verse, la voz, irse, volver y echar a uno
+//   red tres mundo <Data>           lo que hace un invitado con los objetos, los contenedores y las puertas lo ve el otro
+//   red tres pelea <Data> <celda>   los dos invitados contra los mismos enemigos
+//   red tres local <Data>           los dos por la red local, y uno por cada lado
+//   red tres anfitrion <Data> <servidor> <nombre> <s> [uno]  una baliza pública de verdad durante ese tiempo, y quién ha venido
+#include <filesystem>
+#include <random>
+#include <set>
+
+#include "coop_friends.h"
+#include "fake_nat.h"
+#include "relay_pc.h"
+#include "world/collision.h"
+#include "world/combat.h"
+#include "world/friend_body.h"
+
+namespace {
+
+struct Room {
+    EsmFile esm;
+    QuestDb db;
+    FakeRooms rooms;
+    FakeInternet net;
+    std::unique_ptr<Table> t;
+    FakeRooms::Client* line[3] = {};   // la conexión con la sala de cada uno
+    FakeRooms::Client* second = nullptr;  // y la de la segunda plaza de Alice
+
+    bool open(const std::string& dir) {
+        std::string err;
+        if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) return std::printf("%s\n", err.c_str()), false;
+        t = std::make_unique<Table>(esm, db);
+        return true;
+    }
+    Friend& p(int i) { return i == 0 ? t->a : i == 1 ? t->b : t->c; }
+    bool start(bool online = true) {
+        if (!t->start()) return false;
+        if (std::getenv("F3_TRAZA")) for (int i = 0; i < 3; ++i) p(i).help.log = [this, i](const std::string& s) { std::printf("  [%.2f %s] %s\n", t->now, p(i).name.c_str(), s.c_str()); };
+        t->before = [this](double now) { rooms.now = net.now = now; };
+        if (!online) return true;
+        t->napMs = 0;
+        for (int i = 0; i < 3; ++i) {
+            Beacons::Config k;
+            k.port = 0, k.broadcast = false, k.data = 77;
+            p(i).help.setup(k, "0.9");
+            auto x = std::make_unique<FakeRooms::Client>(rooms), y = std::make_unique<FakeRooms::Client>(rooms);
+            line[i] = x.get();
+            if (!i) second = y.get();
+            auto box = [&](int n) { return std::make_unique<FakeInternet::Box>(net, FakeInternet::kNormal, "192.168.1.2:500" + std::to_string(n), std::to_string(80 + i) + ".1.1.1:1"); };
+            p(i).help.online(std::move(x), "wss://prueba", box(0), std::make_unique<FakeRooms::Client>(rooms), f3net::kStunHost, nullptr, std::move(y), box(1));
+            p(i).help.attach(p(i).cs);
+        }
+        return true;
+    }
+    // La página de las públicas: lo que pone de Alice, o nada
+    std::string listed(Friend& q) {
+        q.pause(help_text::kPublicList);
+        t->until(8, [&] { return q.help.publicList().state() != f3net::PublicList::State::kLooking; });
+        std::string out;
+        for (const auto& b : q.help.publicList().all())
+            if (b.name == "Alice") out = b.third ? "sitio para otro" : "libre";
+        q.cs.closeMenu();
+        return out;
+    }
+    bool come(Friend& q) {
+        q.pause(help_text::kPublicList);
+        t->until(8, [&] { return q.help.publicList().state() != f3net::PublicList::State::kLooking; });
+        CharacterMenus& m = q.cs.menus();
+        for (int i = 0; i < 40; ++i) {
+            const MenuScreen s = m.screen();
+            if (s.selected >= 0 && s.lines[size_t(s.selected)].text == "Alice") {
+                m.input(MenuInput::Accept);
+                return t->until(25, [&] { return q.help.visit().away() && t->a.said(help_text::here(q.name)); });
+            }
+            m.input(MenuInput::Down);
+        }
+        q.cs.closeMenu();
+        return false;
+    }
+    bool raise(int guests, bool open = true) {
+        t->a.guests = guests;
+        t->a.pause(open ? help_text::kSendPublic : help_text::kSend);
+        return t->until(8, [&] { return t->a.help.relay().in(); }) && (t->run(1.5), true);
+    }
+    static bool near(const f3net::Pose& at, const Friend& o) { return std::hypot(at.eye[0] - o.pose.eye[0], at.eye[1] - o.pose.eye[1]) < 6; }
+    // q ve a o, en la plaza que sea
+    static bool sees(const Friend& q, const Friend& o) {
+        f3net::Pose at;
+        for (int i = 0; i < 2; ++i)
+            if (q.help.friendName(i) == o.name && q.help.friendPose(i, at) && near(at, o)) return true;
+        return false;
+    }
+    bool allSee() {
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                if (i != j && !sees(p(i), p(j))) return false;
+        return true;
+    }
+    void shift(Friend& q, float x, float y) {
+        float at[3];
+        q.w->playerSpace(at);
+        at[0] += x, at[1] += y;
+        q.w->setPlayerPos(at, 0);
+    }
+};
+std::string value(Friend& p, const std::string& line) {
+    p.cs.openPauseMenu();
+    std::string v = "(no está)";
+    for (const MenuLine& l : p.cs.menus().screen().lines)
+        if (l.text == line) v = l.value;
+    p.cs.closeMenu();
+    return v;
+}
+
+int rooms(const std::string& dir) {
+    Room r;
+    if (!r.open(dir)) return 1;
+    struct Ears { bool talk = false, open = false; double due = 0; size_t heard[2] = {}; int tone = 0; } ears[3];
+    for (int i = 0; i < 3; ++i) {
+        Ears& e = ears[i];
+        e.tone = 300 + 250 * i;
+        r.p(i).help.microphone = [&e](bool want) { return (e.open = want) ? HelpSignal::Mic::kOn : HelpSignal::Mic::kOff; };
+        r.p(i).help.hearMic = [&e, k = 0.0](int16_t* o, size_t n, int& rate) mutable {
+            rate = 16000;
+            size_t i = 0;
+            for (; i < n && e.due >= 1; ++i, --e.due) k += e.tone * 6.2831853 / 16000, o[i] = int16_t(e.talk ? 9000 * std::sin(k) * (0.6 + 0.4 * std::sin(k / 90)) : 0);
+            return i;
+        };
+    }
+    if (!r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    std::vector<int16_t> pcm(800);
+    t.before = [&](double now) {
+        r.rooms.now = r.net.now = now;
+        for (int i = 0; i < 3; ++i) {
+            ears[i].due = std::min(ears[i].due + 800, 4000.0);
+            for (int s = 0; s < 2; ++s) {
+                r.p(i).help.friendVoice(s)->pull(pcm.data(), 800);
+                double sum = 0;
+                for (int16_t x : pcm) sum += double(x) * x;
+                ears[i].heard[s] += std::sqrt(sum / 800) > 300;
+            }
+        }
+    };
+    auto hush = [&] { for (Ears& e : ears) e.heard[0] = e.heard[1] = 0; };
+    // Cuánto ha oído i a j
+    auto hears = [&](int i, int j) {
+        for (int s = 0; s < 2; ++s) if (r.p(i).help.friendName(s) == r.p(j).name) return ears[i].heard[s];
+        return size_t(0);
+    };
+    a.go(t.form("MegatonWorld")), b.go(t.form("Vault101a")), c.go(t.form("Vault101a"));
+    t.run(0.5);
+
+    std::puts("Para cuántos es");
+    a.guests = 0;
+    a.pause(help_text::kSendPublic);
+    CHECK(a.askedHowMany() && a.w->menu().buttons.size() == 3 && !a.help.busy(), "pregunta antes de lanzarla: " + a.w->menu().text);
+    a.w->pressButton(2), t.run(0.5);
+    CHECK(!a.w->menuOpen() && !a.help.net().raised(), "Cancel no la lanza");
+    CHECK(r.raise(1) && !a.help.forTwo() && r.listed(c) == "libre", "para uno, sale en la lista");
+    CHECK(r.come(b), "viene Bob: " + b.last());
+    t.run(2);
+    CHECK(r.listed(c).empty(), "y la baliza para uno ya no está en la lista");
+    b.pause(help_text::kBack);
+    CHECK(t.until(6, [&] { return a.said(help_text::left("Bob")) && !a.help.net().raised(); }), "al irse, se apaga, como antes");
+    t.run(12);
+
+    std::puts("Para dos");
+    a.told.clear(), b.told.clear(), c.told.clear();
+    CHECK(r.raise(2) && a.help.forTwo(), "la lanza para dos");
+    CHECK(r.listed(c) == "libre", "sale en la lista");
+    CHECK(r.come(b), "viene Bob: " + b.last());
+    CHECK(a.said(help_text::kStillOpen), a.last());
+    t.run(2);
+    CHECK(r.listed(c) == "sitio para otro", "la baliza sigue en la lista, con sitio para otro: " + r.listed(c));
+    CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "").empty(), "las versiones de antes, que solo saben de dos, no la ven");
+    CHECK(value(a, help_text::kRoomLeft) != "(no está)", "en la pausa de Alice pone que cabe otro: " + value(a, help_text::kRoomLeft));
+    b.told.clear();
+    CHECK(r.come(c), "viene Carol: " + c.last());
+    t.run(3);
+    CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "", true).empty() && value(a, help_text::kRoomLeft) == "(no está)", "llena: ya no está en la lista");
+    CHECK(b.said(help_text::alsoHere("Carol")) && c.said(help_text::alsoHere("Bob")), "cada invitado sabe del otro");
+    r.shift(b, 300, 0), r.shift(c, 0, 300), t.run(1);
+    CHECK(r.allSee(), "se ven los tres");
+    f3net::Pose x, y;
+    CHECK(b.help.friendPose(0, x) && b.help.friendPose(1, y) && Room::near(x, a) && Room::near(y, c), "cada uno en su sitio");
+    CHECK(t.until(5, [&] { return a.help.friendLook(0) && a.help.friendLook(1) && b.help.friendLook(1) && c.help.friendLook(1); }) && b.help.friendLook(1)->name == "Carol" && c.help.friendLook(1)->name == "Bob", "y con su cara y su ropa");
+    auto marks = [&](Friend& q) { std::set<std::string> s; for (const auto& m : q.w->friendMarks(true)) if (m.here && m.onMap) s.insert(m.name); return s.size(); };
+    CHECK(marks(a) == 2 && marks(b) == 2 && marks(c) == 2, "los otros dos, en el mapa de cada uno");
+    b.pose = {}, t.run(0.2);
+
+    std::puts("La voz");
+    for (Ears& e : ears) e.talk = true;
+    hush(), t.run(2);
+    CHECK(!ears[0].open && !ears[1].open && !ears[2].open, "apagada, los tres micrófonos cerrados");
+    a.pause(help_text::kVoice), a.cs.closeMenu(), b.pause(help_text::kVoice), b.cs.closeMenu();
+    t.run(1), hush(), t.run(2);
+    CHECK(hears(0, 1) > 20 && hears(1, 0) > 20, "Alice y Bob la ponen y se oyen");
+    CHECK(!ears[2].open && !hears(2, 0) && !hears(2, 1) && !hears(0, 2) && !hears(1, 2), "a Carol, que no, ni la oyen ni oye a nadie");
+    c.pause(help_text::kVoice), c.cs.closeMenu();
+    t.run(1), hush(), t.run(2);
+    CHECK(hears(0, 1) > 20 && hears(0, 2) > 20 && hears(1, 0) > 20 && hears(1, 2) > 20 && hears(2, 0) > 20 && hears(2, 1) > 20, "con los tres, todos oyen a los otros dos");
+    CHECK(value(b, help_text::voiceOf("Carol")) == "ON" && value(b, help_text::voiceOf("Alice")) == "ON", "y en la pausa salen los dos");
+    a.pause(help_text::kVoice), a.cs.closeMenu();
+    t.run(1), hush(), t.run(2);
+    CHECK(!ears[0].open && !hears(0, 1) && !hears(0, 2) && hears(1, 2) > 20 && hears(2, 1) > 20 && !hears(1, 0), "Alice la quita, y los invitados se siguen oyendo entre ellos");
+    for (Ears& e : ears) e.talk = false;
+
+    std::puts("Cortes");
+    r.second->cable = false, t.run(4);
+    r.second->cable = true;
+    CHECK(t.until(8, [&] { return r.allSee() && c.help.visit().link().silence(t.now) < 0.5; }) && c.help.visit().away() && b.help.visit().away(), "se corta la segunda plaza 4 s: vuelve, y no se va nadie");
+    r.line[0]->cable = false, t.run(4);
+    r.line[0]->cable = true;
+    CHECK(t.until(12, [&] { return a.help.visit().link().silence(t.now) < 0.5 && a.help.secondVisit().link().silence(t.now) < 0.5 && r.allSee(); }) && b.help.visit().away() && c.help.visit().away(), "y también cuando se corta la primera, que se lleva las dos");
+
+    std::puts("Irse y volver");
+    a.told.clear(), c.told.clear();
+    b.pause(help_text::kBack);
+    CHECK(t.until(6, [&] { return a.said(help_text::left("Bob")) && c.said(help_text::otherLeft("Bob")); }) && a.help.net().raised() && c.help.visit().away(), "se va Bob: Carol sigue, y la baliza también");
+    t.run(3);
+    CHECK(Room::sees(a, c) && Room::sees(c, a) && c.help.friendName(1).empty(), "se siguen viendo");
+    {
+        std::string how;
+        const bool ok = t.until(20, [&] { return (how = r.listed(b)) == "libre"; });
+        const auto& room = r.rooms.rooms[a.help.relay().code()];
+        std::string card;
+        if (room.host) for (const auto& x : room.host->card) card += x + "/";
+        CHECK(ok, "vuelve a estar en la lista: " + how + ", " + std::to_string(int(b.help.publicList().state())) + ", ficha " + card + (room.guest ? " con " + room.guest->who : " vacía") + (room.guest3 ? " y " + room.guest3->who : ""));
+    }
+    a.told.clear();
+    CHECK(r.come(b), "Bob vuelve: " + b.last());
+    r.shift(b, 0, 400), t.run(2);
+    CHECK(r.allSee(), "y se ven los tres");
+
+    std::puts("Echar a uno");
+    int who = a.help.friendName(0) == "Carol" ? 0 : 1;
+    a.told.clear();
+    a.help.block(who);
+    CHECK(t.until(10, [&] { return !c.help.visit().away(); }) && b.help.visit().away(), "BLOCK echa a Carol y no a Bob: " + a.last());
+    t.run(4);
+    CHECK(Room::sees(a, b) && Room::sees(b, a) && a.help.net().raised(), "Alice y Bob siguen");
+    CHECK(!r.come(c), "Carol no puede volver: " + c.last());
+    c.cs.closeMenu();
+    CHECK(b.help.visit().away() && Room::sees(a, b), "y a Bob no le pasa nada");
+
+    std::puts("Mandarlos a casa");
+    a.help.unblockAll(), t.run(8);
+    a.told.clear();
+    CHECK(r.come(c), "sin bloquear, Carol vuelve: " + c.last());
+    a.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !b.help.visit().away() && !c.help.visit().away() && !a.help.busy(); }) && !a.help.net().raised(), "el anfitrión acaba la visita: los dos vuelven a su partida: " + a.last());
+    for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+int world(const std::string& dir) {
+    Room r;
+    if (!r.open(dir) || !r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    const uint32_t supply = t.form("MegatonCratersideSupply"), cola = t.form("NukaCola");
+    a.go(supply), t.run(0.5);
+    CHECK(r.raise(2, false), "una baliza con código, para dos: " + a.last());
+    const std::string code = a.help.relay().code();
+    for (Friend* q : {&b, &c}) {
+        q->help.askCode = [code](std::function<void(const std::string&)> done) { done(code); };
+        q->pause(help_text::kEnter);
+        t.until(10, [&] { return !q->all().empty(); });
+        const auto m = q->all();
+        if (!m.empty() && q->map(m[0].onMap ? help_text::mark(m[0].name) : help_text::elsewhere(m[0].name))) q->cs.menus().input(MenuInput::Accept), q->cs.menus().input(MenuInput::Accept);
+        CHECK(t.until(20, [&] { return q->help.visit().away(); }), q->name + " entra con el código: " + q->last());
+    }
+    t.until(10, [&] { return b.space() == supply && c.space() == supply; });
+    t.run(2);
+    for (Friend* q : {&a, &b, &c}) q->help.visit().items();
+    CHECK(r.allSee(), "los tres en la tienda");
+    auto has = [&](Friend& q, uint32_t f, uint32_t who = P) { return q.cs.itemCount(who, f); };
+    auto lies = [&](Friend& q, uint32_t ref) { uint32_t f; int n; float d; return q.w->lying(ref, f, n, d); };
+    std::vector<uint32_t> loose, boxes;
+    for (uint32_t id : b.w->visitUsables()) {
+        if (b.w->mayLend(id)) loose.push_back(id);
+        else if (b.w->lendKind(id) == GameWorld::Lend::kBox && !b.w->boxLocked(id) && !b.w->isActor(id)) boxes.push_back(id);
+    }
+    if (!check(loose.size() > 4 && !boxes.empty(), "hay de todo")) return 1;
+
+    std::puts("Objetos");
+    int n = 0;
+    for (Friend* q : {&b, &c}) {
+        Friend& other = q == &b ? c : b;
+        const uint32_t ref = loose[size_t(n++)], form = q->w->refBase(ref);
+        const int his = has(*q, form), others = has(other, form);
+        q->w->activate(ref);
+        CHECK(t.until(2, [&] { return has(*q, form) > his && !lies(a, ref) && !lies(*q, ref) && !lies(other, ref); }) && has(other, form) == others, q->name + " coge uno: lo tiene solo quien lo ha cogido, y desaparece para los tres");
+    }
+    {
+        const uint32_t ref = loose[3], form = b.w->refBase(ref);
+        const int before = has(b, form) + has(c, form);
+        const int one = [&] { int k = has(b, form); b.w->activate(ref), c.w->activate(ref), t.run(2); return has(b, form) - k; }();
+        CHECK(has(b, form) + has(c, form) > before && !lies(b, ref) && !lies(c, ref) && (one > 0) != (has(b, form) + has(c, form) - before - one > 0), "los dos a la vez por lo mismo: se lo queda uno solo");
+    }
+    b.cs.addItem(P, cola, 3, true);
+    b.cs.dropItem(cola, 2);
+    auto on = [&](Friend& q) { int all = 0; for (uint32_t id : q.w->visitUsables()) { uint32_t f; int k; float d; if (q.w->lying(id, f, k, d) && f == cola) all += k; } return all; };
+    CHECK(t.until(3, [&] { return on(a) >= 2 && on(c) == on(a) && on(b) == on(a); }), "lo que suelta Bob lo ven Alice y Carol");
+
+    std::puts("Un contenedor, los dos a la vez");
+    const uint32_t box = boxes[0];
+    a.cs.addItem(box, cola, 5, true), t.run(0.3);
+    b.w->activate(box), c.w->activate(box);
+    CHECK(t.until(3, [&] { return b.cs.menus().open() && c.cs.menus().open() && has(b, cola, box) >= 5 && has(c, cola, box) >= 5; }), "los dos lo tienen abierto");
+    {
+        const int in = has(a, cola, box);
+        b.help.visit().items().takeFrom(box, cola, 2);
+        CHECK(t.until(3, [&] { return has(a, cola, box) == in - 2 && has(b, cola, box) == in - 2 && has(c, cola, box) == in - 2; }), "Bob saca dos, y Carol lo ve en el suyo sin cerrarlo: " + std::to_string(has(c, cola, box)) + " de " + std::to_string(in));
+        const int mine = has(c, cola);
+        c.help.visit().items().putIn(box, cola, 1, 1), t.run(1);
+        (void)mine;
+        CHECK(has(b, cola, box) == has(a, cola, box) && has(c, cola, box) == has(a, cola, box), "y al revés, los tres siguen igual");
+    }
+    b.cs.closeMenu(), c.cs.closeMenu(), t.run(1);
+
+    std::puts("Puertas y ordenadores");
+    const uint32_t museum = t.form("MuseumAmerican03"), racer = t.form("RedRacer03");
+    auto is = [](Friend& q, uint32_t ref, const char* what) { return q.w->refText(ref).find(std::string(" ") + what + " 1") != std::string::npos; };
+    a.go(museum);
+    CHECK(t.until(10, [&] { return b.space() == museum && c.space() == museum; }), "Alice cambia de sitio y los dos la siguen");
+    b.w->cellReady(true), c.w->cellReady(true), t.run(2);
+    CHECK(r.allSee(), "y se ven los tres");
+    uint32_t door = 0;
+    for (const Record* q : r.esm.cellChildren(*r.esm.byFormId(museum))) {
+        const Record* base = q->type == fourcc("REFR") ? r.esm.byFormId(a.w->baseOf(q->formId)) : nullptr;
+        if (!base || base->type != fourcc("DOOR") || !a.w->enabled(q->formId) || a.w->lockLevel(q->formId) || a.w->hasActivate(q->formId)) continue;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        r.esm.subRecords(*q, subs, scratch);
+        if (std::none_of(subs.begin(), subs.end(), [](const SubRecord& x) { return x.type == fourcc("XTEL"); })) { door = q->formId; break; }
+    }
+    CHECK(door != 0, "una puerta");
+    const bool was = is(a, door, "open");
+    b.w->activate(door);
+    CHECK(t.until(3, [&] { return is(a, door, "open") != was && is(b, door, "open") != was && is(c, door, "open") != was; }), "Bob la abre, y está abierta para los tres");
+    c.w->activate(door);
+    CHECK(t.until(3, [&] { return is(a, door, "open") == was && is(b, door, "open") == was && is(c, door, "open") == was; }), "Carol la cierra, y para los tres");
+    // Cada uno con su pantalla
+    constexpr uint32_t kTerm = 0xBAE99;
+    (void)racer;
+    auto screen = [&](Friend& q) { return q.w->menuOpen() && q.w->menu().kind == MessageBox::kTerminal; };
+    const Record* at = r.esm.byFormId(kTerm);
+    const Record* cell = at ? r.esm.cellOf(*at) : nullptr;
+    if (cell && a.go(cell->formId)) {
+        t.until(10, [&] { return b.space() == cell->formId && c.space() == cell->formId; });
+        b.w->cellReady(true), c.w->cellReady(true), t.run(2);
+        b.cs.setAV(P, av::Science, 100), c.cs.setAV(P, av::Science, 100);
+        b.w->activate(kTerm);
+        t.until(1, [&] { return b.w->menuOpen(); });
+        b.w->terminalDone(kTerm, true), b.cs.closeMenu();
+        const bool his = t.until(4, [&] { return screen(b); });
+        CHECK(his && !screen(c) && !c.w->menuOpen() && !a.w->menuOpen(), "el ordenador que usa Bob no le sale a Carol");
+        c.w->activate(kTerm), t.run(1.5);
+        CHECK(screen(b) && screen(c), "y si Carol va al mismo, Bob no pierde el suyo");
+    }
+    for (Friend* q : {&b, &c}) { while (q->w->menuOpen()) q->as([&] { q->w->pressButton(int(q->w->menu().buttons.size()) - 1); }), t.run(0.3); q->cs.closeMenu(); }
+    t.run(1);
+    b.pause(help_text::kBack), c.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !b.help.visit().away() && !c.help.visit().away() && !a.help.net().raised(); }), "se van los dos, y la baliza se apaga sola");
+    CHECK(b.space() == t.form("MegatonCratersideSupply") && c.space() == b.space(), "cada uno en su partida, donde estaba");
+    for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+int fight(const std::string& dir, const std::string& cell) {
+    Room r;
+    GameData gd;
+    std::string err;
+    CellScene scene[3];
+    CollisionWorld col[3];
+    if (!r.open(dir) || !openGameData(r.esm, dir, gd, &err)) return 1;
+    for (int i = 0; i < 3; ++i) {
+        if (!buildCell(r.esm, gd, cell, scene[i], &err)) return std::puts(err.c_str()), 1;
+        col[i].build(scene[i]), placeActorsOnGround(scene[i], col[i]);
+    }
+    CombatWorld host(r.esm, gd), bobs(r.esm, gd), carols(r.esm, gd);
+    CombatWorld* w[3] = {&host, &bobs, &carols};
+    for (int i = 0; i < 3; ++i) {
+        GameHooks h;
+        h.actors = &r.p(i).cs, h.character = &r.p(i).cs, h.combat = w[i];
+        r.p(i).w->setHooks(h);
+    }
+    if (!r.start()) return 1;
+    Table& t = *r.t;
+    if (!t.a.go(t.form(cell.c_str()))) return 1;
+    t.run(0.5);
+    CHECK(r.raise(2) && r.come(t.b) && r.come(t.c), "los tres en la misma celda");
+    if (!t.b.help.visit().away() || !t.c.help.visit().away()) return 1;
+    for (int i = 0; i < 3; ++i) w[i]->setScene(&scene[i], &col[i]);
+    t.run(1);
+    const uint32_t kBob = CombatWorld::visitorRef(t.a.help.friendName(0) == "Bob" ? 0 : 1), kCarol = CombatWorld::visitorRef(kBob == CombatWorld::visitorRef(0) ? 1 : 0);
+    CHECK(host.targetOf(kBob).valid && host.targetOf(kCarol).valid, "el anfitrión tiene a los dos");
+    float eye[3];
+    t.a.w->playerSpace(eye);
+    f3net::Actors frame;
+    frame.place = t.a.space();
+    host.collectActors(0, eye, frame);
+    std::vector<uint32_t> ids;
+    for (const auto& x : frame.all)
+        if (x.health > 1 && bobs.combatant(x.ref) && carols.combatant(x.ref) && !host.combatant(x.ref)->essential) ids.push_back(x.ref);
+    if (!check(ids.size() >= 2, "enemigos en los tres mundos")) return 1;
+    for (uint32_t id : ids) host.combatant(id)->restrained = true;
+    const uint32_t gun = t.form("Weap10mmPistol"), nade = t.form("WeapGrenadeFrag");
+    WeaponStats pistol;
+    if (!readWeapon(r.esm, gun, pistol)) return 1;
+    host.steadyShots = true;
+    // Delante de un enemigo y apuntándole
+    auto aim = [&](int i, uint32_t id, float back) {
+        const auto* x = host.combatant(id);
+        PlayerCombatInput in;
+        std::memcpy(in.feet, x->pos, sizeof in.feet);
+        in.feet[1] -= back;
+        std::memcpy(in.eye, in.feet, sizeof in.eye);
+        in.eye[2] += 120;
+        std::memcpy(in.muzzle, in.eye, sizeof in.eye);
+        in.muzzle[1] += 45, in.muzzle[2] = x->pos[2] + x->height * 0.6f;
+        std::memcpy(in.grip, in.muzzle, sizeof in.grip);
+        in.weaponPose = true;
+        r.p(i).w->setPlayerPos(in.feet, 0);
+        w[i]->playerInput(in);
+        return in;
+    };
+    auto shoot = [&](int i, PlayerCombatInput in) {
+        in.trigger = 1, w[i]->playerInput(in), t.run(0.1);
+        in.trigger = 0, w[i]->playerInput(in);
+    };
+    for (int i : {1, 2}) {
+        r.p(i).cs.addItem(P, gun, 1, true), r.p(i).cs.addItem(P, pistol.ammo, 60, true);
+        CHECK(w[i]->equipPlayerWeapon(gun), r.p(i).name + " lleva una pistola");
+    }
+    const uint32_t id = ids[0];
+    host.combatant(id)->grudges.insert(P);
+    host.setHealth(id, host.combatant(id)->maxHealth);
+    for (int i : {1, 2}) {
+        const auto in = aim(i, id, i == 1 ? 115.0f : 140.0f);
+        t.run(0.5);
+        const float before = host.combatant(id)->health;
+        shoot(i, in);
+        CHECK(t.until(2, [&] { const float h = host.combatant(id)->health; return h < before && bobs.combatant(id)->health == h && carols.combatant(id)->health == h; }), r.p(i).name + " le da, y está igual de herido para los tres");
+    }
+    // Cada disparo, a quien le toca
+    for (int i : {1, 2}) {
+        const uint32_t ref = i == 1 ? kBob : kCarol;
+        aim(3 - i, id, 420), t.run(0.3);  // el otro, que no le tape
+        aim(i, id, 120), t.run(0.3);
+        const float hp[3] = {host.playerHealth(), bobs.playerHealth(), carols.playerHealth()};
+        host.fireWeapon(id, gun, ref);
+        t.until(1.5, [&] { return w[i]->playerHealth() < hp[i]; });
+        std::printf("     salud %.1f %.1f %.1f -> %.1f %.1f %.1f\n", hp[0], hp[1], hp[2], host.playerHealth(), bobs.playerHealth(), carols.playerHealth());
+        CHECK(w[i]->playerHealth() < hp[i] && w[3 - i]->playerHealth() == hp[3 - i] && host.playerHealth() == hp[0], "al disparar a " + r.p(i).name + ", solo le duele a " + r.p(i).name);
+    }
+    // Y a quién eligen: el que está más cerca
+    PlayerCombatInput far = aim(0, id, 115);
+    far.feet[1] += 700, far.eye[1] += 700, host.playerInput(far);
+    aim(1, id, 100), aim(2, id, 300), t.run(0.5);
+    const uint32_t first = host.preferVisitor(*host.combatant(id));
+    aim(1, id, 300), aim(2, id, 100), t.run(1);
+    const uint32_t then = host.preferVisitor(*host.combatant(id));
+    CHECK(first == kBob && then == kCarol, "van a por el que tienen más cerca");
+    // Con un menú delante, a ese lo dejan; al otro, no
+    t.b.cs.openPauseMenu();
+    CHECK(t.until(2, [&] { return !host.targetOf(kBob).valid; }) && host.targetOf(kCarol).valid, "Bob abre un menú: a él lo dejan, y a Carol no");
+    t.b.cs.closeMenu();
+    CHECK(t.until(2, [&] { return host.targetOf(kBob).valid; }), "y vuelve");
+    // Una granada de Carol hiere al enemigo, y Bob la ve
+    if (nade) {
+        const float at[3] = {host.combatant(ids[1])->pos[0], host.combatant(ids[1])->pos[1], host.combatant(ids[1])->pos[2]};
+        host.setHealth(ids[1], host.combatant(ids[1])->maxHealth);
+        const float before = host.combatant(ids[1])->health;
+        f3net::Fight e;
+        e.type = f3net::Fight::Throw, e.place = frame.place, e.weapon = nade, e.amount = 1;
+        t.c.cs.addItem(P, nade, 2, true);
+        auto in = aim(2, ids[1], 260);
+        CHECK(carols.equipPlayerWeapon(nade), "Carol coge una granada");
+        t.run(0.6);
+        in.muzzle[2] += 40;
+        in.trigger = 1, carols.playerInput(in), t.run(0.5);
+        in.trigger = 0, carols.playerInput(in);
+        CHECK(t.until(8, [&] { return host.combatant(ids[1])->health < before; }), "la tira y le hace daño");
+        CHECK(t.until(2, [&] { return bobs.combatant(ids[1])->health == host.combatant(ids[1])->health && carols.combatant(ids[1])->health == host.combatant(ids[1])->health; }), "igual para los tres");
+        (void)at;
+        carols.equipPlayerWeapon(gun);
+    }
+    // La muerte: para los tres, y la experiencia para los tres
+    host.setHealth(id, 1);
+    const double xp[3] = {Table::xp(t.a), Table::xp(t.b), Table::xp(t.c)};
+    const auto in = aim(1, id, 115);
+    aim(2, id, 400), t.run(0.6);
+    shoot(1, in);
+    auto dead = [&](CombatWorld* x) { return x->combatant(id)->state == Combatant::kDead; };
+    CHECK(t.until(3, [&] { return dead(&host) && dead(&bobs) && dead(&carols); }), "Bob lo mata, y está muerto para los tres");
+    t.run(1);
+    std::printf("     experiencia: %+.0f, %+.0f y %+.0f\n", Table::xp(t.a) - xp[0], Table::xp(t.b) - xp[1], Table::xp(t.c) - xp[2]);
+    CHECK(Table::xp(t.b) > xp[1] && Table::xp(t.c) > xp[2] && Table::xp(t.a) > xp[0], "y les cuenta a los tres");
+    // Se va uno: el otro sigue peleando
+    t.b.pause(help_text::kBack);
+    CHECK(t.until(5, [&] { return !t.b.help.visit().away(); }) && (t.run(1), !host.targetOf(kBob).valid) && host.targetOf(kCarol).valid, "Bob se va: ya no es un blanco, y Carol sí");
+    uint32_t next = 0;  // otro que siga vivo
+    for (uint32_t x : ids) if (const auto* e = host.combatant(x); e->state != Combatant::kDead && e->state != Combatant::kDown) next = x;
+    if (!check(next != 0, "queda alguno vivo")) return 1;
+    const auto last = aim(2, next, 115);
+    t.run(0.6);
+    const float before = host.combatant(next)->health;
+    shoot(2, last);
+    std::printf("     munición %d, enemigo a %.0f, estado %d\n", t.c.cs.itemCount(P, pistol.ammo), std::hypot(host.combatant(next)->pos[0] - last.feet[0], host.combatant(next)->pos[1] - last.feet[1]), int(host.combatant(next)->state));
+    CHECK(t.until(2, [&] { return host.combatant(next)->health < before; }), "y sigue haciendo daño");
+    for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+int local(const std::string& dir) {
+    Room r;
+    if (!r.open(dir) || !r.start(false)) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    a.go(t.form("MegatonWorld")), t.run(0.5);
+    auto come = [&](Friend& q) {
+        if (q.all().empty()) q.pause(help_text::kDetect);
+        if (!t.until(6, [&] { return !q.all().empty() && q.help.net().found()[0].beacon.door; })) return false;
+        const auto m = q.all();
+        if (!q.map(m[0].onMap ? help_text::mark(m[0].name) : help_text::elsewhere(m[0].name))) return false;
+        q.cs.menus().input(MenuInput::Accept), q.cs.menus().input(MenuInput::Accept);
+        return t.until(15, [&] { return q.help.visit().away() && a.said(help_text::here(q.name)); });
+    };
+    a.guests = 2;
+    a.pause(help_text::kSend), t.run(1);
+    CHECK(a.help.net().raised() && a.help.forTwo(), "sin internet, para dos");
+    CHECK(come(b), "Bob, por la red local: " + b.last());
+    CHECK(come(c), "Carol también: " + c.last());
+    r.shift(b, 300, 0), r.shift(c, 0, 300), t.run(1.5);
+    CHECK(r.allSee(), "se ven los tres");
+    b.pause(help_text::kBack);
+    CHECK(t.until(6, [&] { return a.said(help_text::left("Bob")); }) && c.help.visit().away() && a.help.net().raised(), "se va Bob y sigue Carol");
+    a.told.clear(), t.run(12);
+    CHECK(come(b), "Bob vuelve: " + b.last());
+    r.shift(b, 300, 0), t.run(1.5);
+    CHECK(r.allSee(), "y se ven");
+    a.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !b.help.visit().away() && !c.help.visit().away() && !a.help.busy(); }), "y a casa los dos");
+    for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+// Una partida de verdad contra el servidor que se diga: para probar con otra versión del juego como invitada
+int hosting(const std::string& dir, const std::string& server, const std::string& name, double most, bool two) {
+    EsmFile esm;
+    QuestDb db;
+    std::string err;
+    if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) return 1;
+    auto fnv = [](uint32_t h, const std::string& s) {  // como dataPrint (main.cpp)
+        for (char ch : s) h = (h ^ uint8_t(std::tolower(uint8_t(ch)))) * 16777619u;
+        return h;
+    };
+    uint32_t data = fnv(2166136261u, std::to_string(esm.records().size()));
+    for (const std::string& p : esm.plugins()) data = fnv(data, p);
+    Friend me(esm, db, name);
+    if (!me.as([&] { return me.start(); })) return 1;
+    me.baptize(), me.go(esm.byEditorId("MegatonWorld")->formId);
+    Beacons::Config k;
+    k.port = 0, k.broadcast = false, k.data = data ? data : 1;
+    me.help.setup(k, "3.3");
+    me.help.online(makeWebPipe(), server, f3net::makeDatagrams(), makeWebPipe(), f3net::kStunHost, nullptr, makeWebPipe(), f3net::makeDatagrams());
+    me.help.attach(me.cs);
+    me.guests = two ? 2 : 1;
+    size_t told = 0, both = 0;
+    const double from = seconds();
+    bool sent = false;
+    for (double last = from, now; (now = seconds()) < from + most; last = now) {
+        nap(12);
+        me.step(now, float(std::min(now - last, 0.1)));
+        if (!sent && now > from + 1) sent = me.pause(help_text::kSendPublic);
+        for (; told < me.told.size(); ++told) std::printf("[%.1f] %s\n", now - from, me.told[told].c_str()), std::fflush(stdout);
+        both += !me.help.friendName(0).empty() && !me.help.friendName(1).empty();
+    }
+    std::printf("con los dos a la vez: %zu vueltas\n", both);
+    me.help.close(), nap(300);
+    return 0;
+}
+
+}  // namespace
+
+int tresCommand(int argc, char** argv) {
+    const std::string mode = argc > 3 ? argv[3] : "";
+    int bad = 2;
+    if (mode == "salas" && argc > 4) bad = rooms(argv[4]);
+    if (mode == "mundo" && argc > 4) bad = world(argv[4]);
+    if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
+    if (mode == "local" && argc > 4) bad = local(argv[4]);
+    if (mode == "anfitrion" && argc > 7) return hosting(argv[4], argv[5], argv[6], std::atof(argv[7]), argc < 9);
+    if (bad == 2) return 2;
+    std::printf(failures || bad ? "%d fallos\n" : "todo bien\n", failures);
+    return failures || bad ? 1 : 0;
+}

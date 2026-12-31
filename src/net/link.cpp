@@ -49,6 +49,7 @@ void Link::close() {
     if (peer_ && udp_.isOpen()) receive(now_);  // puede que ya esté aquí la respuesta a lo último que se dijo
     if (peer_)
         for (int i = 0; i < 3; ++i) send(peerAt_, packBye(id_));  // alguno llegará
+    if (peer_ && peerAt_.relayed()) udp_.send(peerAt_, packBye(id_), true);  // la conexión directa puede estar aún a medias
     drop();
     udp_.close();
     wanted_ = false;

@@ -41,7 +41,7 @@ public:
     bool isOpen() const { return socket_ != kNone; }
     uint16_t port() const { return bound_; }
     // Bytes enviados. 0: no ha salido (sin wifi, cola llena) y se pierde, como cualquier otro
-    size_t send(const Address& to, const std::vector<uint8_t>& data);
+    size_t send(const Address& to, const std::vector<uint8_t>& data, bool sure = false);  // sure: como en Relay
     enum class Got { kPacket, kNothing, kSkip, kBroken };  // kSkip: seguir leyendo; kBroken: cerrar y abrir otra vez
     Got receive(uint8_t* buf, size_t size, size_t& n, Address& from, int* error);
 

@@ -187,7 +187,7 @@ constexpr const char* kFell = "You were defeated. You are back in your own game.
 inline std::string fell(const std::string& name) { return name + " was defeated and has left your game. Your help beacon is still active."; }
 inline std::string here(const std::string& name) { return name + " has come to help you. Your compass and map show where they are."; }
 inline std::string coming(const std::string& name) { return (name.empty() ? "Someone" : name) + " is answering your help beacon."; }  // aún no ha llegado
-inline std::string left(const std::string& name) { return name + " has left your game."; }
+inline std::string left(const std::string& name, bool both = false) { return name + (both ? " have left your game." : " has left your game."); }
 inline std::string dropped(const std::string& name) { return "Connection lost: " + name + " has left your game."; }
 }  // namespace help_text
 
@@ -405,7 +405,8 @@ private:
     std::string answered_;                        // el de la lista al que se va
     bool public_ = false, stranger_ = false;      // la baliza propia; y la del amigo
     bool unlisted_ = false;                       // ya se ha dicho que no cabe
-    double cardAt_ = -100;
+    double cardAt_ = -100, secondAt_ = -100;      // secondAt_: la última vez que estaba abierta la segunda plaza
+    double homeAt_ = -1;                          // ha vuelto a su partida: la sala se deja al poco, que llegue la despedida
 
     f3net::Relay relay_, relay2_;  // antes que quien los usa: se cierran después. relay2_ y visit2_: la segunda plaza, solo del anfitrión
     f3net::Beacons net_;

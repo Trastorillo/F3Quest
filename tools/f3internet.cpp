@@ -37,11 +37,11 @@ bool openGame(const std::string& dir, EsmFile& esm, QuestDb& db) {
 }
 
 // Sin nada en común en la red local: solo internet
-void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, std::unique_ptr<f3net::Pipe> desk = nullptr) {
+void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, std::unique_ptr<f3net::Pipe> desk = nullptr, std::unique_ptr<f3net::Pipe> second = nullptr) {
     Beacons::Config k;
     k.port = 0, k.broadcast = false, k.data = 77;
     p.help.setup(k, "0.9");
-    p.help.online(std::move(pipe), server, std::move(net), std::move(list), f3net::kStunHost, std::move(desk));
+    p.help.online(std::move(pipe), server, std::move(net), std::move(list), f3net::kStunHost, std::move(desk), std::move(second));
     p.help.attach(p.cs);
 }
 std::string pauseValue(Friend& p, const char* line) {
@@ -316,9 +316,9 @@ int pauseShots(const std::string& dir, const std::string& to) {
     data.addArchive(std::move(bsa));
     FakeRooms rooms;
     Table t(esm, db);
-    Friend &a = t.a, &b = t.b;
+    Friend &a = t.a, &b = t.b, &c = t.c;
     if (!t.start()) return 1;
-    for (Friend* p : {&a, &b}) online(*p, std::make_unique<FakeRooms::Client>(rooms), "wss://prueba", nullptr, std::make_unique<FakeRooms::Client>(rooms));
+    for (Friend* p : {&a, &b, &c}) online(*p, std::make_unique<FakeRooms::Client>(rooms), "wss://prueba", nullptr, std::make_unique<FakeRooms::Client>(rooms), nullptr, std::make_unique<FakeRooms::Client>(rooms));
     t.before = [&](double now) { rooms.now = now; };
     a.go(t.form("MegatonWorld"));
     a.cs.saves.toggleSeated = [] {}, a.cs.saves.settings = [] {};
@@ -438,6 +438,36 @@ int pauseShots(const std::string& dir, const std::string& to) {
     b.pause(help_text::kShareMeta);
     t.until(3, [&] { return !a.help.friendMeta().empty(); });
     CHECK(select(a, help_text::kShareMeta), help_text::kShareMeta); shot(a, "juntos");
+    a.cs.closeMenu();
+    a.pause(help_text::kBack);
+    t.until(8, [&] { return !b.help.busy() && !a.help.busy(); });
+    // Y para dos, a la vista de todos: la lista con uno dentro, y los tres
+    a.help.remember((std::filesystem::temp_directory_path() / "f3quest_pausa.txt").string());
+    a.guests = 2, a.told.clear();
+    a.pause(help_text::kSendPublic);
+    t.until(3, [&] { return a.help.relay().in(); });
+    auto come = [&](Friend& p) {
+        type(p, a.help.relay().code());
+        t.until(5, [&] { return p.all().size() == 1; });
+        const auto m = p.all();
+        if (m.empty() || !p.map(m[0].onMap ? help_text::mark(m[0].name) : help_text::elsewhere(m[0].name))) return false;
+        p.cs.menus().input(MenuInput::Accept), p.cs.menus().input(MenuInput::Accept);
+        return t.until(15, [&] { return p.help.visit().away() && a.said(help_text::here(p.name)); });
+    };
+    CHECK(come(b), "Bob viaja otra vez: " + b.last());
+    t.run(2);
+    c.pause(help_text::kPublicList);
+    t.until(4, [&] { return c.help.publicList().state() == f3net::PublicList::State::kReady; });
+    shot(c, "lista");
+    c.cs.closeMenu();
+    CHECK(select(a, help_text::kVoice), help_text::kVoice); shot(a, "sitio");
+    a.cs.closeMenu();
+    CHECK(come(c), "y Carol: " + c.last());
+    a.pause(help_text::kVoice), a.cs.closeMenu();
+    c.help.askMeta = [](const std::string&, std::function<void(const std::string&)> done) { done("carol_quest3"); };
+    b.pause(help_text::kShareMeta), c.pause(help_text::kShareMeta), t.run(1);
+    CHECK(select(a, help_text::kVoice), help_text::kVoice); shot(a, "tres");
+    CHECK(select(a, help_text::block("Carol")), help_text::block("Carol")); shot(a, "tres_abajo");
     a.cs.closeMenu();
     std::printf("lo que más tarda: %.1f ms\n", worst * 1000);
     std::printf(failures ? "%d fallos\n" : "todo bien\n", failures);

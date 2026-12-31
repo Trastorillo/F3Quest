@@ -154,11 +154,11 @@ void Udp::close() {
     bound_ = 0;
 }
 
-size_t Udp::send(const Address& to, const std::vector<uint8_t>& data) {
+size_t Udp::send(const Address& to, const std::vector<uint8_t>& data, bool sure) {
     if (socket_ == kNone || !to.ip) return 0;
     if (to.relayed()) {
         Relay* r = relay_[to.ip == Address::relay(1).ip];
-        return r ? r->send(channel_, data) : 0;
+        return r ? r->send(channel_, data, sure) : 0;
     }
     sockaddr_in at{};
     at.sin_family = AF_INET;

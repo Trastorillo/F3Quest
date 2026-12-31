@@ -24,6 +24,13 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 3.3
+
+- Cooperativo para tres. Al lanzar una baliza, de ayuda o pública, el juego pregunta para cuántos jugadores es: uno o dos. La baliza para dos sigue puesta, y en la lista pública, hasta que la partida está llena.
+- Los tres se ven, con su cara, su ropa y sus manos, y pueden hablar. Lo que uno coge, abre o mata cambia para los tres, y los enemigos van a por el que tengan más cerca.
+- Si uno se va, el otro sigue y su sitio vuelve a quedar libre. `BLOCK` echa solo a ese jugador.
+- Para abrir una partida de tres y para verse los dos invitados hace falta la 3.3. Con versiones anteriores se sigue jugando: un invitado con la 3.2 puede ocupar el primer sitio, pero no ve al otro invitado.
+
 ## Estado de la versión 3.2
 
 - Las cucarachas de la huida del Refugio 101 vuelven a atacar, y los perros de los saqueadores y de Talon Company también. Desde la 2.6.6 no hacían nada al verte.
@@ -143,7 +150,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 - Port Dev empieza desactivado y el cielo mantiene la hora elegida.
 - El motor incluye interiores y exteriores, ciclo de día y noche, clima, diálogos, inventario, combate, V.A.T.S., guardado e importación de partidas de PC.
 - [La revisión de misiones](MISIONES.md) documenta 106 recorridos automáticos en PC que incluyen la campaña y los cinco DLC. Solo se ha probado parte del juego en las gafas.
-- El [cooperativo para dos](COOPERATIVO.md) sigue en alfa. Puedes pedir ayuda por baliza desde la pausa y usar chat de voz opcional.
+- El [cooperativo para dos o tres](COOPERATIVO.md) sigue en alfa. Puedes pedir ayuda por baliza desde la pausa y usar chat de voz opcional.
 
 ## Conexiones y Live Report
 
