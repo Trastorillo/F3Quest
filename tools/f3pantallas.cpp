@@ -17,6 +17,7 @@
 #include "data/esm.h"
 #include "preview.h"
 #include "hit_boxes.h"
+#include "world/cabin_radio.h"
 #include "world/cell.h"
 #include "world/character.h"
 #include "world/collision.h"
@@ -693,6 +694,56 @@ int pantallasCommand(int argc, char** argv) {
         run(0.2f);
         check("la onda se mueve", m.pipState().wave != w0);
         shot("radio_onda");
+        // La radio mundial, con un reproductor de mentira
+        RadioLine line;
+        std::string asked = "nada", played = "nada";
+        line.look = [&](const std::string& c) { asked = c; };
+        line.play = [&](const std::string& id) { played = id; };
+        cs.worldRadio = &line.pip;
+        const auto id = [](int i) { char b[40]; std::snprintf(b, sizeof b, "%08x-1111-2222-3333-444444444444", i + 1); return std::string(b); };
+        const auto tick = [&] {
+            if (world.station()) line.pip.off();
+            line.pip.aboard(m.airOpen() || line.pip.tuned().on()), line.update(0.1f), world.outsideRadio = line.on();
+            if (line.pip.changed()) m.airChanged();
+        };
+        go(I::Down, 20);
+        const PipState last = m.pipState();
+        check("World Radio, la última de la lista", last.rows.size() == s.rows.size() + 1 && last.rows.back().text == "World Radio" && last.buttonA == "Open");
+        go(I::Accept), tick();
+        shot("radio_mundial_busca");
+        check("pide las más oídas, y la del juego sigue", asked.empty() && m.pipState().text == "Searching the world..." && world.station() != 0);
+        std::string list = "\n";
+        const char* const names[] = {"Classic Swing FM", "\xd0\xa0\xd0\xb0\xd0\xb4\xd0\xb8\xd0\xbe \xd0\x9c\xd0\xb8\xd1\x80", "Radio Espa\xc3\xb1" "a", "BBC World Service", "Jazz & Blues 24h"};
+        for (int i = 0; i < 200; ++i) list += id(i) + "\t" + names[i % 5] + (i < 5 ? "" : " " + std::to_string(i)) + "\tES\n";
+        line.give(list), tick();
+        check("llegan 200, con letras que el juego tiene", m.pipState().rows.size() == 201 && m.pipState().rows[2].text == "Radio Mir");
+        const int first = m.pipState().selected;
+        go(I::Accept), tick();
+        check("A la pone y apaga la del juego", first == 1 && played == id(0) && !world.station() && world.outsideRadio && m.pipState().buttonA == "Turn Off");
+        line.hear(CabinRadio::kOn, "Classic Swing FM"), tick();
+        shot("radio_mundial");
+        check("sale la onda", m.pipState().tuned);
+        go(I::Back), check("B vuelve a las del juego", m.open() && !m.airOpen() && m.pipState().rows.back().mark && m.pipState().selected == int(s.rows.size()));
+        tick(), check("y sigue sonando", played == id(0) && line.on());
+        // A bordo manda la de la cabina; al bajar vuelve la suya
+        line.cabin.aboard(true), line.update(0.1f);
+        check("a bordo, sin nada puesto, sigue la suya", played == id(0));
+        line.give(list), line.cabin.press({0, 0, 0, 0, MenuHit::kRow, 7}), line.update(0.1f);
+        check("la de la cabina la tapa", played == id(7));
+        line.cabin.aboard(false), line.update(0.1f);
+        check("y al bajar vuelve", played == id(0));
+        go(I::Accept), tick(), go(I::Alt), tick();
+        check("Y, los países", asked == "?" && line.pip.countries());
+        line.give("?\nES\tSpain\t900\nJP\tJapan\t300\n"), tick();
+        shot("radio_paises");
+        go(I::Down), go(I::Accept), tick();
+        check("A abre uno, sin parar la que suena", asked == "JP" && played == id(0));
+        line.give("JP\n!"), tick();
+        check("sin internet se dice", m.pipState().text.rfind("No internet", 0) == 0);
+        go(I::Back), go(I::Up, 30), go(I::Accept), tick();
+        check("poner una del juego apaga la mundial", world.station() != 0 && played.empty() && !line.on() && !world.outsideRadio);
+        cs.worldRadio = nullptr;
+        go(I::Accept);
         world.tune(0);
     }
     go(I::Right);

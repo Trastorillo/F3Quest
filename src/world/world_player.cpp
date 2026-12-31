@@ -776,7 +776,7 @@ bool GameWorld::radioSpeaker(float pos[3]) {
 void GameWorld::runRadio(float dt) {
     // La del Pip-Boy; si está apagado, la de la radio del mundo encendida más cercana
     uint32_t from = 0;
-    const uint32_t want = station() ? station() : worldRadio(from);
+    const uint32_t want = station() ? station() : outsideRadio ? 0 : worldRadio(from);
     if (want != listen_) {
         if (listen_) view_.radioStop();
         listen_ = want;

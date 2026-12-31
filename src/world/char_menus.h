@@ -135,13 +135,15 @@ public:
     bool mapHeading(float& yaw) const;  // hacia dónde mira la flecha del mapa. false: no hay ninguno a la vista
     // Han cambiado las balizas de los amigos: repinta los mapas o la radio, si están a la vista
     void friendsChanged();
+    void airChanged();              // lo mismo, con la radio mundial
+    bool airOpen() const { return kind_ == kPipBoy && tab_ == 2 && subtab_[2] == kSubRadio && air_; }
     void pauseChanged();            // algo de la pausa que llega de fuera
     void publicChanged();           // ha llegado la lista de balizas públicas
     void boxChanged(uint32_t ref);  // alguien más ha puesto o quitado algo del contenedor abierto
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
-                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
+                   kRowLoad, kRowInfo, kRowPerk, kRowPlace, kRowStation, kRowWorldRadio, kRowAir, kRowWait, kRowResume, kRowRevive, kRowPosture, kRowSettings,
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
                    kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowMeta, kRowVoice, kRowMic, kRowContacts, kRowForget,
@@ -182,6 +184,10 @@ private:
     bool inputPipBoy(MenuInput in, const Row* row);
     bool inputCursor(MenuInput in);                   // moviendo el mapa para poner el marcador
     bool inputLimb(MenuInput in);
+    bool inputAir(MenuInput in, const Row* row);
+    void buildAir(MenuScreen& s, std::vector<Row>* rows) const;
+    bool airOn() const;
+    void pickAir();
     void moveMap(float dx, float dy, const MenuScreen& s, const std::vector<Row>& rows);
     void selectRow(int kind);                         // elige la primera línea de ese tipo (si no hay, la primera)
     uint32_t aid(const char* edid) const;             // una medicina que lleva encima (0: no le queda)
@@ -266,6 +272,8 @@ private:
     bool public_ = false;       // en la pausa, mirando las balizas públicas
     bool dev_ = false;          // en la pausa, en la página PORT DEV
     bool keyring_ = false;      // mirando las llaves
+    bool air_ = false;          // en la radio, mirando las emisoras de internet
+    bool airPick_ = false;      // la lista es otra: falta elegir en cuál se empieza
     bool notesActive_ = false;  // solo las notas de la misión activa
     uint32_t playing_ = 0;      // holocinta que sonaba la última vez que se miró
     float waveTimer_ = 0, waveSwap_ = 0;

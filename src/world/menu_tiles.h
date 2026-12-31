@@ -122,7 +122,7 @@ private:
 // Menú de inicio (options\start_menu.xml) sobre las ilustraciones de carga de la copia del jugador
 class StartMenuView {
 public:
-    enum class Page { kLogo, kMain, kLoad, kCredits, kSettings, kOptions, kConfirm };
+    enum class Page { kLogo, kMain, kLoad, kCredits, kSettings, kOptions, kConfirm, kNews };
     struct State {
         Page page = Page::kMain;
         int logo = 0, slide = 0, selected = 0, first = 0;
@@ -141,11 +141,13 @@ public:
         struct Save { std::string prefix, place, when, level, played, player = {}; };
         std::vector<Save> saves;
         std::shared_ptr<const Image> picture;  // la foto de la elegida, si la tiene
+        bool greet = false;              // kNews: con la felicitación de Año Nuevo. picture es la del Vertibird
         int loadItem = 0;                // en Cargar, la fila Load del menú principal
         std::string warning, question;   // kConfirm: el aviso y la pregunta; items son las respuestas
     };
     static constexpr int kLogos = 3, kRows = 9, kCreditRows = 20;
     static constexpr float kPhotoW = 400;  // la foto de la partida
+    static constexpr int kNewsW = 560, kNewsH = 340;  // la foto de las novedades
     static constexpr int kLoadRows = 5;  // saveload_container en el menú principal
     // slides: texturas de fondo (los ICON de los LSCR del ESM)
     StartMenuView(const GameData& data, std::vector<std::string> slides) : doc_(data), slides_(std::move(slides)) {}
@@ -159,6 +161,7 @@ private:
     void list(const char* box, const std::vector<std::string>& items, int selected, int first, int rows, bool enabled);
     void options(const State& s);
     void confirm(const State& s);
+    void news(const State& s, std::vector<uint8_t>& out);
     void collect(const State& s);
     MenuHits hits_;
     MenuDoc doc_;

@@ -462,6 +462,7 @@ public:
     // FadeSFX de un guion, para la vista: true (una vez) si se ha pedido; out: apagar los efectos (si no, volver)
     // La radio que se oye sale de un objeto del mundo (no del Pip-Boy): dónde está
     bool radioSpeaker(float pos[3]);
+    bool outsideRadio = false;  // en el Pip-Boy suena una de internet: callan las radios del mundo
     // Personas (NPC_, no criaturas) que andan ahora por donde está el jugador: los pies y la velocidad (pasos)
     struct Mover {
         uint32_t id;

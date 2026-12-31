@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "data/charset.h"
+#include "world/cabin_radio.h"
 #include "world/char_menus.h"
 #include "world/character.h"
 #include "world/collision.h"
@@ -369,13 +371,96 @@ bool CharacterMenus::inputPipBoy(MenuInput in, const Row* row) {
             }
             return false;
         case kSubRadio:
+            if (air_ || (ok && row && row->kind == kRowWorldRadio)) return inputAir(in, row);
             if (ok && row && row->kind == kRowStation && w) {
+                if (cs_.worldRadio) cs_.worldRadio->off();
                 w->tune(row->id == w->station() ? 0 : row->id);
                 return true;
             }
             return false;
         default: return false;
     }
+}
+
+bool CharacterMenus::airOn() const { return cs_.worldRadio && cs_.worldRadio->tuned().on(); }
+
+// Las emisoras de internet: A abre un país o pone una, Y va a los países y B vuelve a las del juego
+bool CharacterMenus::inputAir(MenuInput in, const Row* row) {
+    CabinRadio* r = cs_.worldRadio;
+    const bool ok = in == MenuInput::Accept;
+    if (!r) return air_ = false;
+    if (!air_) {
+        air_ = airPick_ = true;
+        r->aboard(true);
+        pickAir();
+        clampSelection();
+        return true;
+    }
+    if (in == MenuInput::Back || (ok && row && row->kind == kRowWorldRadio)) {
+        air_ = false;
+        selectRow(kRowWorldRadio);
+        return true;
+    }
+    if (in == MenuInput::Alt) {
+        r->press({0, 0, 0, 0, MenuHit::kButton, CabinRadio::kPlace});
+        sel_ = 0, airPick_ = true;
+        clampSelection();
+        return true;
+    }
+    if (!ok || !row || row->kind != kRowAir) return ok;
+    const bool country = r->countries();
+    if (!country && world()) world()->tune(0);  // la del juego se apaga: no hay más que un altavoz
+    r->press({0, 0, 0, 0, MenuHit::kRow, row->index});
+    if (country) sel_ = 0, airPick_ = true;
+    return true;
+}
+
+// Recién llegada una lista: en la que suena, si está, o en la primera
+void CharacterMenus::pickAir() {
+    const CabinRadio* r = cs_.worldRadio;
+    if (!air_ || !airPick_ || !r || r->items().empty()) return;
+    airPick_ = false;
+    sel_ = 1;
+    for (size_t i = 0; i < r->items().size(); ++i)
+        if (r->tuned().on() && r->items()[i].id == r->tuned().id()) sel_ = int(i) + 1;
+}
+
+// Un nombre con las letras que tenga el juego: el cirílico, en una copia que no lo trae, en latinas
+static std::string airName(const std::string& s) {
+    const auto lost = [](const std::string& t) { return std::count(t.begin(), t.end(), '?'); };
+    if (lost(utf8ToGameText(s)) == lost(s)) return s;
+    static const char* const kLatin[32] = {"a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p",
+                                           "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya"};
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const uint8_t c = uint8_t(s[i]);
+        const uint32_t u = c >= 0xC0 && c < 0xE0 && i + 1 < s.size() ? uint32_t(c & 0x1F) << 6 | (uint8_t(s[i + 1]) & 0x3F) : 0;
+        if (!u) { o += s[i]; continue; }
+        if (u >= 0x410 && u < 0x450) {
+            std::string l = kLatin[(u - 0x410) % 32];
+            if (u < 0x430 && !l.empty()) l[0] = char(std::toupper(l[0]));
+            o += l;
+        } else if (u == 0x401 || u == 0x451) o += u == 0x401 ? "E" : "e";
+        else o += vrtext::plain(s.substr(i, 2));  // á, ñ... en una copia rusa
+        ++i;
+    }
+    return o;
+}
+
+void CharacterMenus::buildAir(MenuScreen& s, std::vector<Row>* rows) const {
+    static const char* const kSays[] = {"", "  (tuning)", "", "  (no signal)"};
+    const CabinRadio& r = *cs_.worldRadio;
+    const std::string on = r.tuned().on() ? r.tuned().id() : std::string();
+    ADD_ROW((MenuLine{"< Wasteland stations", ""}), (Row{kRowWorldRadio, 0, 0}));
+    for (size_t i = 0; i < r.items().size(); ++i) {
+        const CabinRadio::Item& it = r.items()[i];
+        MenuLine l{airName(it.name), it.info};
+        l.mark = !on.empty() && it.id == on;
+        if (l.mark) l.text += kSays[std::clamp(r.state(), 0, 3)];
+        ADD_ROW(l, (Row{kRowAir, 0, int(i)}));
+    }
+    if (r.items().empty()) s.lines.push_back({r.broken() ? "(NO INTERNET)" : "(SEARCHING)", "", false});
+    s.footer = "A: TUNE/TURN OFF   Y: COUNTRIES   B: BACK";
 }
 
 // El stick va de una parte del cuerpo a otra, como están en el dibujo; A le pone un estimulante; Y y B salen
@@ -1163,6 +1248,10 @@ bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
         return true;
     }
     WorldServices* w = world();
+    if (tab_ == 2 && sub == kSubRadio && air_ && cs_.worldRadio) {
+        buildAir(s, rows);
+        return true;
+    }
     if (tab_ == 2 && sub == kSubRadio) {
         if (w)
             for (const WorldServices::Station& st : w->stations()) {
@@ -1170,6 +1259,11 @@ bool CharacterMenus::buildPages(MenuScreen& s, std::vector<Row>* rows) const {
                 l.mark = st.ref == w->station();
                 ADD_ROW(l, (Row{kRowStation, st.ref, 0}));
             }
+        if (cs_.worldRadio) {
+            MenuLine l{"World Radio", ""};
+            l.mark = airOn();
+            ADD_ROW(l, (Row{kRowWorldRadio, 0, 0}));
+        }
         if (s.lines.empty()) s.lines.push_back({"(NO SIGNAL)", "", false});
         s.footer = "A: TUNE/TURN OFF   B: EXIT";
         return true;

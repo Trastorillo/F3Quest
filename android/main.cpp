@@ -518,7 +518,8 @@ struct App {
     f3::FlyState fly;
     VertibirdView vertibird;
     struct {
-        f3::CabinRadio desk;
+        f3::RadioLine line;
+        f3::CabinRadio& desk = line.cabin;  // la pantalla del Vertibird; line.pip, la del Pip-Boy
         WorldRadio air;
         f3::MenuHits hits;
         f3::MenuHit over;
@@ -526,7 +527,7 @@ struct App {
         bool hovered = false, pointed = false, visit = false, up = false, painted = false;  // pointed: el rayo cae en la pantalla
         float ask = 0;
         int heard = 0;
-    } radio;  // la del Vertibird
+    } radio;  // la de internet: en el Vertibird y en el Pip-Boy
     f3::HandFlight handFlight;  // despegar y aterrizar con las dos palmas
     bool updateTold = false;  // el aviso de versión nueva, en el título
     double updateAsk = 0;
@@ -2960,36 +2961,44 @@ void radioPlace(App& app) {
     if (const bool visit = visiting(app); visit != app.radio.visit) app.radio.visit = visit, app.radio.desk.forget();
 }
 
-// La radio del Vertibird: suena mientras se va a bordo, y la misma para todos (poseFriend y updateBody dicen la de cada uno)
+// La radio de internet. La del Vertibird suena mientras se va a bordo, y la misma para todos (poseFriend y updateBody dicen la de
+// cada uno); la del Pip-Boy, donde sea y solo para el jugador
 void updateRadio(App& app, float dt) {
     auto& r = app.radio;
     const VertibirdView& v = app.vertibird;
     radioPlace(app);
     const bool aboard = v.craft.aboard && v.cabin();
-    if (aboard && !r.up) {
+    f3::CabinRadio& pip = r.line.pip;
+    f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
+    if (app.character) app.character->worldRadio = &pip;
+    const bool open = app.character && app.character->menus().airOpen();
+    if ((aboard || open) && !r.up) {
         if (!r.air.init(app.env, app.android->activity->clazz)) return;
-        r.desk.look = [&r](const std::string& code) { r.air.look(code); };
-        r.desk.play = [&r](const std::string& id) {
-            LOGI("radio del vertibird: %s", id.empty() ? "apagada" : id.c_str());
+        r.line.look = [&r](const std::string& code) { r.air.look(code); };
+        r.line.play = [&r](const std::string& id) {
+            LOGI("radio de internet: %s", id.empty() ? "apagada" : id.c_str());
             id.empty() ? r.air.stop() : r.air.play(id);
         };
         r.up = true;
     }
     if (!r.up) return;
-    r.desk.aboard(aboard);
-    if (!aboard) return;
-    r.desk.update(dt);
+    if (w && w->station()) pip.off();  // se ha puesto una del juego
+    r.desk.aboard(aboard), pip.aboard(open || pip.tuned().on());
+    r.line.update(dt);
+    if (w) w->outsideRadio = r.line.on();
+    if (pip.changed() && app.character) app.character->menus().airChanged();
+    if (!aboard && !open && !r.line.on()) return;
     if ((r.ask -= dt) <= 0) {  // cada pregunta cruza a Java: no hace falta en todos los fotogramas
         r.ask = 0.2f;
-        if (const std::string list = r.air.list(); !list.empty()) r.desk.give(list);
+        if (const std::string list = r.air.list(); !list.empty()) r.line.give(list);
         const int state = r.air.state();
-        if (state != r.heard) LOGI("radio del vertibird: %s", state == 1 ? "buscando" : state == 2 ? "sonando" : state == 3 ? "no suena" : "callada");
+        if (state != r.heard) LOGI("radio de internet: %s", state == 1 ? "buscando" : state == 2 ? "sonando" : state == 3 ? "no suena" : "callada");
         r.heard = state;
-        r.desk.hear(state, r.air.name());
-        const float loud = std::min(1.0f, r.desk.volume() * app.options.volumeGain(f3::GameOptions::kRadio) * app.options.volumeGain(f3::GameOptions::kMaster));
+        r.line.hear(state, r.air.name());
+        const float loud = std::min(1.0f, r.line.sounding().volume() * app.options.volumeGain(f3::GameOptions::kRadio) * app.options.volumeGain(f3::GameOptions::kMaster));
         r.air.volume(loud, loud);
     }
-    if (v.ready() && (r.desk.draw(r.canvas, r.hits, r.hovered ? &r.over : nullptr) || !r.painted)) app.vertibird.paint(r.canvas), r.painted = true;
+    if (aboard && v.ready() && (r.desk.draw(r.canvas, r.hits, r.hovered ? &r.over : nullptr) || !r.painted)) app.vertibird.paint(r.canvas), r.painted = true;
 }
 
 void boardVertibird(App& app) {

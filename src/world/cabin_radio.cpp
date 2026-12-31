@@ -172,4 +172,38 @@ bool CabinRadio::draw(vrtext::Canvas& c, MenuHits& hits, const MenuHit* over) {
     return true;
 }
 
+RadioLine::RadioLine() {
+    CabinRadio* const both[2] = {&cabin, &pip};
+    for (int i = 0; i < 2; ++i) {
+        both[i]->look = [this, i](const std::string& c) { ask(i, c); };
+        both[i]->play = [this, i](const std::string& id) { want_[i] = id, again_[i] = true; };
+    }
+}
+
+void RadioLine::ask(int who, const std::string& code) {
+    code_[who] = code, pending_[who] = true;
+    if (asking_ >= 0 && asking_ != who) return;  // cuando llegue la del otro
+    asking_ = who;
+    if (look) look(code);
+}
+
+void RadioLine::give(const std::string& list) {
+    if (list.empty()) return;
+    const int who = asking_;
+    if (who < 0 || list.substr(0, list.find('\n')) != code_[who]) return;
+    pending_[who] = false, asking_ = -1;
+    (who ? pip : cabin).give(list);
+    if (pending_[1 - who]) ask(1 - who, code_[1 - who]);
+}
+
+void RadioLine::update(float dt) {
+    cabin.update(dt), pip.update(dt);
+    const int i = want_[0].empty() ? 1 : 0;
+    if (want_[i] != sent_ || (again_[i] && !want_[i].empty())) {
+        sent_ = want_[i];
+        if (play) play(sent_);
+    }
+    again_[0] = again_[1] = false;
+}
+
 }  // namespace f3

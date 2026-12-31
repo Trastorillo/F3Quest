@@ -10,6 +10,7 @@
 #include "data/esm.h"
 #include "world/text_canvas.h"
 #include "world/report.h"
+#include "world/vertibird_photo.h"
 #include "world/cell.h"
 
 namespace {
@@ -57,6 +58,7 @@ void TitleMenuVr::close() {
     open_ = false;
     if (drawing_.valid()) drawing_.wait();
     drawing_ = {};
+    photo_ = {}, news_.reset();  // si aún se estaba haciendo, la espera
     screen_.close();
     view_.reset();  // sus texturas y fuentes ya no hacen falta
     haveData_ = false;
@@ -73,6 +75,20 @@ void TitleMenuVr::setData(const f3::EsmFile& esm, std::shared_ptr<f3::GameData> 
     view_->load();
     screen_.open(data_, slides);
     haveData_ = true;
+    dirty_ = true;
+    if (newsDue())
+        photo_ = std::async(std::launch::async, [d = data_] {
+            auto im = std::make_shared<f3::Image>();
+            f3::vertibirdPhoto(*d, f3::StartMenuView::kNewsW, f3::StartMenuView::kNewsH, *im);
+            return std::shared_ptr<const f3::Image>(im);
+        });
+}
+
+void TitleMenuVr::closeNews() {
+    options_->newsSeen = f3::kNews;
+    optionsChanged_ = true;  // se guarda ya: no vuelve a salir
+    news_.reset();
+    page_ = Page::kMain;
     dirty_ = true;
 }
 
@@ -264,6 +280,20 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         updateSettings(x, y, pick, goBack, reset);
         return;
     }
+    // Las novedades, antes que ningún otro aviso y en cuanto esté la foto
+    if (page_ == Page::kMain && shownPage_ == Page::kMain && newsDue() && photo_.valid() && photo_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        news_ = photo_.get();
+        page_ = Page::kNews;
+        play("UIMenuOK");
+        dirty_ = true;
+    }
+    if (page_ == Page::kNews) {
+        // Lo que se pulse antes de verla era para el menú
+        const bool shut = shownPage_ == Page::kNews && ((select && !selLatched_) || (back && !backLatched_) || tap);
+        selLatched_ = select, backLatched_ = back, moreLatched_ = more, stickLatched_ = true;
+        if (shut) play("UIMenuOK"), closeNews();
+        return;
+    }
     if (page_ == Page::kMain && (!offer_.empty() || !told_[0].empty()) && shownPage_ == Page::kMain) {
         if (!told_[0].empty()) {
             for (int i = 0; i < 2; ++i) telling_[i] = std::move(told_[i]), told_[i].clear();
@@ -411,6 +441,8 @@ void TitleMenuVr::redraw() {
     }
     else if (page_ == Page::kCredits)
         s.items = credits_;
+    else if (page_ == Page::kNews)
+        s.picture = news_, s.greet = f3::newsGreets(std::time(nullptr));
     else if (page_ == Page::kConfirm && deleting_) {
         const auto& d = details_[size_t(mainSel_)];
         s.warning = d.place + ", " + d.when;

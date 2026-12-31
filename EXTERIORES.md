@@ -293,4 +293,10 @@ en toda su longitud si se pone en (0, -200, 220). De la cabina se quita todo lo 
   `kRadio` lleva el número de la emisora en el directorio y cuántas se han elegido ya (gana la última), nunca una dirección. Cada
   gafa la busca y la pone por su cuenta, solo por https, con el reproductor de Android (`WorldRadio.java`, `android/world_radio.*`).
   Qué se ve y qué se elige, en `src/world/cabin_radio.*`; lo prueba `f3info vertibird <Data> radio`.
+- La misma radio está en el Pip-Boy (DATA > Radio > World Radio, `CharacterMenus::inputAir` y `buildAir`), solo para el jugador. Hay
+  un reproductor y dos dueños (`RadioLine`): a bordo manda lo que haya en la cabina, y si no, la del Pip-Boy. Con ella puesta callan
+  las radios del mundo (`GameWorld::outsideRadio`); poner una del juego la apaga. No se guarda. Lo prueba `f3info pantallas`.
+- La pantalla de novedades del menú inicial (`world/whats_new.h`) sale una vez por versión, con una foto del Vertibird hecha con los
+  datos del jugador (`vertibirdPhoto`). En cada versión con algo que contar se cambian sus textos y se sube `kNews`. Lo prueba
+  `f3info menus <Data> sesion`.
 - `f3info vertibird <Data> vuelo` y `yermo <celda>...` lo prueban; `puesto` lo pinta.

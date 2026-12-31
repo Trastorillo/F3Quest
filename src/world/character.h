@@ -29,6 +29,7 @@
 namespace f3 {
 
 struct CollisionTri;
+class CabinRadio;
 
 class CharacterSystem : public ActorHooks, public MenuHooks, public CrimeListener {
 public:
@@ -209,6 +210,9 @@ public:
         std::function<bool()> debugVisit;
         std::function<void()> goBack;
     } saves;
+
+    // Las emisoras de internet de la radio del Pip-Boy (cabin_radio.h). nullptr: no hay
+    CabinRadio* worldRadio = nullptr;
 
     // Palabras de los terminales: el texto de menus\falloutdict.txt (lo pone la vista) y las de un largo dado
     void setDictionary(const std::vector<uint8_t>& text);

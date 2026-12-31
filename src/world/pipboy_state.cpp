@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "world/cabin_radio.h"
 #include "world/cell.h"
 #include "world/char_menus.h"
 #include "world/character.h"
@@ -355,10 +356,21 @@ PipState CharacterMenus::pipState() const {
         else if (in) o.text = w ? w->fillText(in->text) : in->text;
         if (cs_.notePlayable(row->id)) o.buttonA = w && w->notePlaying() == row->id ? "Stop Audio" : "Play Audio", o.text = "Holotape";
         else if (!o.text.empty()) o.buttonA = reading_ ? "Stop Reading" : "Read";
-    } else if (sub == kSubRadio && row && row->kind == kRowStation && w) {
-        o.tuned = w->station() != 0;
+    } else if (sub == kSubRadio && row && w) {
+        const CabinRadio* r = cs_.worldRadio;
+        o.tuned = w->station() != 0 || (airOn() && r->state() == CabinRadio::kOn);
         o.wave = float(waveStep_ % 10) / 10, o.waveImage = waveImage_;
-        o.buttonA = row->id == w->station() ? "Turn Off" : "Tune";
+        if (row->kind == kRowStation) o.buttonA = row->id == w->station() ? "Turn Off" : "Tune";
+        else if (row->kind == kRowWorldRadio) o.buttonA = air_ ? "Back" : "Open";
+        else if (row->kind == kRowAir && r) {
+            const auto& all = r->items();
+            const bool on = airOn() && size_t(row->index) < all.size() && all[size_t(row->index)].id == r->tuned().id() && r->state() != CabinRadio::kFailed;
+            o.buttonA = r->countries() ? "Open" : on ? "Turn Off" : "Tune";
+        }
+        if (air_ && r) {
+            o.buttonY = r->countries() ? "World Top" : "Countries";
+            if (r->items().empty()) o.text = r->broken() ? "No internet. Trying again soon." : "Searching the world...";
+        }
     }
     return o;
 }

@@ -111,7 +111,7 @@ const std::vector<Named>& saved() {
         n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("armasEnCuerpo", &G::holsters), b("estimulantePecho", &G::chestStimpak),
         b("dosManos", &G::twoHands), b("miras", &G::scopes), b("pistasManos", &G::handHints), n("gestosSabidos4", &G::handsKnown, (1 << int(HandHint::kCount)) - 1), b("spaceWarp", &G::spaceWarp),
         n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::Quality), n("pantallaHz", &G::refresh, 1), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
-        n("camaraBala", &G::bulletCamera, 2)};
+        n("camaraBala", &G::bulletCamera, 2), n("novedadesVistas", &G::newsSeen, 100000)};
     return kSaved;
 }
 

@@ -122,6 +122,29 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     s.run(1), s.shot("menu");
     s.check(s.menu.screen().hasSlides(), "fondo animado");
     s.check(s.heard("UILoadScreenInitial"), "sonido de entrada");
+    // Las novedades: solas, una vez, y sin que las cierre lo que se estaba pulsando en el menú
+    for (int i = 0; i < 80 && s.options.newsSeen == 0 && !s.menu.takeOptionsChanged(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)), s.frame(0.02);
+        f3::MenuPointer::Panel p;
+        if (s.menu.pointPanel(p) && !p.busy && p.hits->all.size() == 1) break;
+    }
+    s.settle(), s.frame(1), s.frame(0.02), s.shot("novedades");
+    s.check(s.options.newsSeen == 0 && s.take() == C::kNone, "novedades: salen solas");
+    s.press('a');
+    s.check(s.options.newsSeen == f3::kNews && s.menu.takeOptionsChanged() && s.take() == C::kNone, "novedades: OK las cierra, las da por leídas y no elige nada");
+    s.run(0.5), s.settle(), s.shot("novedades_cerradas");
+    {
+        f3::MenuPointer::Panel p;
+        s.check(s.menu.pointPanel(p) && p.hits->all.size() > 3 && s.options.newsSeen == f3::kNews, "novedades: detrás, el menú de siempre");
+        const std::string file = out + "_ajustes.txt";
+        f3::GameOptions read;
+        s.check(s.options.save(file) && read.load(file) && read.newsSeen == f3::kNews, "novedades: siguen leídas la próxima vez");
+        std::tm day{};
+        int months = 0;
+        for (day.tm_mon = 0; day.tm_mon < 12; ++day.tm_mon) months += f3::newsGreets(day);
+        s.check(months == 2, "la felicitación, solo en diciembre y enero");
+    }
+    s.sounds.clear();
     const std::vector<uint8_t> before = s.menu.screen().gl().pixels();
     if (withSaves) {
         for (double t = 0; t < 14 && !s.heard("UILoadScreenMicroFiche01"); t += 0.08) s.frame(0.08);

@@ -67,7 +67,7 @@ void CharacterMenus::openPipBoy() {
     sel_ = 0;
     reading_ = false;
     travel_ = 0;
-    cursor_ = free_ = snap_ = keyring_ = false;
+    cursor_ = free_ = snap_ = keyring_ = air_ = false;
     limb_ = -1;
     scroll_ = 0;
     local_.reset();
@@ -133,7 +133,7 @@ void CharacterMenus::tick(float dt) {
     WorldServices* w = cs_.query ? cs_.query->services() : nullptr;
     if (!w) return;
     if (const uint32_t now = w->notePlaying(); now != playing_) playing_ = now, touch();
-    if (subtab_[2] != kSubRadio || !w->station()) return;
+    if (subtab_[2] != kSubRadio || (!w->station() && !airOn())) return;
     // El juego corre la onda un décimo de su ancho en cada paso y cada 750 ms elige una de sus tres imágenes. Aquí los
     // pasos van más espaciados: cada uno repinta la página entera
     waveTimer_ += dt, waveSwap_ += dt;
@@ -146,6 +146,13 @@ void CharacterMenus::tick(float dt) {
 
 void CharacterMenus::friendsChanged() {
     if (kind_ != kPipBoy || tab_ != 2 || (subtab_[2] != kSubLocal && subtab_[2] != kSubMap && subtab_[2] != kSubRadio)) return;
+    clampSelection();
+    touch();
+}
+
+void CharacterMenus::airChanged() {
+    if (kind_ != kPipBoy || tab_ != 2 || subtab_[2] != kSubRadio) return;
+    pickAir();
     clampSelection();
     touch();
 }
@@ -213,11 +220,11 @@ void CharacterMenus::input(MenuInput in) {
     if (kind_ == kPipBoy) {
         int nsub = kSubCount[tab_];
         if (in == MenuInput::NextTab || in == MenuInput::PrevTab) {
-            keyring_ = false;
+            keyring_ = air_ = false;
             tab_ = (tab_ + (in == MenuInput::NextTab ? 1 : 2)) % 3;
             sel_ = 0;
         } else if (in == MenuInput::Right || in == MenuInput::Left) {
-            keyring_ = false;
+            keyring_ = air_ = false;
             subtab_[tab_] = (subtab_[tab_] + (in == MenuInput::Right ? 1 : nsub - 1)) % nsub;
             sel_ = 0;
         } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {

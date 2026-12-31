@@ -1,3 +1,4 @@
+#include "world/whats_new.h"
 #include "world/menu_tiles.h"
 
 #include <algorithm>
@@ -646,6 +647,7 @@ void StartMenuView::render(const State& s, std::vector<uint8_t>& out) {
         hits_.add(0, 0, 1, 1, MenuHit::kText, 0), hits_.step = 42.0f / MenuDoc::kH;
         return;
     }
+    if (s.page == Page::kNews) return news(s, out);
     // Lo que en el juego pone el código y no el XML: opacidades, filas de las listas y cuál está elegida
     const bool load = s.page == Page::kLoad, open = s.page == Page::kOptions, settings = open || s.page == Page::kSettings;
     MenuDoc::set(doc_.find("main_title"), "alpha", load || settings || s.plain ? 0.0f : 255.0f);
@@ -792,6 +794,46 @@ void StartMenuView::confirm(const State& s) {
     MenuDoc::set(box->find("confirm_warning"), "string", warning);
     // El aviso, acabando donde la pregunta: el del menú empieza donde ella y, más largo, se saldría por la derecha
     MenuDoc::set(box->find("confirm_warning"), "x", -20 - doc_.textWidth(7, warning));
+}
+
+// Novedades: a la izquierda, qué hay; a la derecha, el Vertibird y cómo se pone; abajo, la felicitación
+void StartMenuView::news(const State& s, std::vector<uint8_t>& out) {
+    constexpr float kLeft = 70, kTop = 160, kHalf = 520, kRight = 1280 - 70 - float(kNewsW);
+    for (size_t i = 0; i < out.size(); i += 4) out[i] = 8, out[i + 1] = 8, out[i + 2] = 20, out[i + 3] = 255;
+    const auto middle = [&](int font, float y, const std::string& t) { doc_.drawText(out, font, (MenuDoc::kW - doc_.textWidth(font, t)) / 2, y, t); };
+    const auto rule = [&](float x0, float x1, float y) {
+        for (int j = int(y); j < int(y) + 2; ++j)
+            for (int x = int(x0); x < int(x1); ++x) {
+                static constexpr uint8_t kInk[3] = {120, 153, 99};
+                std::copy(kInk, kInk + 3, &out[size_t(j * MenuDoc::kW + x) * 4]);
+            }
+    };
+    middle(2, 60, utf8ToGameText(kNewsTitle));
+    rule(kLeft, MenuDoc::kW - kLeft, 128);
+    const float row = 34;
+    float y = kTop;
+    for (const NewsItem& n : kNewsItems) {
+        doc_.drawText(out, 2, kLeft, y, utf8ToGameText(n.what)), y += 40;
+        for (const std::string& line : doc_.wrap(7, utf8ToGameText(n.more), kHalf)) doc_.drawText(out, 7, kLeft, y, line), y += row;
+        y += 22;
+    }
+    y = kTop;
+    if (const Image* im = s.picture.get(); im && im->width == kNewsW && im->height == kNewsH && !im->rgba.empty()) {
+        for (int j = 0; j < kNewsH; ++j) std::copy_n(&im->rgba[size_t(j * kNewsW) * 4], size_t(kNewsW) * 4, &out[(size_t(y) + size_t(j)) * MenuDoc::kW * 4 + size_t(kRight) * 4]);
+        rule(kRight, kRight + kNewsW, y - 2), rule(kRight, kRight + kNewsW, y + kNewsH);
+        y += kNewsH + 22;
+    }
+    doc_.drawText(out, 2, kRight, y, utf8ToGameText(kNewsHow)), y += 42;
+    for (const char* step : kNewsSteps)
+        for (const std::string& line : doc_.wrap(7, utf8ToGameText(step), kNewsW)) doc_.drawText(out, 7, kRight, y, line), y += row;
+    if (s.greet) {
+        rule(kLeft, MenuDoc::kW - kLeft, 742);
+        middle(2, 762, utf8ToGameText(kNewsGreeting));
+        middle(7, 808, utf8ToGameText(kNewsWish));
+    }
+    rule(kLeft, MenuDoc::kW - kLeft, 852);
+    middle(2, 878, "OK");
+    hits_.add(0.35f, 0.89f, 0.65f, 0.98f, MenuHit::kRow, 0);
 }
 
 // Llena una de las listas del menú con renglones de texto; vacía, la esconde

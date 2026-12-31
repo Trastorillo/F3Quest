@@ -14,6 +14,7 @@
 #include "title_screen.h"
 #include "world/menu_tiles.h"
 #include "world/text_depth.h"
+#include "world/whats_new.h"
 
 namespace f3 {
 class EsmFile;
@@ -82,6 +83,8 @@ private:
     void model(float m[16]) const;
     void backToMain();
     void confirm(bool yes);
+    bool newsDue() const { return !inGame_ && options_ && options_->newsSeen < f3::kNews; }
+    void closeNews();
     double now() const;
     void play(const char* edid) const { if (sound_) sound_(edid); }
     void updateSettings(int moveX, int moveY, bool pick, bool goBack, bool reset);
@@ -119,6 +122,8 @@ private:
     std::string offer_, newVersion_;  // la que falta por decir y la que se está diciendo
     std::string told_[2], telling_[2];  // el aviso que falta por dar y el que se está dando
     int mainSel_ = 0;
+    std::future<std::shared_ptr<const f3::Image>> photo_;  // la foto de las novedades, haciéndose en otro hilo
+    std::shared_ptr<const f3::Image> news_;
     std::function<std::shared_ptr<const f3::Image>(const std::string&)> picture_;
     std::function<bool(const std::string&)> remove_;
     bool deleting_ = false;  // el cuadro de confirmar es para borrar la partida elegida (mainSel_)
