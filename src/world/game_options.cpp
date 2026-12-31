@@ -82,7 +82,7 @@ const std::vector<Option>& options(OptionsPage p) {
         {list("V.A.T.S. Mode", &G::vatsMode, {"Aim", "Classic"}), list("Target Size", &G::vatsSize, {"Small", "Medium", "Large"}),
          list("Target Distance", &G::vatsDistance, {"Near", "Medium", "Far"}),
          list("Bullet Camera", &G::bulletCamera, {"Off", "Kill Shots", "All Shots"})},
-        {flag("Fly (B up, A down)", &G::rescueFlight, "Off", "On")},
+        {flag("Fly (B up, A down)", &G::rescueFlight, "Off", "On"), flag("Vertibird (test)", &G::vertibird, "Off", "On")},
     };
     return kAll[std::clamp(int(p), 0, int(OptionsPage::kCount) - 1)];
 }

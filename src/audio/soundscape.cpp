@@ -798,4 +798,16 @@ void SoundWorld::playSound(const EsmFile& esm, uint32_t sounFormId, const float*
     mixer_.play(pcm, p);
 }
 
+int SoundWorld::startLoop(const EsmFile& esm, uint32_t sounFormId, const float pos[3], float& gain) {
+    SoundDef d;
+    if (!readSoundDef(esm, sounFormId, d)) return 0;
+    std::shared_ptr<const Pcm> pcm = loadSound(files_, *cache_, d, rng_);
+    if (!pcm) return 0;
+    VoiceParams p = voiceParams(d, rng_);
+    gain = p.gain * effectsGain;
+    p.gain = 0, p.loop = true, p.positional = true;
+    std::memcpy(p.pos, pos, sizeof(p.pos));
+    return mixer_.play(pcm, p);
+}
+
 }  // namespace f3::audio

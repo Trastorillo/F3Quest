@@ -47,6 +47,8 @@ void door(uint32_t doorBaseId, const float pos[3], bool opening);
 // Sonido pedido por un guion (PlaySound): SOUN del ESM, en pos o en 2D si pos es nullptr
 void sound(uint32_t sounFormId, const float* pos);
 // Sonido de los menús (SOUN por su EditorID): vale antes de entrar en ninguna celda
+// Un ruido que sigue mientras se llame, por su EditorID. voice y gain los guarda quien lo pide (0 al empezar). level 0: se calla
+void engine(const f3::EsmFile& esm, const char* edid, const float pos[3], float level, int& voice, float& gain);
 void whale(const float pos[3]);  // el canto de la ballena de origami (world/whale.h), desde donde está
 void menuSound(const f3::EsmFile& esm, const std::string& edid);
 // PlayMusic de un guion: MUSC del ESM, hasta que se cambie de celda

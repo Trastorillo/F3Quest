@@ -312,7 +312,8 @@ std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p) {
     }
     for (float v : p.aim) w.part(v, 1);
     for (float v : p.vel) w.part(v, kFast);
-    w.unit(p.run);
+    // Volando, run va a tope sin pisar el suelo, y en un salto nunca llega. Así no cambia el paquete y las versiones de antes lo entienden
+    w.unit(p.onGround ? p.run : p.flying ? 1.0f : std::min(p.run, 0.97f));
     return w.out;
 }
 
@@ -444,6 +445,7 @@ Packet unpack(const uint8_t* data, size_t size) {
             if (n < 0.5f || n > 1.5f) return bad;
             for (float& v : p.vel) v = r.part(kFast);
             p.run = r.unit();
+            p.flying = !p.onGround && p.run > 0.99f;
             break;
         }
         case uint32_t(Kind::kHands): {

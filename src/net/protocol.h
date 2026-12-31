@@ -43,6 +43,7 @@ struct Pose {
     float aim[3] = {-0.122f, -0.702f, -0.702f};  // BodyPoseInput::aim
     float vel[2] = {0, 0}, run = 0;
     bool armed = false, onGround = true;
+    bool flying = false;               // con la mochila: va en run (packPose), que volando no hace falta
     Fingers fingers[2];                // van en su propio paquete (kHands). Sin ellos valen index, grip y thumb
 };
 

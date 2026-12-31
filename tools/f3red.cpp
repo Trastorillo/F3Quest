@@ -127,6 +127,19 @@ void testPackets() {
     char line[160];
     std::snprintf(line, sizeof line, "ida y vuelta: error máximo %.3f unidades (%.2f mm) y %.3f grados; %zu bytes", worstPos, worstPos / 70 * 1000, worstTurn * 57.3f, size);
     check(worstPos < 0.05f && worstTurn < 0.001f && size < 110, line);
+    {   // Volar llega al otro (las piernas le cuelgan); saltar o correr, no se confunden con ello
+        const float at[3] = {100, 200, 300};
+        const auto seen = [&](bool ground, bool fly, float run) {
+            Pose p = person(at, 1);
+            p.onGround = ground, p.flying = fly, p.run = run;
+            const auto d = packPose(5, 1, p);
+            const Packet k = unpack(d.data(), d.size());
+            return k.kind == Kind::kPose && k.pose.onGround == ground && k.pose.flying == fly && bodyInputOf(k.pose).air == fly;
+        };
+        bool all = true;
+        for (const float run : {0.0f, 0.5f, 1.0f}) all &= seen(true, false, run) && seen(false, false, run) && seen(false, true, run);
+        check(all, "volar llega; correr y saltar no se confunden");
+    }
     // Matriz -> cuaternión -> matriz, con giros cualesquiera
     float worst = 0;
     for (int i = 0; i < 20000; ++i) {

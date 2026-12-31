@@ -1,0 +1,80 @@
+// Vertibird que se pilota (primera prueba, un jugador): cómo vuela, dónde se posa y de qué piezas se compone. El casco es
+// vehicles\vertibird.nif, con sus motores y hélices sueltos; la cabina y los asientos, los de Broken Steel, que miden lo
+// mismo por dentro. Sin Broken Steel no hay cabina que pintar y se ve el mundo sin ella. Lo pinta y lo mueve android/main.cpp.
+#pragma once
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "world/cell.h"
+
+namespace f3 {
+
+// Espacio del modelo: el morro hacia -Y, el suelo en z = 0
+constexpr float kVertibirdEye[3] = {44, -316, 179};    // los ojos del piloto
+constexpr float kVertibirdSeat[3] = {44, -306, 92};    // el suelo bajo su asiento
+
+struct VertibirdWorld {
+    // Lo más alto que se pisa en (x, y) entre top y bottom. false: no hay nada
+    std::function<bool(float x, float y, float top, float bottom, float& z)> ground;
+    std::function<bool(float x, float y, float top, float& z)> water;
+    std::function<float(const float from[3], const float dir[3], float far)> ray;  // distancia hasta un objeto, o < 0
+    std::function<bool(float x, float y)> ready;  // ese sitio está cargado
+};
+
+struct VertibirdInput {
+    float forward = 0, side = 0, turn = 0, lift = 0;  // de -1 a 1: adelante, derecha, girar a la derecha, subir
+};
+
+class Vertibird {
+public:
+    static constexpr float kSpeed = 1200, kBack = 450, kSide = 450, kLift = 420;  // unidades/s
+    static constexpr float kTurn = 0.7f;        // rad/s
+    static constexpr float kCeiling = 5500;     // sobre lo que hay debajo
+    static constexpr float kReach = 520;        // desde el centro, a pie, para subir
+    enum class Note : uint8_t { kNone, kTookOff, kLanded, kNoRoom, kBlocked };
+
+    bool here = false, flying = false, aboard = false;
+    float pos[3] = {0, 0, 0};
+    float yaw = 0;                 // como playerYaw: adelante = (-sin, cos)
+    float vel[3] = {0, 0, 0}, turning = 0;
+    float power = 0;               // hélices, de 0 a 1. Hasta kReadyPower no despega
+    float spin = 0, tilt = 0;      // giro de las hélices, y motores hacia delante (rad)
+    static constexpr float kReadyPower = 0.75f;
+
+    // Busca sitio llano cerca de at, a ser posible delante, y lo deja posado con el morro de lado. false: no cabe
+    bool call(const float at[3], float facing, const VertibirdWorld& w);
+    void leave() { *this = Vertibird(); }
+    // Cada fotograma, con alguien a bordo o sin nadie. Devuelve lo que acaba de pasar
+    Note update(const VertibirdInput& in, float dt, const VertibirdWorld& w);
+    // ¿Se puede subir desde ahí, mirando hacia dir (horizontal)?
+    bool within(const float feet[3], const float dir[2]) const;
+    // Dónde pisa el piloto al bajar. false: no hay sitio
+    bool exitSpot(const VertibirdWorld& w, float out[3]) const;
+    // Empuja a quien anda contra el casco posado, en horizontal
+    void collide(float feet[3]) const;
+    // Del espacio del modelo al mundo
+    void toWorld(const float local[3], float out[3]) const;
+    void matrix(float m[16]) const;
+
+private:
+    // Hasta dónde puede bajar en (x, y): lo que tiene debajo el casco, las alas y la cola. ceiling: y subir
+    bool floorAt(float x, float y, float z, const VertibirdWorld& w, float& floor, float* ceiling = nullptr) const;
+    bool landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const;
+};
+
+// Las piezas, en este orden, en CellScene::placements. Las que falten no están (parts[i] < 0)
+struct VertibirdModel {
+    enum Part { kHull, kLeftEngine, kRightEngine, kLeftProp, kRightProp, kLeftBlur, kRightBlur, kCabin, kSeats, kParts };
+    CellScene scene;
+    int part[kParts] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
+    bool cabin() const { return part[kCabin] >= 0; }
+};
+bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* error = nullptr);
+// Cada pieza donde toca. eye: la cabina solo se pinta de cerca
+void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]);
+
+// La postura del piloto (loadPlayerSeat). Sin Broken Steel no está
+const char* vertibirdSeatPose();
+
+}  // namespace f3

@@ -755,7 +755,7 @@ void GameWorld::persist(A& a) {
 }
 
 bool GameWorld::canSave() const {
-    return !visiting_ && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && heldHooks_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
+    return !visiting_ && !aboard && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && heldHooks_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
 }
 
 SaveHeader GameWorld::saveHeader() const {

@@ -158,6 +158,8 @@ public:
     void playDoor(uint32_t doorBaseId, const float pos[3], bool opening);
     void playSound(uint32_t sounFormId, const float* pos /* nullptr: 2D */);
     void playSound(const EsmFile& esm, uint32_t sounFormId, const float* pos);  // sin haber entrado en ninguna celda
+    // En bucle, hasta Mixer::stop. gain: su volumen de siempre, para Mixer::setGain. 0 si no suena
+    int startLoop(const EsmFile& esm, uint32_t sounFormId, const float pos[3], float& gain);
     // Exterior: hora del juego (0-24; negativa: sin hora, suena todo) y clase del tiempo atmosférico (indicadores
     // de WTHR: 1 agradable, 2 nublado, 4 lluvioso, 8 nieve). Los sonidos que no tocan a esa hora o con ese tiempo
     // esperan.

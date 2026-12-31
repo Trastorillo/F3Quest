@@ -256,3 +256,15 @@ hora del cielo se adelanta en la página (`SkySystem::setShift`: solo el cielo, 
   `exterior, ms de CPU (media/máx.)` con update, subidas, animate y draw por ojo, y las llamadas de pintado:
   falta mirarlo en las gafas para ver si llega a 72 Hz y qué sobra. No es de este hilo: los tirones de 125 ms al
   montar el cuerpo del jugador y de 244 ms al volver a montar las caras.
+
+## Vertibird que se pilota (prueba, un jugador)
+
+Settings > Flight > Vertibird (test). Fuera, y sin cooperativo, se posa uno en el llano más cercano. No es del juego original: usa su
+casco (`vehicles\vertibird.nif`, el único con motores y hélices sueltos y sin girar) y la cabina de Broken Steel, que tiene el mismo ancho
+en toda su longitud si se pone en (0, -200, 220). A la cabina se le quita el panel de las rendijas de delante, que no dejaba ver.
+
+- `src/world/vertibird.*`: vuelo, frenado ante las paredes, sitios donde posarse y piezas. `android/vertibird_vr.h`: carga y pintado.
+  `pilotVertibird` y `updateVertibird` (main.cpp): mandos, subir, bajar y sonido.
+- La cabina no se inclina nunca, para no marear: solo se echan los motores.
+- Dentro no hacen daño al jugador y no se guarda hasta bajar.
+- `f3info vertibird <Data> vuelo` y `yermo <celda>...` lo prueban; `puesto` lo pinta.

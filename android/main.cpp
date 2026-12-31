@@ -46,6 +46,7 @@
 #include "world/occlusion.h"
 #include "world/origami.h"
 #include "world/report.h"
+#include "vertibird_vr.h"
 #include "world/whale.h"
 #include "world/wanderer.h"
 #include "world/actor.h"
@@ -514,6 +515,7 @@ struct App {
     float velZ = 0;
     bool jetpack = false, debugVisit = false;    // Port Dev: puede volar; y está en la visita de un Live Report
     f3::FlyState fly;
+    VertibirdView vertibird;
     f3::HandFlight handFlight;  // despegar y aterrizar con las dos palmas
     bool updateTold = false;  // el aviso de versión nueva, en el título
     double updateAsk = 0;
@@ -2862,6 +2864,147 @@ bool talkWithTap(App& app, bool trigger, bool edge) {
     return true;
 }
 
+// ---------------------------------------------------------------- el Vertibird (world/vertibird.h)
+f3::VertibirdWorld vertibirdWorld(App& app) {
+    f3::VertibirdWorld w;
+    w.ground = [&app](float x, float y, float top, float bottom, float& z) { return app.exterior.groundHeight(x, y, top, bottom, z); };
+    w.water = [&app](float x, float y, float top, float& z) { return app.exterior.waterAt(x, y, top, z); };
+    w.ray = [&app](const float* from, const float* dir, float far) { return app.exterior.raycast(from, dir, far); };
+    w.ready = [&app](float x, float y) {
+        const float at[3] = {x, y, 0};
+        return app.exterior.ready(at);
+    };
+    return w;
+}
+
+void leaveSeat(App& app) {
+    app.vertibird.craft.aboard = app.vertibird.anchored = false;
+    app.seatKf.clear();
+    if (app.game.world()) app.game.world()->aboard = false;
+    if (app.systemsUp) app.combat.combat()->playerSheltered = false;
+}
+
+void boardVertibird(App& app) {
+    VertibirdView& v = app.vertibird;
+    v.craft.aboard = true, v.anchored = v.useFree = false;
+    app.fly = {}, app.handFlight = {}, app.velZ = 0;
+    app.clicks.crouched = false, app.squat = 0;
+    app.seatKf = f3::vertibirdSeatPose();
+    if (app.game.world()) app.game.world()->aboard = true;
+    if (app.systemsUp) app.combat.combat()->playerSheltered = true;
+    haptic(app, 0.5f, 60);
+    app.game.notify(HandInput::get().on() ? "Left fist flies, right palm turns and climbs." : "Left stick flies. Right stick turns, climbs and descends.");
+    LOGI("vertibird: a bordo en (%.0f %.0f %.0f)", v.craft.pos[0], v.craft.pos[1], v.craft.pos[2]);
+}
+
+// Con el jugador a los mandos: mueve el aparato y lleva la vista con él. false: no está a bordo
+bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionStateVector2f& tv, bool aHeld, bool use, float headYaw, const XrVector3f& headPos, float dt) {
+    VertibirdView& v = app.vertibird;
+    f3::Vertibird& c = v.craft;
+    if (!c.aboard) return false;
+    // Otro lo ha movido de sitio (una partida cargada, un viaje): el aparato se queda atrás
+    if (app.headToPlayer || !app.exterior.active() || app.exterior.worldId() != v.world) {
+        leaveSeat(app), c.leave();
+        LOGI("vertibird: el jugador ya no está en él");
+        return false;
+    }
+    const bool hands = HandInput::get().on(), free = !menuInFront(app) && !app.game.movementLocked();
+    f3::VertibirdInput in;
+    if (free) {
+        const auto axis = [](float x) { return std::fabs(x) < 0.18f ? 0.0f : (x - std::copysign(0.18f, x)) / 0.82f; };
+        if (mv.isActive) in.forward = axis(mv.currentState.y), in.side = axis(mv.currentState.x);
+        if (tv.isActive) in.turn = axis(tv.currentState.x);
+        if (hands) in.lift = HandInput::get().out().lift;
+        else if (app.jumpHeld) in.lift = 1;
+        else if (aHeld && c.flying) in.lift = -1;
+        // Subir y girar van en el mismo stick: cuenta lo que más se empuja
+        else if (tv.isActive && std::fabs(tv.currentState.y) > std::fabs(tv.currentState.x)) in.lift = axis(tv.currentState.y), in.turn = 0;
+    }
+    const float step = !free || menuInFront(app) ? 0 : dt * (app.systemsUp ? app.combat.timeScale() : 1.0f);
+    const f3::VertibirdWorld w = vertibirdWorld(app);
+    const f3::Vertibird::Note note = c.update(in, step, w);
+    using Note = f3::Vertibird::Note;
+    if (note == Note::kTookOff || note == Note::kLanded) {
+        haptic(app, 0.5f, 120);
+        if (const f3::Record* s = app.esm->byEditorId(note == Note::kLanded ? "OBJVertibirdLand" : "OBJVertibirdTakeoff")) f3a::sound(s->formId, c.pos);
+        LOGI("vertibird: %s en (%.0f %.0f %.0f)", note == Note::kLanded ? "se posa" : "despega", c.pos[0], c.pos[1], c.pos[2]);
+        v.useFree = false;
+    }
+    v.ask = std::max(0.0f, v.ask - dt);
+    if (note == Note::kNoRoom && v.ask <= 0) app.game.notify("You cannot land here."), v.ask = 5;
+    // Bajar: con el botón de usar, posado y después de soltarlo
+    const bool press = hands ? use : aHeld;
+    if (c.flying) v.useFree = false;
+    else if (!press) v.useFree = true;
+    else if (v.useFree && free) {
+        v.useFree = false;
+        if (float out[3]; c.exitSpot(w, out)) {
+            leaveSeat(app);
+            std::memcpy(app.player, out, sizeof out);
+            app.playerYaw = c.yaw, app.headToPlayer = true, app.velZ = 0, app.onGround = true, app.useLatched = true, app.useTaken = true;
+            LOGI("vertibird: baja en (%.0f %.0f %.0f)", out[0], out[1], out[2]);
+            return false;
+        }
+        app.game.notify("There is no room to get out here.");
+    }
+    // Los ojos, en el sitio del piloto. La cabeza se mueve dentro de la cabina lo que se mueva en la sala
+    if (!v.anchored) {
+        v.anchored = true, v.turned = -headYaw;
+        v.anchor[0] = headPos.x, v.anchor[1] = headPos.y, v.anchor[2] = headPos.z;
+    }
+    app.playerYaw = std::remainder(c.yaw + v.turned, 6.2831853f);
+    float eye[3], now[3];
+    c.toWorld(f3::kVertibirdEye, eye);
+    stageToWorld(app, XrVector3f{v.anchor[0], v.anchor[1], v.anchor[2]}, now);
+    for (int k = 0; k < 3; ++k) app.player[k] += eye[k] - now[k];
+    app.moveVel[0] = app.moveVel[1] = 0, app.velZ = 0;
+    app.gait.stop();
+    app.onGround = true;
+    app.swim.swimming = app.swim.wading = app.swim.underwater = false;
+    app.clicks.crouched = false, app.squat = 0;
+    app.aimedExtDoor = {}, app.aimedUsable = 0, app.aimedOrigami = nullptr;
+    app.useLatched = use;
+    app.game.setAim(0, false, c.flying || c.power < f3::Vertibird::kReadyPower ? std::string() : std::string("Get out"));
+    return true;
+}
+
+// Cada fotograma, con alguien dentro o sin nadie: que esté si se ha pedido, su ruido y sus piezas
+void updateVertibird(App& app, float dt) {
+    VertibirdView& v = app.vertibird;
+    f3::Vertibird& c = v.craft;
+    const bool can = app.options.vertibird && app.game.active() && app.exterior.active() && !app.coop.active();
+    if (!can && !c.here) return;
+    if (c.here && !c.aboard) {
+        const float far = std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]);
+        if (!can || app.exterior.worldId() != v.world || far > 14000) c.leave();  // si sigue pedido, viene otra vez
+    }
+    if (!c.aboard) v.ask = std::max(0.0f, v.ask - dt);
+    if (can) {
+        v.load(app.gameData);
+        v.upload([](const f3::Image& im) { return makeTexture(im); }, [](const f3::CellScene& sc, size_t mi, size_t si) {
+            return makeGpuShape(sc.models[mi].shapes[si], int(si), false, sc.shapeTexture[mi][si], sc.textures);
+        });
+        if (v.ready() && !c.here && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
+            v.ask = 3;
+            if (c.call(app.player, app.playerYaw, vertibirdWorld(app))) {
+                v.world = app.exterior.worldId(), v.refused = false;
+                app.game.notify("A Vertibird is waiting nearby.");
+                LOGI("vertibird: posado en (%.0f %.0f %.0f), a %.0f del jugador", c.pos[0], c.pos[1], c.pos[2], std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]));
+            } else if (!v.refused) {
+                v.refused = true;
+                app.game.notify("There is no flat ground for a Vertibird here.");
+            }
+        }
+    }
+    if (!app.options.vertibird) v.refused = false, v.ask = 0;
+    if (c.here && !c.aboard && !menuInFront(app)) c.update({}, dt, {});  // se le paran las hélices
+    const float hub[3] = {0, -149, 440};
+    float at[3];
+    c.toWorld(hub, at);
+    if (app.esm) f3a::engine(*app.esm, "OBJVertibirdBladesALP", at, c.here ? c.power * (c.aboard ? 0.55f : 1.0f) : 0, v.voice, v.voiceGain);
+    if (app.exterior.active()) v.pose(app.eyeWorld, app.exterior.lighting());
+}
+
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
     XrActiveActionSet aas{app.actionSet, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -2883,7 +3026,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.still = app.game.movementLocked();
         f.armed = app.weaponShown, f.squat = app.squat;
         f.near = app.grabNear, f.seated = app.sittingDown, f.support = app.hands.twoHanded();
-        f.mayFly = app.jetpack || app.options.rescueFlight, f.flying = app.fly.flying, f.rest = app.options.rest;
+        f.mayFly = (app.jetpack || app.options.rescueFlight) && !app.vertibird.craft.aboard, f.flying = app.fly.flying || app.vertibird.craft.aboard, f.rest = app.options.rest;
         for (int h = 0; h < 2; ++h) f.busy[h] = app.loose.held(h ? 0 : 1) != 0 || app.hands.stimHand() == h || (app.systemsUp && app.combat.combat()->grabbingBody() && app.dragHand == h);
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
         updateHandRest(app);
@@ -3024,6 +3167,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         app.crouchView = app.poseDrop * app.viewScale + eyeUnits * (1.0f - app.viewScale);
     }
 
+    if (pilotVertibird(app, mv, tv, aHeld, usePressed, headYaw, headPos, dt)) return;
+
     // Girar alrededor de la cabeza (no del centro de la zona de juego): se recoloca al jugador para que la
     // cabeza quede en el mismo sitio del mundo después del giro.
     float headBefore[3];
@@ -3124,6 +3269,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
             else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.extras.collide(body, app.velZ, app.onGround);
+            app.vertibird.craft.collide(body);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
             app.player[2] = body[2];
@@ -3163,12 +3309,16 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         if (!usable && !aimed.valid()) usable = usableAhead(app, headYaw, headPos);
         if (usable && usable != app.aimedUsable) haptic(app, 0.25f, 30);
         app.aimedUsable = usable;
+        bool board = false;
         {
             const f3::Door* door = app.exterior.door(aimed);
-            setAimed(app, door ? door->refId : usable, eye, app.playerYaw + headYaw);
+            const float look[2] = {-std::sin(app.playerYaw + headYaw), std::cos(app.playerYaw + headYaw)};
+            board = !door && !usable && app.vertibird.ready() && app.vertibird.craft.within(eye, look);
+            setAimed(app, door ? door->refId : usable, eye, app.playerYaw + headYaw, board ? "Fly Vertibird" : std::string());
         }
         bool pressed = usePressed;
-        if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
+        if (pressed && !app.useLatched && board) boardVertibird(app);
+        else if (pressed && !app.useLatched && aimed.valid()) useExteriorDoor(app, aimed);
         else if (pressed && !app.useLatched && usable && app.game.activate(usable)) haptic(app, 0.5f, 60);
         else if (pressed && !app.useLatched && !usable && tryDrink(app, app.playerYaw + headYaw)) haptic(app, 0.4f, 80);
         app.useLatched = pressed;
@@ -3692,6 +3842,10 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.seated = true;
         std::memcpy(in.seatPos, app.cine.pos, sizeof(in.seatPos));
         in.seatYaw = -app.cine.yaw;
+    } else if (app.vertibird.craft.aboard && b.seat) {
+        in.seated = true;
+        app.vertibird.craft.toWorld(f3::kVertibirdSeat, in.seatPos);
+        in.seatYaw = app.vertibird.craft.yaw;
     }
     in.air = (app.jetpack || app.options.rescueFlight) && app.fly.flying && !app.sittingDown && !app.cine.on;  // las piernas cuelgan
     // En el aire o nadando no hay suelo que buscar; si no, cada pie en el suyo
@@ -5350,6 +5504,7 @@ void noteSeen(App& app, const f3::CellScene& scene, const f3::DoorAnimator& door
 }
 
 const f3::DoorAnimator kStillDoors;  // para las escenas que no tienen puertas
+const f3::SceneFx kNoFx;                // y las que no tienen efectos
 
 // Qué parte de la imagen se pinta en este fotograma, según lo que tarda la gráfica (world/render_scale.h)
 float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
@@ -5561,6 +5716,13 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glBindVertexArray(0);
 }
 
+void drawVertibird(App& app, const Mat4& vp, const float eye[3]) {
+    if (!app.exterior.active() || app.exterior.worldId() != app.vertibird.world) return;
+    app.vertibird.draw(app.exterior.lighting(), [&](const f3::CellScene& scene, const f3::CellScene& light, const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures) {
+        drawScene(app, scene, light, models, textures, {}, kStillDoors, kNoFx, vp, eye);
+    });
+}
+
 // Partículas, haces y piezas que se mueven solas: una vez por fotograma, vistas desde entre los dos ojos
 // La linterna del Pip-Boy: sale de la mano izquierda, hacia donde apunta su mando (que es el derecho en espejo, HandAim). Sin
 // mando, de la muñeca hacia donde se mira
@@ -5735,6 +5897,7 @@ bool renderScope(App& app, const float eyes[2][3], bool outside, float lens[3], 
         const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
         for (auto& x : app.extras.batches()) drawScene(app, x->scene, light, x->models, x->textures, x->palettes, x->anim, x->fx, vp, at);
     }
+    drawVertibird(app, vp, at);
     drawFriends(app, vp, at);
     drawHeld(app, vp, at);
     drawParticles(app, vp, at);
@@ -5791,7 +5954,7 @@ void renderFrame(App& app) {
     float animBefore = app.animTime;
     if (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) {
         const bool centered = app.recenterAt && fs.predictedDisplayTime >= app.recenterAt;
-        if (centered) app.cine.centered = true, app.recenterAt = 0, app.eyes.recenter(), app.seatPlace = app.sittingDown, app.game.recentered(), app.title.recentered(), app.pip.floatingSet = false;
+        if (centered) app.cine.centered = true, app.recenterAt = 0, app.eyes.recenter(), app.vertibird.anchored = false, app.seatPlace = app.sittingDown, app.game.recentered(), app.title.recentered(), app.pip.floatingSet = false;
         const float target = app.bodyUp && app.body ? app.body->eyeHeight : 120.0f, was = app.eyes.base();
         app.heightOffset = app.eyes.update(headPos.y, std::min(app.frameDt, 0.1f), app.seated, target);
         if (app.eyes.base() != was)
@@ -5877,6 +6040,7 @@ void renderFrame(App& app) {
     }
     if (app.game.active() && (app.exterior.active() || (app.ready && app.loaded)))
         app.extras.update(app.esm, app.gameData, app.exterior.active() ? nullptr : &app.loaded->scene, app.animTime - animBefore);
+    updateVertibird(app, std::min(app.frameDt, 0.1f));
     if (app.video.active()) {
         XrPosef head = views[0].pose;
         head.position = headPos;
@@ -6066,6 +6230,7 @@ void renderFrame(App& app) {
                         drawScene(app, b->scene, light, b->models, b->textures, b->palettes, b->anim, b->fx, vp, eye);
                 }
                 if (app.loaded) app.loaded->occlusion.end();
+                drawVertibird(app, vp, eye);
                 if (!app.bulletOn) drawBody(app, vp, eye);
                 drawFriends(app, vp, eye);
                 drawHeld(app, vp, eye);

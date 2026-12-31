@@ -514,6 +514,20 @@ void sound(uint32_t sounFormId, const float* pos) {
     g->world->playSound(sounFormId, pos);
 }
 
+void engine(const f3::EsmFile& esm, const char* edid, const float pos[3], float level, int& voice, float& gain) {
+    if (!g || !g->mixer || !g->files->archiveCount()) return;
+    if (voice && !g->mixer->playing(voice)) voice = 0;
+    if (level <= 0) {
+        if (voice) g->mixer->stop(voice, 0.3f), voice = 0;
+        return;
+    }
+    if (!voice) {
+        const f3::Record* r = esm.byEditorId(edid);
+        if (!r || !(voice = g->world->startLoop(esm, r->formId, pos, gain))) return;
+    }
+    g->mixer->setPosition(voice, pos), g->mixer->setGain(voice, gain * level);
+}
+
 void whale(const float pos[3]) {
     if (!g || !g->mixer) return;
     f3::audio::VoiceParams p;

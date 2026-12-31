@@ -1441,7 +1441,7 @@ float CombatWorld::playerHealth() const {
 
 void CombatWorld::damagePlayer(float amount, uint32_t attacker, uint32_t weapon) {
     (void)weapon;
-    if (playerDead_ || (frozen_ && !visitorArmed()) || amount <= 0) return;
+    if (playerDead_ || playerSheltered || (frozen_ && !visitorArmed()) || amount <= 0) return;
     if (attacker && attacker != kHookPlayerRef) amount *= toPlayer;
     if (frozen_ && amount >= playerHealth()) {
         // De visita no se muere: se vuelve vivo a la partida propia (FriendVisit)

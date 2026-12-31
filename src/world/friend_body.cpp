@@ -53,7 +53,8 @@ f3net::Pose friendPoseOf(const BodyPoseInput& in, const float headRot[9], uint32
     std::memcpy(p.vel, in.vel, sizeof p.vel);
     p.run = in.run;
     p.armed = in.weaponDrawn;
-    p.onGround = onGround;
+    p.onGround = onGround && !in.air;
+    p.flying = in.air;
     return p;
 }
 
@@ -75,6 +76,7 @@ BodyPoseInput bodyInputOf(const f3net::Pose& p) {
     std::memcpy(in.aim, p.aim, sizeof in.aim);
     std::memcpy(in.vel, p.vel, sizeof in.vel);
     in.run = p.run;
+    in.air = p.flying;  // las piernas cuelgan
     in.weaponDrawn = p.armed;
     return in;
 }
