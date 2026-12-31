@@ -267,6 +267,7 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     }
     if (role_ == kThere) {
         const auto frame = link_.takeActors();
+        if (sawActors && !frame.all.empty()) sawActors(frame);
         if (seen_ && w->visiting() && frame.place == pose_.place) w->combatHooks().applyActors(frame);
     } else if (role_ == kHost && seen_ && now >= actorsAt_) {
         actorsAt_ = now + 0.1;

@@ -109,6 +109,18 @@ void mergeScene(CellScene& dst, CellScene&& src) {
 void addWhale(CellScene& scene, float t, int digit, const float eye[3], float yaw);  // tools/f3ballena.cpp
 Image paintedWhale();
 
+// Para f3cine.cpp
+bool cineData(const std::string& dir, EsmFile& esm, GameData& gd) { return openData(dir, esm, gd); }
+void cineMerge(CellScene& dst, CellScene&& src) {  // con los esqueletos, que mergeScene no lleva
+    const size_t models = dst.models.size(), rigs = dst.rigs.size();
+    dst.modelRig.resize(models, -1);
+    const std::vector<int> rig = src.modelRig;
+    for (auto& r : src.rigs) dst.rigs.push_back(std::move(r));
+    mergeScene(dst, std::move(src));
+    for (size_t i = 0; i < rig.size(); ++i)
+        if (rig[i] >= 0) dst.modelRig[models + i] = rig[i] + int(rigs);
+}
+
 int exteriorCommand(const std::string& cmd, int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };

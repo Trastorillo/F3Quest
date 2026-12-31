@@ -92,6 +92,7 @@ public:
     std::function<void()> loaded;                                    // el mundo ha cambiado entero (se ha ido o ha vuelto)
     std::function<void(const f3net::Pose& host)> beside;             // ponerse al lado del anfitrión
     std::function<void(const std::string&)> log;
+    std::function<void(const f3net::Actors&)> sawActors;             // para grabarlo (tools/f3internet.cpp)
 
 private:
     enum Role { kOff, kHost, kCalling, kThere } role_ = kOff;

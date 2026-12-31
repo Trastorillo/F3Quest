@@ -61,7 +61,7 @@ struct V {  // vértice en espacio de cámara
 
 const SkyState* gSky = nullptr;
 const PreviewWater* gWater = nullptr;
-const PreviewFx* gFx = nullptr;
+thread_local const PreviewFx* gFx = nullptr;
 bool gGlow = true;
 bool gOldHair = false;
 enum Pass { kOpaque, kCutPass, kHairCorePass, kHairEdgePass, kBlend, kPasses };  // el orden de drawScene (android/main.cpp)
@@ -69,8 +69,56 @@ enum Pass { kOpaque, kCutPass, kHairCorePass, kHairEdgePass, kBlend, kPasses }; 
 }  // namespace
 
 void setPreviewSky(const SkyState* sky) { gSky = sky; }
-static const SunDepth* gSun = nullptr;
-void setPreviewSun(const SunDepth* sun) { gSun = sun; }
+static thread_local const SunDepth* gSun = nullptr;
+static thread_local const SunDepth* gSunToo = nullptr;
+void setPreviewSun(const SunDepth* sun, const SunDepth* people) { gSun = sun, gSunToo = people; }
+static float sunSeen(const float w[3], const float n[3], float far) {
+    const float s = gSun->seen(w, n, far);
+    return gSunToo && s > 0 ? std::min(s, gSunToo->seen(w, n, far)) : s;
+}
+
+static thread_local std::vector<uint8_t>* gInto = nullptr;
+void movieInto(std::vector<uint8_t>* out) { gInto = out; }
+static std::vector<std::vector<Image>> gMips;  // por textura: la mitad cada vez
+static float gLinear[256];
+void movieTextures(const std::vector<Image>& images) {
+    for (int i = 0; i < 256; ++i) gLinear[i] = toLinear(uint8_t(i));
+    gMips.assign(images.size(), {});
+    for (size_t i = 0; i < images.size(); ++i) {
+        if (images[i].width <= 0) continue;
+        gMips[i].push_back(images[i]);
+        while (gMips[i].back().width > 4 && gMips[i].back().height > 4) {
+            const Image& a = gMips[i].back();
+            Image b;
+            b.width = a.width / 2, b.height = a.height / 2;
+            b.rgba.resize(size_t(b.width) * size_t(b.height) * 4);
+            for (int y = 0; y < b.height; ++y)
+                for (int x = 0; x < b.width; ++x)
+                    for (int k = 0; k < 4; ++k) {
+                        const size_t p = (size_t(y) * 2 * size_t(a.width) + size_t(x) * 2) * 4 + size_t(k), down = size_t(a.width) * 4;
+                        b.rgba[(size_t(y) * size_t(b.width) + size_t(x)) * 4 + size_t(k)] = uint8_t((a.rgba[p] + a.rgba[p + 4] + a.rgba[p + down] + a.rgba[p + down + 4] + 2) / 4);
+                    }
+            gMips[i].push_back(std::move(b));
+        }
+    }
+}
+static void sampleMips(const std::vector<Image>& m, float u, float v, float lod, float c[4]) {
+    lod = std::clamp(lod, 0.0f, float(m.size() - 1));
+    const int l0 = int(lod);
+    const float mix = lod - float(l0);
+    c[0] = c[1] = c[2] = c[3] = 0;
+    for (int l = l0; l <= l0 + (mix > 0.02f ? 1 : 0); ++l) {
+        const Image& i = m[size_t(l)];
+        const float fu = u * float(i.width) - 0.5f, fv = v * float(i.height) - 0.5f, x0 = std::floor(fu), y0 = std::floor(fv), ax = fu - x0, ay = fv - y0, part = mix <= 0.02f ? 1 : l == l0 ? 1 - mix : mix;
+        for (int j = 0; j < 4; ++j) {
+            const int x = ((int(x0) + (j & 1)) % i.width + i.width) % i.width, y = ((int(y0) + (j >> 1)) % i.height + i.height) % i.height;
+            const float w = part * (j & 1 ? ax : 1 - ax) * (j >> 1 ? ay : 1 - ay);
+            const uint8_t* p = &i.rgba[(size_t(y) * size_t(i.width) + size_t(x)) * 4];
+            for (int q = 0; q < 3; ++q) c[q] += w * gLinear[p[q]];
+            c[3] += w * float(p[3]) / 255.0f;
+        }
+    }
+}
 void setPreviewWater(const PreviewWater* water) { gWater = water; }
 void setPreviewGlow(bool on) { gGlow = on; }
 static const PreviewMirrors* gMirrors = nullptr;
@@ -218,12 +266,14 @@ static int traceShape(const CellScene& scene, const Placement& p, const NifShape
 bool renderPreview(const CellScene& scene, const std::vector<Image>& images, const PreviewCamera& cam, int W, int H,
                    const std::string& pngPath) {
     // Texturas a lineal
+    const bool movie = gInto && gMips.size() == images.size();
     const size_t own = images.size(), more = gFx && gFx->burstImages ? gFx->burstImages->size() : 0;
     std::vector<LinearImage> tex(own + more);
     for (size_t i = 0; i < tex.size(); ++i) {
         const Image& im = i < own ? images[i] : (*gFx->burstImages)[i - own];
         tex[i].w = im.width;
         tex[i].h = im.height;
+        if (movie) continue;
         tex[i].px.resize(im.rgba.size());
         for (size_t k = 0; k < im.rgba.size(); ++k)
             tex[i].px[k] = (k % 4 == 3) ? im.rgba[k] / 255.0f : toLinear(im.rgba[k]);
@@ -357,7 +407,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         const std::vector<uint8_t>& n;
         size_t lamps;
         ~Report() {
-            if (!lamps) return;
+            if (!lamps || gInto) return;
             size_t any = 0, sum = 0, many = 0;
             for (uint8_t c : n) any += c > 0, sum += c, many += c > 4;
             std::printf("focos encendidos: %zu; el %.0f %% de los puntos calcula alguno (%.2f de media por punto; con más de 4, el %.0f %%)\n", lamps, 100.0 * double(any) / double(n.size()), double(sum) / double(n.size()), 100.0 * double(many) / double(n.size()));
@@ -484,6 +534,14 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                         int x1 = std::min(W - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
                         int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]}))));
                         int y1 = std::min(H - 1, int(std::ceil(std::max({sy[0], sy[1], sy[2]}))));
+                        float dense = 0;  // puntos de la textura por unidad del mundo
+                        if (movie && T) {
+                            float e[2][3], n[3];
+                            for (int k = 0; k < 3; ++k) e[0][k] = P[1]->w[k] - P[0]->w[k], e[1][k] = P[2]->w[k] - P[0]->w[k];
+                            n[0] = e[0][1] * e[1][2] - e[0][2] * e[1][1], n[1] = e[0][2] * e[1][0] - e[0][0] * e[1][2], n[2] = e[0][0] * e[1][1] - e[0][1] * e[1][0];
+                            const float uv = (P[1]->u - P[0]->u) * (P[2]->v - P[0]->v) - (P[2]->u - P[0]->u) * (P[1]->v - P[0]->v);
+                            dense = std::sqrt(std::fabs(uv) * float(T->w) * float(T->h) / (std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) + 1e-6f));
+                        }
                         for (int y = y0; y <= y1; ++y)
                             for (int x = x0; x <= x1; ++x) {
                                 float px = x + 0.5f, py = y + 0.5f;
@@ -499,7 +557,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                 float b[3] = {w0 * iz[0] * z, w1 * iz[1] * z, w2 * iz[2] * z};
                                 auto lerp = [&](float V::*f) { return b[0] * (P[0]->*f) + b[1] * (P[1]->*f) + b[2] * (P[2]->*f); };
                                 float c[4];
-                                if (T) {
+                                if (T && movie) {
+                                    sampleMips(gMips[size_t(ti)], lerp(&V::u), lerp(&V::v), std::log2(std::max(1e-6f, dense * z / focal)), c);
+                                } else if (T) {
                                     float u = lerp(&V::u), v = lerp(&V::v);
                                     int tx = int(std::floor(u * T->w)) % T->w; if (tx < 0) tx += T->w;
                                     int ty = int(std::floor(v * T->h)) % T->h; if (ty < 0) ty += T->h;
@@ -532,7 +592,9 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         const float u = lerp(&V::u), v = lerp(&V::v);
                                         int gx = int(std::floor(u * G->w)) % G->w; if (gx < 0) gx += G->w;
                                         int gy = int(std::floor(v * G->h)) % G->h; if (gy < 0) gy += G->h;
-                                        const float* g = &G->px[(size_t(gy) * G->w + gx) * 4];
+                                        float far[4];
+                                        if (movie) sampleMips(gMips[size_t(G - tex.data())], u, v, std::log2(std::max(1e-6f, dense * z / focal)), far);
+                                        const float* g = movie ? far : &G->px[(size_t(gy) * G->w + gx) * 4];
                                         for (int k = 0; k < 3; ++k) emis[k] *= gSky ? g[k] : std::pow(g[k], 1 / 2.2f);
                                     }
                                     if (!T) for (int k = 0; k < 3; ++k) c[k] *= 0.6f;
@@ -574,7 +636,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         for (int k = 0; k < 3; ++k) c[k] *= 1 - steel * kSteelDim;
                                         const float em[3] = {emis[0] * cam.emissiveMult, emis[1] * cam.emissiveMult, emis[2] * cam.emissiveMult};
                                         if (gSky) {
-                                            const float seen = gSun ? gSun->seen(wp, rp.n, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2])) : 1.0f;
+                                            const float seen = gSun ? sunSeen(wp, rp.n, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2])) : 1.0f;
                                             skyVertexLight(*gSky, rp.bump, l, seen);
                                             ShineSum sun;
                                             sun.add(rp.n, gSky->sunDir, gSky->sunlightG, seen);
@@ -606,7 +668,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                                         for (float& q : nn) q /= std::sqrt(len) + 1e-9f;
                                         if (gSun) {
                                             float shade[3];
-                                            const float seen = gSun->seen(wp, nn, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2]));
+                                            const float seen = sunSeen(wp, nn, std::hypot(wp[0] - cam.pos[0], wp[1] - cam.pos[1], wp[2] - cam.pos[2]));
                                             skyVertexLight(*gSky, nn, shade, 0);
                                             for (int k = 0; k < 3; ++k) l[k] = shade[k] + (l[k] - shade[k]) * seen;
                                         }
@@ -688,6 +750,12 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
             const Placement& pl = sc.placements[pi];
             if (pl.hidden) continue;  // puerta abierta o personaje desactivado
+            if (movie && pl.radius > 0) {  // lo que no sale en la imagen
+                float c[3] = {0, 0, 0};
+                for (int k = 0; k < 3; ++k) c[0] += (pl.center[k] - cam.pos[k]) * right[k], c[1] += (pl.center[k] - cam.pos[k]) * up[k], c[2] += (pl.center[k] - cam.pos[k]) * fwd[k];
+                const float ex = W * 0.5f / focal, ey = H * 0.5f / focal;
+                if (c[2] < -pl.radius || (std::fabs(c[0]) - c[2] * ex) / std::sqrt(1 + ex * ex) > pl.radius || (std::fabs(c[1]) - c[2] * ey) / std::sqrt(1 + ey * ey) > pl.radius) continue;
+            }
             float d2 = 0;
             for (int k = 0; k < 3; ++k) d2 += (pl.center[k] - cam.pos[k]) * (pl.center[k] - cam.pos[k]);
             // Lo transparente, de lejos a cerca, y las sombras pintadas antes que nada (android/main.cpp)
@@ -730,7 +798,7 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
         };
         drawScene(scene, gFx ? gFx->scene : nullptr, 0);
         if (pass == kBlend && gFx && gFx->marks) drawFrame(*gFx->marks);
-        if (gFx && gFx->burst) drawScene(*gFx->burst, gFx->burstFx, int(own));
+        if (gFx && gFx->burst) drawScene(*gFx->burst, gFx->burstFx, gFx->shared ? 0 : int(own));
         if (pass == kBlend && gFx && gFx->frame) drawFrame(*gFx->frame);
     }
 
@@ -757,6 +825,17 @@ bool renderPreview(const CellScene& scene, const std::vector<Image>& images, con
                     for (int k = 0; k < 3; ++k) o[k] += (toLinear(s[k]) - o[k]) * (s[3] / 255.0f);
                 }
         }
+    if (gInto) {
+        gInto->resize(size_t(W / 2) * size_t(H / 2) * 3);
+        for (int y = 0; y < H / 2; ++y)
+            for (int x = 0; x < W / 2; ++x)
+                for (int k = 0; k < 3; ++k) {
+                    float s = 0;
+                    for (int j = 0; j < 4; ++j) s += std::clamp(color[(size_t(y * 2 + (j >> 1)) * size_t(W) + size_t(x * 2 + (j & 1))) * 4 + size_t(k)], 0.0f, 1.0f);
+                    (*gInto)[(size_t(y) * size_t(W / 2) + size_t(x)) * 3 + size_t(k)] = toSrgb(s / 4);
+                }
+        return true;
+    }
     std::vector<uint8_t> rgb(size_t(W) * H * 3);
     for (size_t i = 0; i < size_t(W) * H; ++i)
         for (int k = 0; k < 3; ++k) rgb[i * 3 + k] = toSrgb(color[i * 4 + k]);

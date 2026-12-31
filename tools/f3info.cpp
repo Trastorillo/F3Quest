@@ -1799,6 +1799,7 @@ int objetivosCommand(int argc, char** argv);  // tools/f3objetivos.cpp
 int eyesCheck();  // tools/f3ojos.cpp
 int esqueletosCommand(int argc, char** argv);  // tools/f3esqueletos.cpp
 int redCommand(int argc, char** argv);  // tools/f3red.cpp
+int cineCommand(int argc, char** argv);  // tools/f3cine.cpp
 int misionesCommand(int argc, char** argv);  // tools/f3misiones.cpp
 int recorridosCommand(int argc, char** argv);  // tools/f3recorridos.cpp
 int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
@@ -1811,6 +1812,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "trampas") { const int r = trampasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "premio") { const int r = premioCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "alcance") { const int r = alcanceCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "cine") { const int r = cineCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "red") { const int r = redCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "misiones") { const int r = misionesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "dlc") { const int r = dlcCommand(argc, argv); return r == 2 ? usage() : r; }

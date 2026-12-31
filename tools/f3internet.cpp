@@ -8,6 +8,8 @@
 //   red internet servidor <Data> <ws://...> [directo]  lo principal con uno de verdad (node servidor/local.mjs, o el de Cloudflare)
 //   red internet pausa <Data> <salida>          la pausa, sola y con un amigo, dibujada como en las gafas (<salida>_*.png)
 //   red internet lista <Data> <wss://...>       las balizas públicas que hay ahora mismo para esos datos (solo mirar)
+//   red internet grabar <Data> <wss://...> <nombre> <salida> <segundos>  entra en la baliza pública de esa persona con otro
+//                                               personaje, que la sigue, y apunta cómo se mueve (f3info cine lo pinta). <salida>.fin: irse ya
 //   red internet coste <Data>                   lo que le cuesta al anfitrión tener a alguien de visita
 #include "coop_friends.h"
 #include <filesystem>
@@ -21,6 +23,7 @@
 #include "preview.h"
 #include "hit_boxes.h"
 #include "world/compass.h"
+#include "world/friend_body.h"
 #include "world/front_paint.h"
 #include "world/pause_view.h"
 
@@ -1173,6 +1176,116 @@ int look(const std::string& dir, const std::string& server) {
 
 }  // namespace
 
+int record(const std::string& dir, const std::string& server, const std::string& who, const std::string& to, double most) {
+    EsmFile esm;
+    QuestDb db;
+    if (!openGame(dir, esm, db)) return 1;
+    auto fnv = [](uint32_t h, const std::string& s) {
+        for (char c : s) h = (h ^ uint8_t(std::tolower(uint8_t(c)))) * 16777619u;
+        return h;
+    };
+    uint32_t data = fnv(2166136261u, std::to_string(esm.records().size()));
+    for (const std::string& p : esm.plugins()) data = fnv(data, p);
+    std::ofstream f(to, std::ios::binary);
+    auto put = [&](char kind, double t, const void* bytes, size_t n) {
+        const uint32_t size = uint32_t(n);
+        f.write(&kind, 1), f.write(reinterpret_cast<const char*>(&t), 8), f.write(reinterpret_cast<const char*>(&size), 4), f.write(static_cast<const char*>(bytes), std::streamsize(n));
+    };
+    Friend me(esm, db, "Camera");
+    if (!me.as([&] { return me.start(); })) return std::puts("no empieza la partida"), 1;
+    me.baptize();
+    me.on = true;
+    Beacons::Config k;
+    k.port = 0, k.broadcast = false, k.data = data ? data : 1;
+    me.help.setup(k, "3.0.3");
+    me.help.online(makeWebPipe(), server, f3net::makeDatagrams(), makeWebPipe());
+    me.help.attach(me.cs);
+    me.help.log = [](const std::string& s) { std::printf("  %s\n", s.c_str()), std::fflush(stdout); };
+    double now = seconds(), last = now, asked = -100, began = -1, saved = -1;
+    size_t told = 0;
+    uint32_t look = 0, poses = 0, seq = 0;
+    me.help.visit().sawActors = [&](const f3net::Actors& a) { const auto b = f3net::packActors(1, ++seq, a); put('A', now, b.data(), b.size()); };
+    std::deque<std::array<float, 3>> trail;
+    float at[3] = {0, 0, 0}, yaw = 0, vel[2] = {0, 0};
+    bool leaving = false;
+    for (const double start = now; now < start + 900;) {
+        nap(12);
+        now = seconds();
+        const float dt = float(std::min(now - last, 0.1));
+        last = now;
+        f3net::Pose h;
+        const bool away = me.help.visit().away(), seen = away && me.help.visit().friendPose(h);
+        if (seen) {  // detrás, por donde ha pasado
+            const std::array<float, 3> p = {h.eye[0], h.eye[1], h.feetZ};
+            if (trail.empty() || std::hypot(trail.back()[0] - p[0], trail.back()[1] - p[1]) > 12) trail.push_back(p);
+            if (trail.size() > 400) trail.pop_front();
+            float was[3];
+            me.w->playerSpace(was);
+            float left = 210;
+            std::array<float, 3> goal = {was[0], was[1], was[2]};
+            const float far = std::hypot(was[0] - p[0], was[1] - p[1]);
+            if (far > 260 || far < 60)
+                for (size_t i = trail.size(); i-- > 0;) {
+                    goal = trail[i];
+                    if (i + 1 < trail.size() && (left -= std::hypot(trail[i][0] - trail[i + 1][0], trail[i][1] - trail[i + 1][1])) <= 0) break;
+                }
+            const float d[2] = {goal[0] - was[0], goal[1] - was[1]}, len = std::hypot(d[0], d[1]), go = far > 1500 ? len : std::min(len, (far > 500 ? 420.0f : 190.0f) * dt);
+            for (int i = 0; i < 2; ++i) at[i] = was[i] + (len > 0.01f ? d[i] / len * go : 0);
+            at[2] = was[2] + (goal[2] - was[2]) * (len > 0.01f ? go / len : 0);
+            yaw = std::atan2(-(p[0] - at[0]), p[1] - at[1]);
+            const float v = dt > 0 ? go / dt : 0, c = len > 0.01f ? 1 / len : 0;
+            vel[1] = v * c * (d[0] * -std::sin(yaw) + d[1] * std::cos(yaw)), vel[0] = v * c * (d[0] * std::cos(yaw) + d[1] * std::sin(yaw));
+            me.as([&] { me.w->setPlayerPos(at, yaw); });
+        }
+        me.as([&] {
+            me.tick(dt);
+            if (me.w->menuOpen() && !me.w->hookMenuOpen()) me.w->pressButton(0);
+            float p[3];
+            BodyPoseInput in;
+            const uint32_t place = me.w->playerSpace(p);
+            in.eye[0] = p[0], in.eye[1] = p[1], in.eye[2] = p[2] + 118, in.feetZ = p[2], in.headYaw = yaw, in.scale = 1;
+            in.vel[0] = vel[0], in.vel[1] = vel[1], in.run = std::hypot(vel[0], vel[1]) > 250 ? 1.0f : 0.0f;
+            const float c = std::cos(yaw), s = std::sin(yaw);
+            const float head[9] = {c, 0, s, s, 0, -c, 0, 1, 0};
+            me.pose = friendPoseOf(in, head, place, true);
+            me.help.update(now, me.w.get(), true, &me.pose);
+        });
+        for (; told < me.told.size(); ++told) std::printf("[%.1f] %s\n", now, me.told[told].c_str()), std::fflush(stdout);
+        if (began < 0 && !me.help.visit().calling() && !me.help.relay().active() && now > asked + 8) asked = now, me.help.lookPublic();
+        if (began < 0 && !me.help.relay().active() && me.help.publicList().state() == f3net::PublicList::State::kReady) {
+            const auto& all = me.help.publicList().all();
+            for (size_t i = 0; i < all.size(); ++i)
+                if (all[i].name == who && now > asked + 1) { asked = now + 10, me.as([&] { me.help.answerPublic(i); }); break; }
+        }
+        if (away && began < 0) began = now, std::printf("[%.1f] dentro\n", now), std::fflush(stdout);
+        if (began >= 0 && !away) break;
+        if (!away) continue;
+        if (saved < 0 && seen) {
+            saved = now;
+            const std::vector<uint8_t> w = me.save();
+            put('W', now, w.data(), w.size());
+            const double hour = me.w->hour();
+            put('H', now, &hour, 8);
+        }
+        if (const f3net::Look* l = me.help.friendLook(); l && look != me.help.lookNumber()) {
+            look = me.help.lookNumber();
+            const auto b = f3net::packLook(*l);
+            put('L', now, b.data(), b.size());
+        }
+        if (seen) put('P', now, &h, sizeof h), ++poses;
+        put('G', now, &me.pose, sizeof me.pose);
+        if (seen && int(now) != int(now - dt)) {
+            std::printf("[%.0f s] %u posturas; %08X (%.0f %.0f %.0f)%s; %.0f ms; %s\n", now - began, poses, h.place, h.eye[0], h.eye[1], h.eye[2], h.armed ? ", armado" : "", me.help.visit().link().rttMs(), me.help.relay().isDirect() ? "directo" : "por el servidor");
+            std::fflush(stdout), f.flush();
+        }
+        if (!leaving && (now > began + most || std::filesystem::exists(to + ".fin"))) leaving = true, me.as([&] { me.help.goBack(); });
+    }
+    me.help.close();
+    nap(300);
+    std::printf("%u posturas en %.0f s\n", poses, began < 0 ? 0 : now - began);
+    return poses ? 0 : 1;
+}
+
 int internetCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     if (mode == "prueba" && argc > 4) return test(argv[4]);
@@ -1183,6 +1296,7 @@ int internetCommand(int argc, char** argv) {
     if (mode == "pausa" && argc > 5) return pauseShots(argv[4], argv[5]);
     if (mode == "portdev" && argc > 4) return portDev(argv[4], argc > 6 ? argv[5] : "", argc > 6 ? argv[6] : "");
     if (mode == "lista" && argc > 5) return look(argv[4], argv[5]);
+    if (mode == "grabar" && argc > 8) return record(argv[4], argv[5], argv[6], argv[7], std::atof(argv[8]));
     if (mode == "coste" && argc > 4) return cost(argv[4]);
     return 2;
 }

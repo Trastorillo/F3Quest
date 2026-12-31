@@ -32,7 +32,7 @@ struct SkyState;
 void setPreviewSky(const SkyState* sky);
 // Con cielo: las sombras del sol (world/sun_shadow.h), o nullptr
 class SunDepth;
-void setPreviewSun(const SunDepth* sun);
+void setPreviewSun(const SunDepth* sun, const SunDepth* people = nullptr);  // people: otro encima, de lo que se mueve
 
 // Agua del exterior (con cielo): se pinta con su fórmula en vez de como una forma más. waves: una por superficie.
 struct PreviewWater {
@@ -55,7 +55,12 @@ struct PreviewFx {
     const SceneFx* burstFx = nullptr;
     const std::vector<Image>* burstImages = nullptr;
     const FxFrame* marks = nullptr;
+    bool shared = false;            // las texturas de burst son las de la escena principal
 };
+// Para pintar muchos fotogramas de lo mismo (f3cine.cpp): las texturas se preparan una vez, con sus niveles de lejos, y cada hilo
+// deja su imagen, a la mitad de tamaño y suavizada, en out (RGB). nullptr: a un PNG, como siempre
+void movieTextures(const std::vector<Image>& images);
+void movieInto(std::vector<uint8_t>* out);
 void setPreviewFx(const PreviewFx* fx);
 // Carteles pintados encima de todo, sin profundidad, como en las gafas: centro y medios lados en el mundo
 struct PreviewQuad {
