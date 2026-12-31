@@ -24,7 +24,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
-## Estado de la versión 3.0.2
+## Estado de la versión 3.0.3
 
 - Las cucarachas de la huida del Refugio 101 vuelven a atacar, y los perros de los saqueadores y de Talon Company también. Desde la 2.6.6 no hacían nada al verte.
 - Las patrullas de los Proscritos y otros personajes neutrales con un radio de vigilancia avisan a quien se acerca y, si no se aparta, atacan, como en el original.
