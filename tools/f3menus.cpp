@@ -184,6 +184,8 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     s.press('b'), s.press('d'), s.press('a'), s.shot("ajustes4");
     s.press('b'), s.press('d'), s.press('a');
     s.press('l'), s.check(!s.options.handHints && s.menu.takeOptionsChanged(), "Settings > Hands: Hand Hints");
+    s.press('d'), s.press('a'), s.check(s.options.restStep == 1 && s.menu.takeOptionsChanged(), "Settings > Hands: Neutral Pose empieza a medir"), s.shot("ajustesManos");
+    s.press('a'), s.check(s.options.restStep == 1 && !s.menu.takeOptionsChanged(), "Settings > Hands: y mientras mide no vuelve a empezar");
     s.press('d'), s.press('r'), s.press('a'), s.check(!s.menu.takeOptionsChanged(), "Settings > Hands: los gestos solo se leen");
     s.shot("ajustes_manos");
     s.press('y'), s.check(s.options.handHints, "Settings > Hands: Defaults");
