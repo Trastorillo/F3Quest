@@ -5627,7 +5627,7 @@ void updateFx(App& app, const XrPosef& head, float dt) {
     stageToWorld(app, head.position, v.eye);
     float r[9];
     stageRotToWorld(app, head.orientation, r);
-    for (int k = 0; k < 3; ++k) v.fwd[k] = -r[k * 3 + 2];
+    for (int k = 0; k < 3; ++k) v.fwd[k] = -r[k * 3 + 2], v.side[k] = r[k * 3];
     v.dt = std::clamp(dt, 0.0f, 0.1f);
     v.time = app.fxTime += double(v.dt);
     fxgl::Magic::get().playing.update(v.dt);

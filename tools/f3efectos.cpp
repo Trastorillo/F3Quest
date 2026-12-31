@@ -560,6 +560,105 @@ int orientation(const std::string& dir) {
             }
         }
     }
+    // Las nieblas del metro: al pasar andando a su lado sin girar la cabeza no se mueven (en el juego dependen de hacia
+    // dónde se mira); al girarla la siguen, de pie; y se desvanecen al atravesarlas
+    for (const char* path : {"meshes\\effects\\ambient\\fxsmokewispslg2x1.nif", "meshes\\effects\\ambient\\fxsmokewisps02.nif"}) {
+        CellScene sc;
+        sc.models.resize(1);
+        std::vector<uint8_t> buf;
+        NifModel& m = sc.models[0];
+        auto fx = std::make_shared<NifFx>();
+        if (!gd.read(path, buf) || !loadNif(buf.data(), buf.size(), m) || !loadNifFx(buf.data(), buf.size(), m, *fx)) { check(false, "no se lee", path, 0); continue; }
+        m.fx = fx;
+        Placement p;
+        p.model = 0;
+        const float a = 0.7f, big = 1.4f;
+        const float mat[16] = {std::cos(a) * big, std::sin(a) * big, 0, 0, -std::sin(a) * big, std::cos(a) * big, 0, 0, 0, 0, big, 0, 0, 0, 0, 1};
+        std::memcpy(p.m, mat, sizeof(mat));
+        p.radius = 5000;
+        sc.placements.push_back(p);
+        SceneFx scene;
+        FxFrame frame;
+        FxView view;
+        // Eje z de la lámina i en el mundo, su eje de arriba y su alfa
+        auto look = [&](size_t i, float z[3], float up[3]) {
+            view.time += 0.01, view.dt = 0.01f;
+            frame.begin(view);
+            scene.update(sc, view, frame, [](int) { return 0u; }, {});
+            const auto& s = (*scene.shapes(0))[i];
+            const NifXform w = s.delta * m.nodes[size_t(m.shapes[i].parentNode)].world;
+            for (int k = 0; k < 3; ++k) {
+                z[k] = up[k] = 0;
+                for (int c = 0; c < 3; ++c) z[k] += mat[c * 4 + k] / big * w.r[c * 3 + 2], up[k] += mat[c * 4 + k] / big * w.r[c * 3 + 1];
+            }
+            return s.alpha;
+        };
+        for (size_t i = 0; i < m.shapes.size(); ++i) {
+            const NifXform& n = m.nodes[size_t(m.shapes[i].parentNode)].world;
+            float at[3] = {0, 0, 0}, z[3], up[3], worst = 1, least = 1, most = 0;
+            for (int k = 0; k < 3; ++k) for (int c = 0; c < 3; ++c) at[k] += mat[c * 4 + k] * n.t[c];
+            for (float walk = -500; walk <= 500; walk += 10) {  // de frente y a un lado, hasta dejarla atrás
+                for (int side = 0; side < 2; ++side) {
+                    view.eye[0] = at[0] + (side ? 60.0f : 0.0f), view.eye[1] = at[1] + walk, view.eye[2] = at[2] + 10;
+                    view.fwd[0] = 0, view.fwd[1] = 1, view.fwd[2] = 0;
+                    const float alpha = look(i, z, up);
+                    worst = std::min(worst, std::min(-z[1], up[2]));
+                    if (std::fabs(walk) < 1) least = std::min(least, alpha);
+                    if (walk < -100) most = std::max(most, alpha);
+                }
+            }
+            check(worst > 0.9999f, "la niebla no gira al pasar", path, worst);
+            check(least < 0.01f && most > 0.99f, "se desvanece al atravesarla", path, least);
+            float follow = 1, jump = 1, was[3] = {0, 0, 0};
+            for (int step = -89; step <= 89; ++step) {  // de mirar al suelo a mirar al techo, con la cabeza algo ladeada
+                const float pitch = float(step) * 0.0174533f, yaw = 0.9f, roll = 0.2f;
+                view.fwd[0] = std::sin(yaw) * std::cos(pitch), view.fwd[1] = std::cos(yaw) * std::cos(pitch), view.fwd[2] = std::sin(pitch);
+                const float right[3] = {std::cos(yaw), -std::sin(yaw), 0}, over[3] = {-std::sin(yaw) * std::sin(pitch), -std::cos(yaw) * std::sin(pitch), std::cos(pitch)};
+                for (int k = 0; k < 3; ++k) view.side[k] = right[k] * std::cos(roll) + over[k] * std::sin(roll);
+                look(i, z, up);
+                follow = std::min(follow, -(z[0] * view.fwd[0] + z[1] * view.fwd[1] + z[2] * view.fwd[2]));
+                if (step > -89) jump = std::min(jump, up[0] * was[0] + up[1] * was[1] + up[2] * was[2]);
+                std::memcpy(was, up, sizeof(was));
+            }
+            check(follow > 0.9999f, "sigue a la mirada", path, follow);
+            check(jump > 0.99f, "sin saltos al mirar arriba", path, jump);
+        }
+    }
+    {   // Las motas y nubes de polvo, todas paralelas a la pantalla
+        const char* path = "meshes\\effects\\ambient\\fxdustsimple01nomesh.nif";
+        CellScene sc;
+        sc.models.resize(1);
+        std::vector<uint8_t> buf;
+        NifModel& m = sc.models[0];
+        auto fx = std::make_shared<NifFx>();
+        const bool read = gd.read(path, buf) && loadNif(buf.data(), buf.size(), m) && loadNifFx(buf.data(), buf.size(), m, *fx);
+        check(read, "se lee", path, 1);
+        if (read) {
+            m.fx = fx;
+            sc.fxTexture.assign(1, std::vector<int>(fx->systems.size(), 0));
+            Placement p;
+            p.model = 0, p.radius = 5000;
+            for (int k = 0; k < 4; ++k) p.m[k * 5] = 1;
+            sc.placements.push_back(p);
+            SceneFx scene;
+            FxFrame frame;
+            float worst = 0;
+            size_t quads = 0;
+            for (int i = 0; i < 40; ++i) {
+                FxView v;
+                v.eye[1] = -600 + 30.0f * float(i), v.eye[2] = 40, v.fwd[0] = 0.6f, v.fwd[1] = 0.8f, v.time = 1 + i / 20.0, v.dt = 0.05f;
+                frame.begin(v);
+                scene.update(sc, v, frame, [](int t) { return uint32_t(t + 1); }, {});
+                frame.finish();
+                for (size_t q = 0; q + 3 < frame.vertices.size(); q += 4, ++quads)
+                    for (size_t c = 1; c < 4; ++c) {
+                        const float *A = frame.vertices[q].pos, *B = frame.vertices[q + c].pos;
+                        worst = std::max(worst, std::fabs((B[0] - A[0]) * 0.6f + (B[1] - A[1]) * 0.8f));
+                    }
+            }
+            check(quads > 100 && worst < 0.05f, "el polvo, paralelo a la pantalla", path, worst);
+        }
+    }
     std::printf(bad ? "%d fallos\n" : "todo bien\n", bad);
     return bad ? 1 : 0;
 }

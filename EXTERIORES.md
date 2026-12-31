@@ -224,6 +224,10 @@ hora del cielo se adelanta en la página (`SkySystem::setShift`: solo el cielo, 
 - Efectos (`world/fx.*`, `android/fx_gl.*`, `f3info efectos`): partículas, haces, brillos y piezas que se mueven solas.
   No se pintan los que lanza algo (106 modelos con el ritmo en una secuencia, y `meshes\mps`: impactos, humo de los
   disparos, sangre) ni la refracción. La mezcla en gamma se aproxima (`fxAlpha`).
+  Las partículas y los nodos en modo 2 (`RIGID_FACE_CAMERA`: las nieblas del metro) van paralelos a la pantalla, como en
+  el juego: dependen de hacia dónde se mira, no de dónde se está, y no giran al pasar a su lado. De más para VR: no se
+  ladean con la cabeza y se desvanecen al atravesarlos. Los modos 1, 3, 4 y 5 sí miran a la posición (`f3info efectos
+  <Data> orientacion`).
 - Sonido: los emisores de las referencias persistentes del mundo (de la celda persistente, sin coordenadas) se
   suman a la celda en la que caen (`gatherExteriorSounds`). En el Yermo hay pocos (dos SOUN; `f3info clima` los
   lista). Solo suenan los de la celda del jugador, no los de las vecinas.

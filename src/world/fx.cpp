@@ -64,6 +64,31 @@ NifXform animated(const FxNode& n, NifXform local, double time) {
     if (k.hasS) local.s = k.s;
     return local;
 }
+// Ejes de lo que va paralelo a la pantalla: z hacia quien mira. Como en el juego, dependen de hacia dónde se mira y no de
+// dónde se está: así no dan la vuelta al pasar a su lado. Lo único que no siguen es la cabeza ladeada, que en un monitor no existe.
+void screenAxes(const FxView& v, float x[3], float y[3], float z[3]) {
+    for (int k = 0; k < 3; ++k) z[k] = -v.fwd[k];
+    if (!unit(z)) z[0] = 0, z[1] = -1, z[2] = 0;
+    const float up[3] = {0, 0, 1};
+    cross3(up, z, x);
+    for (int k = 0; k < 3; ++k) x[k] += 0.1f * v.side[k];  // mirando recto arriba o abajo manda la cabeza, sin saltos
+    const float d = dot3(x, z);
+    for (int k = 0; k < 3; ++k) x[k] -= d * z[k];
+    if (!unit(x)) {
+        const float ahead[3] = {0, 1, 0};
+        cross3(ahead, z, x);
+        unit(x);
+    }
+    cross3(z, x, y);
+}
+// Distancia del ojo a un disco de radio r que mira a la pantalla: depth, de frente; side2, lo apartado, al cuadrado
+float discDistance(float depth, float side2, float r) {
+    const float out = std::max(0.0f, std::sqrt(std::max(0.0f, side2)) - r);
+    return std::sqrt(depth * depth + out * out);
+}
+float nearFade(float dist) { return clamp01(dist / kNearFade - 0.35f); }
+bool facesScreen(int billboard) { return billboard >= 0 && (billboard & 7) == 2; }  // RIGID_FACE_CAMERA
+
 // Giro que pone el nodo (eje Z de frente, Y arriba) hacia el ojo. eye y up, en su propio espacio.
 NifXform towards(int mode, const float eye[3], const float up[3]) {
     NifXform x;
@@ -264,6 +289,15 @@ void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const Regio
             }
         const float z[3] = {0, 0, 1};
         turnBack(place, z, up);
+        float sx[3], sy[3], sz[3], front[3], top[3];  // los de la pantalla, en el espacio de la colocación
+        screenAxes(view, sx, sy, sz);
+        turnBack(place, sz, front), turnBack(place, sy, top);
+        if (once_)
+            for (int c = 0; c < 3; ++c) {
+                const float* col = &p.m[c * 4];
+                const float l2 = std::max(1e-9f, dot3(col, col));
+                front[c] = dot3(col, sz) / l2, top[c] = dot3(col, sy) / l2;
+            }
         size_t next = 0;  // FxNode va en el orden de los nodos
         for (size_t i = 0; i < m.nodes.size(); ++i) {
             const NifNode& n = m.nodes[i];
@@ -275,8 +309,12 @@ void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const Regio
             if (f && f->billboard >= 0) {
                 float e[3], u[3];
                 const NifXform at = bones ? it.carried[i] * it.world[i] : it.world[i];
-                at.inverse().apply(eye, e);
-                turnBack(at, up, u);
+                if (facesScreen(f->billboard)) {
+                    turnBack(at, front, e), turnBack(at, top, u);
+                } else {
+                    at.inverse().apply(eye, e);
+                    turnBack(at, up, u);
+                }
                 it.world[i] = it.world[i] * towards(f->billboard, e, u);
             }
         }
@@ -324,6 +362,29 @@ void SceneFx::pose(const Placement& p, Item& it, const FxView& view, const Regio
         for (FxShapeState& s : it.shapes) {
             s.alpha *= it.alpha;
             if (it.stopped || s.alpha < 0.004f) s.hidden = true;
+        }
+    // Atravesar una lámina de humo no puede tapar un ojo: se desvanece justo al llegar, como las partículas
+    if (!once_ && !bones && it.fx && it.fx->bones.empty())
+        for (const FxNode& f : it.fx->nodes) {
+            if (!facesScreen(f.billboard)) continue;
+            const NifXform w = placeXform(p.m) * it.world[size_t(f.node)];
+            float e[3];
+            w.inverse().apply(view.eye, e);
+            const float depth = std::fabs(e[2]) * w.s;
+            const NifXform rest = m.nodes[size_t(f.node)].world.inverse();
+            for (size_t i = 0; i < it.shapes.size(); ++i) {
+                if (m.shapes[i].parentNode != f.node) continue;
+                FxShapeState& s = it.shapes[i];
+                if (std::none_of(it.fx->shapes.begin(), it.fx->shapes.end(), [&](const FxShape& x) { return size_t(x.shape) == i; })) s.alpha = m.shapes[i].materialAlpha;
+                if (nearFade(depth) >= 1) continue;
+                float r2 = 0;
+                for (size_t v = 0; v + 2 < m.shapes[i].positions.size(); v += 3) {
+                    float q[3];
+                    rest.apply(&m.shapes[i].positions[v], q);
+                    r2 = std::max(r2, q[0] * q[0] + q[1] * q[1]);
+                }
+                s.alpha *= nearFade(discDistance(depth, (e[0] * e[0] + e[1] * e[1]) * w.s * w.s, std::sqrt(r2) * w.s));
+            }
         }
     if (p.emits) {
         float c[3] = {p.emitColor[0], p.emitColor[1], p.emitColor[2]};
@@ -683,7 +744,8 @@ void SceneFx::quads(uint32_t item, uint32_t system, const FxView& view, FxFrame&
     if (!d.worldSpace && d.node >= 0 && !it.world.empty())
         w = w * (it.world[size_t(d.node)] * it.model->nodes[size_t(d.node)].world.inverse());
     const float alpha = d.alphaC.valueOr(it.now, d.materialAlpha) * it.alpha;
-    const float up[3] = {0, 0, 1};
+    float x[3], y[3], z[3];  // los mismos para todas, como en el juego
+    screenAxes(view, x, y, z);
     auto put = [&](const float* c, const float* x, const float* y, float u, float v, const uint8_t* col) {
         FxVertex q;
         for (int k = 0; k < 3; ++k) q.pos[k] = c[k] + x[k] + y[k];
@@ -701,8 +763,8 @@ void SceneFx::quads(uint32_t item, uint32_t system, const FxView& view, FxFrame&
         if (r <= 0 || c[3] < 0.004f) continue;
         float at[3];
         w.apply(p.p, at);
-        const float dist = std::sqrt(dot3(at, at));
-        c[3] *= clamp01(dist / kNearFade - 0.35f);
+        const float depth = dot3(at, z), far2 = dot3(at, at);
+        c[3] *= nearFade(s.trails.empty() ? discDistance(depth, far2 - depth * depth, r) : std::sqrt(far2));
         if (c[3] < 0.004f || dot3(at, view.fwd) < -r) continue;
         const uint8_t col[4] = {byte(c[0]), byte(c[1]), byte(c[2]), byte(c[3])};
         float u0 = 0, du = 1, v0 = 0, dv = 1;
@@ -733,11 +795,6 @@ void SceneFx::quads(uint32_t item, uint32_t system, const FxView& view, FxFrame&
             }
             continue;
         }
-        float z[3] = {-at[0], -at[1], -at[2]}, x[3], y[3];
-        if (!unit(z)) continue;
-        cross3(up, z, x);
-        if (!unit(x)) x[0] = view.fwd[1], x[1] = -view.fwd[0], x[2] = 0, unit(x);
-        cross3(z, x, y);
         const float cs = std::cos(p.angle) * r, sn = std::sin(p.angle) * r;
         float X[3], Y[3], mX[3], mY[3];
         for (int k = 0; k < 3; ++k) X[k] = x[k] * cs + y[k] * sn, Y[k] = y[k] * cs - x[k] * sn, mX[k] = -X[k], mY[k] = -Y[k];

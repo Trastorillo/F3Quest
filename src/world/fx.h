@@ -24,6 +24,7 @@ constexpr int kFxMaxQuads = 6000;       // las tiras gastan un cuadrado por tram
 struct FxView {
     float eye[3] = {0, 0, 0};           // entre los dos ojos, en el mundo del juego
     float fwd[3] = {0, 1, 0};
+    float side[3] = {0, 0, 0};          // la derecha de la cabeza; solo hace falta al mirar recto arriba o abajo
     double time = 0;
     float dt = 0;
     float wind[3] = {0, 0, 0};          // el del tiempo que hace (SkyState::wind); en los interiores no hay
