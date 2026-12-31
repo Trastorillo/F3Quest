@@ -640,6 +640,7 @@ struct App {
     f3::TextDepth textDepth;        // los carteles, delante de lo que tengan detrás
     f3::HeadLook headLook;          // cabezas que siguen a alguien (Look)
     float eyeWorld[3] = {0, 0, 0};  // los ojos del jugador en el mundo, en este fotograma
+    float feetWorld[3] = {0, 0, 0};  // y sus pies: debajo de la cabeza. player es el centro de la zona de juego, que puede estar a metros
     std::shared_ptr<f3::NifModel> cameraSkeleton;  // esqueleto de primera persona (nodo Camera1st)
     struct Cine {
         bool on = false;
@@ -2529,7 +2530,7 @@ const char* modeName(const App& app) {
 void notePointed(App& app) {
     const App::Laser& z = app.laser;
     f3::BugMark m;
-    std::memcpy(m.player, app.player, sizeof m.player), std::memcpy(m.origin, z.from, sizeof m.origin), std::memcpy(m.dir, z.dir, sizeof m.dir);
+    std::memcpy(m.player, app.feetWorld, sizeof m.player), std::memcpy(m.origin, z.from, sizeof m.origin), std::memcpy(m.dir, z.dir, sizeof m.dir);
     m.dist = z.pick.dist;
     for (int i = 0; i < 3; ++i) m.point[i] = z.from[i] + z.dir[i] * z.pick.dist;
     const f3::CellScene* scene = nullptr;
@@ -2687,7 +2688,7 @@ bool tryDrink(App& app, float yaw) {
     if (app.headPitch > -0.35f || !app.esm || app.swim.underwater) return false;
     f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
     if (!w) return false;
-    const float* p = app.player;
+    const float* p = app.feetWorld;
     for (float ahead : {0.0f, 60.0f, 110.0f}) {
         const float x = p[0] - std::sin(yaw) * ahead, y = p[1] + std::cos(yaw) * ahead;
         float z = 0;
@@ -2709,7 +2710,7 @@ bool tryDrink(App& app, float yaw) {
 // Pasos (por el material de lo que se pisa) y el sonido apagado con la cabeza bajo el agua
 void playerSounds(App& app, float dt) {
     f3::Surface surf = f3::Surface::ConcSolid;
-    const float* p = app.player;
+    const float* p = app.feetWorld;
     if (app.swim.wading) surf = f3::Surface::Water;
     else if (app.exterior.active()) surf = app.exterior.groundSurface(p[0], p[1], p[2]);
     else if (app.ready && app.loaded) app.loaded->collision.groundSurface(p[0], p[1], p[2] + 8, p[2] - 16, surf);
@@ -5149,10 +5150,11 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     CombatVrInput ci;
     ci.dt = dt, ci.frameDt = app.frameDt;
     ci.animTime = app.animTime;
-    std::memcpy(ci.feet, app.player, sizeof(ci.feet));
-    std::memcpy(ci.eye, app.player, sizeof(ci.eye));
+    // El cuerpo al que apuntan y dan, donde está la cabeza: con el sofá lejos del centro de la zona de juego, les daban al centro
+    std::memcpy(ci.feet, app.feetWorld, sizeof(ci.feet));
+    std::memcpy(ci.eye, app.feetWorld, sizeof(ci.eye));
     // Los ojos de verdad: agachado o sentado los enemigos ven y apuntan más abajo, y una mesa o un muro bajo tapan
-    const float stand = (app.bodyUp && app.body ? app.body->eyeHeight : 120.0f) * app.playerScale * app.bodyHeight, eyes = app.eyeWorld[2] - app.player[2];
+    const float stand = (app.bodyUp && app.body ? app.body->eyeHeight : 120.0f) * app.playerScale * app.bodyHeight, eyes = app.eyeWorld[2] - app.feetWorld[2];
     ci.eye[2] += eyes > 0 && eyes < stand * 1.5f ? std::clamp(eyes, std::min(25.0f, stand), stand) : stand;
     ci.weaponShown = app.weaponShown;
     ci.running = app.gait.running();
@@ -6153,11 +6155,11 @@ void renderFrame(App& app) {
         if (app.ready && app.loaded) {
             const f3::CellScene& sc = app.loaded->scene;
             info.cell = sc.cellEditorId;
-            std::memcpy(info.pos, app.player, sizeof(info.pos));
+            std::memcpy(info.pos, app.feetWorld, sizeof(info.pos));
             for (const f3::Placement& p : sc.placements) info.npcs += p.actor ? 1 : 0;
             info.doors = int(sc.doors.size());
         } else if (app.exterior.active()) {
-            std::memcpy(info.pos, app.player, sizeof(info.pos));
+            std::memcpy(info.pos, app.feetWorld, sizeof(info.pos));
         }
         applyOptions(app, false);
         if (app.loading.active()) pipboyIgnoreHeld(app.pip);
@@ -6182,6 +6184,7 @@ void renderFrame(App& app) {
         // Los pies. Con la cámara animada, el suelo del que salió: player va colgado de los ojos, y tumbado en la mesa de la
         // sonda la partida (y lo que se guardara ahí) tenía al jugador 75 unidades bajo el suelo
         body[2] = app.cine.on && !app.cine.moved ? app.cine.camera.base[2] : app.player[2];
+        std::memcpy(app.feetWorld, body, sizeof(app.feetWorld));
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);
         if (f3::Image im; app.savePicture.poll(im)) app.game.setPicture(im);

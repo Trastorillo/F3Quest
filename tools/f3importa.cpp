@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <random>
 
 #include "coop_player.h"
@@ -156,13 +157,57 @@ int importaCommand(int argc, char** argv) {
         Talker p(esm, db, "Alice");
         p.what = "partida";
         if (!check(p.start() && p.w->loadGame(save, &err), "se carga " + err)) return 1;
-        play(p, 5);
+        // Jugando lo que tardan en avisar las misiones de los DLC, ninguna vuelve atrás ni empieza otra vez
+        auto stages = [&] {
+            std::map<uint32_t, int> m;
+            for (const auto& [id, q] : db.quests) m[id] = p.w->quests().getStage(id);
+            return m;
+        };
+        const auto before = stages();
+        play(p, 120);
+        for (const auto& [id, n] : stages())
+            if (n != before.at(id)) std::printf("jugando: %s pasa de %d a %d\n", db.quests.at(id).edid.c_str(), before.at(id), n);
+        for (const char* q : {"MQ01", "MS11", "DLC01Quest01", "DLC02OA1", "DLC03WQ01", "DLC04MQ01", "DLC05MZ1", "CGTutorial"})
+            if (const Quest* x = db.questByEdid(q)) std::printf("%s: etapa %d%s\n", q, p.w->quests().getStage(x->formId), p.w->quests().completed(x->formId) ? ", completada" : "");
+        {
+            FosFile f;
+            FosPlayer me;
+            f.open(fos), f.read(esm);
+            readFosPlayer(f, [&](uint32_t id) { const Record* r = esm.byFormId(id); return r ? r->type : 0u; }, me);
+            std::printf("karma: base %.0f, permanente %.0f, daño %.0f, temporal %.0f\n", me.karma, me.perm[av::Karma], me.damage[av::Karma], me.temp[av::Karma]);
+            std::map<int, int> stuck;
+            std::map<int, std::string> which;
+            for (const FosForm& x : f.forms)
+                if (x.type <= FosForm::kAcre && x.id != P)
+                    if (const FosRef r = readFosRef(f, x, 0); !r.extra.whole) {
+                        const int k = r.extra.last + 1000 * x.type;
+                        if (++stuck[k] > 4) continue;
+                        char hex[32];
+                        std::snprintf(hex, sizeof hex, " %08X/%08X:", x.id, x.flags), which[k] += hex;
+                        for (size_t i = 0; i < std::min<size_t>(x.size, 90); ++i) std::snprintf(hex, sizeof hex, "%02x", x.data[i]), which[k] += hex;
+                        which[k] += "\n";
+                    }
+            for (const auto& [k, n] : stuck) std::printf("a medias, tipo %d dato %02X: %d\n%s", (k + 1) / 1000, unsigned((k + 1) % 1000 - 1), n, which[k].c_str());
+        }
         const SaveHeader h = p.w->saveHeader();
         std::printf("%s, nivel %d, en %s, %.1f h, misión: %s\n", GameWorld::onlineName(p.w->onlineGame()).c_str(), h.level, h.place.c_str(), h.hour, h.quest.c_str());
         for (int a = 0; a < av::Count; ++a) std::printf("%s %.0f%s", av::codeName(a), p.cs.getAV(P, a), a % 6 == 5 ? "\n" : "  ");
         std::puts("");
         for (const InvEntry& e : p.cs.playerInventory().items()) std::printf("%d x %s %.0f%%%s\n", e.count, p.cs.formName(e.form).c_str(), e.condition * 100, e.equipped ? " (puesto)" : "");
         for (const auto& [perk, rank] : p.cs.perkRanks()) std::printf("ventaja %s %d\n", p.cs.formName(perk).c_str(), rank);
+        std::printf("%zu notas\n", p.cs.noteList().size());
+        int dead = 0, off = 0;
+        for (const Record& r : esm.records())
+            if (r.type == fourcc("ACHR") || r.type == fourcc("ACRE")) dead += p.w->combatHooks().isDead(r.formId);
+            else if (r.type == fourcc("REFR")) off += !p.w->enabled(r.formId);
+        std::printf("%d muertos de los del juego, %d objetos que ya no están\n", dead, off);
+        for (const char* who : {"LucasSimmsREF", "MoiraBrownREF", "MrBurkeRef", "ThreeDogREF", "JamesREF", "OverseerREF"})
+            if (const Record* r = esm.byEditorId(who)) std::printf("%s: %s, %s\n", who, p.w->combatHooks().isDead(r->formId) ? "ha muerto" : "vivo", p.w->enabled(r->formId) ? "puesto" : "quitado");
+        // Lo mismo tras guardar aquí
+        const Bytes ours = p.w->saveGame();
+        Talker b(esm, db, "Alice");
+        b.what = "partida";
+        check(b.start() && b.w->loadGame(ours, &err) && b.w->objectivesShown() == p.w->objectivesShown() && b.cs.perkRanks() == p.cs.perkRanks(), "guardada aquí (" + std::to_string(ours.size() / 1024) + " KB) y vuelta a cargar, igual " + err);
         for (const auto& [q, n] : p.w->objectivesShown()) if (!p.w->objectivesDone().count({q, n})) std::printf("pendiente: %s %u\n", db.quests.at(q).name.c_str(), n);
         return failures != 0;
     }
@@ -266,8 +311,7 @@ int importaCommand(int argc, char** argv) {
         items(o, {{stim, 0, -1, false, 0}});
         o.count(1).ref(rifle).u8(1).u8(0);
         o.count(1).ref(sniper).u8(1);
-        o.count(0).count(0).count(0).count(0);
-        for (int i = 0; i < 5; ++i) o.u32(0);
+        o.count(0);
         o.count(2).ref(atom).u8(int(stage)).u8(0).ref(follow).u8(1).u8(0);
         o.count(1).ref(atom).u32(10);
         o.junk(6);
@@ -277,10 +321,10 @@ int importaCommand(int argc, char** argv) {
     auto quest = [&](uint32_t id, int flags, std::vector<int> stages, int objective, int state, double value) {
         Out o(pc.ids);
         o.u8(flags);
-        o.count(1).u32(uint32_t(objective)).u32(uint32_t(state));
-        o.count(2).u32(var).put(value).u32(0x80000000u | (var + 1)).ref(moira).u8(0).u8(1);
         o.count(uint32_t(stages.size()));
         for (int s : stages) o.u8(s).u8(1).count(1).u8(0).u8(1).raw(uint16_t(200)).put(uint16_t(2277));
+        o.count(2).u32(var).put(value).u32(0x80000000u | (var + 1)).ref(moira).u8(0).u8(1);
+        o.count(1).u32(uint32_t(objective)).u32(uint32_t(state));
         pc.add(G(id), FosForm::kQust, 1u << 1 | 1u << 29 | 1u << 30 | 1u << 31, o.b);
     };
     quest(atom, 1, {5, int(stage)}, 10, 1, 7);
@@ -292,18 +336,25 @@ int importaCommand(int argc, char** argv) {
     // ---- referencias
     { Out o(pc.ids); o.u32(0x20); pc.add(mine, FosForm::kRefr, 1, o.b); }
     if (box) { Out o(pc.ids); items(o, {{stim, 4, -1, false, 0}, {rifle, 1, 40, false, 0}}); pc.add(box, FosForm::kRefr, 1u << 5, o.b); }
-    if (locked) { Out o(pc.ids); o.count(1).u8(0x2A).u8(50).ref(0).u8(0).u32(0).u32(0); pc.add(locked, FosForm::kRefr, 1u << 12, o.b); }
+    if (locked) { Out o(pc.ids); o.count(1).u8(0x2A).u8(50).u8(0).ref(0).u32(0).u32(0); pc.add(locked, FosForm::kRefr, 1u << 12, o.b); }
     if (door) pc.add(door, FosForm::kRefr, 1u << 23, {});
     { Out o(pc.ids); o.count(1).u8(0x2C).u8(3); pc.add(marker, FosForm::kRefr, 1u << 31, o.b); }
     { Out o(pc.ids); o.rawRef(shop).where(120, 260, 9, 1).raw(uint8_t(0)).ref(stim).count(1).u8(0x24).put(int16_t(3)); pc.add(0xFF001234, FosForm::kRefr, 1u << 31, o.b); }
     auto actor = [&](uint32_t id, int life, int mate, float x) {
         Out o(pc.ids);
-        o.rawRef(shop).where(x, 200, 8, 2).b.push_back('|');
-        o.put(int8_t(0)).junk(60);
-        o.u8(mate).u32(0).u32(0).u8(0).u8(0).u32(0).u8(0).u32(0).u8(0).u32(0).u32(0).u32(0).ref(0).ref(baseOf(id)).ref(0);
+        o.rawRef(shop).raw(x).raw(200.0f).raw(8.0f).raw(std::numeric_limits<float>::max()).raw(0.0f).raw(2.0f).b.push_back('|');
+        o.put(int8_t(0));
+        o.count(1).u8(0x8B).raw(x).raw(200.0f).put(8.0f).ref(shop).u32(1).u8(0);
+        items(o, {{stim, 3, -1, false, 0}});
+        o.junk(60);
+        o.u8(mate).u32(0).u32(0).u8(0).u8(0).u32(0).u8(0).u32(0).u8(0).u32(0).u32(0).u32(0).ref(0).ref(id == moira ? baseOf(id) : 0).ref(0);  // la base casi nunca la dice
         if (life >= 0) o.u8(life);
+        if (life >= 0) o.count(1).u8(0x40).f(-1);
+        o.put(uint16_t(1)).put(uint16_t(1)).u8(0).u32(0x101).u8(0).u32(0).u8(0).u8(0);
+        for (int i = 0; i < 2; ++i) o.raw(0.0f).raw(0.0f).put(0.0f);
+        o.u32(0).u8(0).u8(0).u8(0).u8(0).u8(1).u32(6).u32(0xDA209).u32(0);
         o.junk(10);
-        pc.add(id, FosForm::kAchr, 2 | (life >= 0 ? 1u << 10 : 0), o.b);
+        pc.add(id, FosForm::kAchr, 2 | 1u << 5 | 1u << 11 | (life >= 0 ? 1u << 10 | 1u << 22 : 0), o.b);
     };
     actor(moira, -1, 1, 140);
     if (npc) actor(npc, 2, 0, 60);
@@ -411,6 +462,7 @@ int importaCommand(int argc, char** argv) {
         check(!npc || w.combatHooks().isDead(npc), "un muerto de la tienda");
         check(!npc2 || w.combatHooks().isDead(npc2), "y uno de fuera");
         check(!w.combatHooks().isDead(moira) && w.refPos(moira, at) && w.refCell(moira) == shop && w.isTeammate(moira), "Moira, viva, en la tienda y de compañera");
+        check(c.itemCount(moira, stim) >= 3, "y lo que llevaba encima");
         check(w.enabled(0xFF001234) && w.refBase(0xFF001234) == stim, "lo que se había caído al suelo");
         bool found = false;
         for (const auto& m : w.mapMarkers()) found = found || (m.ref == marker && m.state == 2);

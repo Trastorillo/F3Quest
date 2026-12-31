@@ -291,7 +291,7 @@ std::string SessionLog::tail(size_t most) const {
 bool SessionLog::technical(const char* text) {
     while (*text == ' ') ++text;
     for (const char* p : {"SetStage ", "StartQuest ", "StopQuest ", "CompleteQuest ", "misión completada", "misión fallida", "error en ",
-                          "demasiados guiones", "celda ", "zona ", "diálogo: ", "cargar: ", "partida nueva", "partida cargada",
+                          "demasiados guiones", "celda ", "zona ", "diálogo: ", "cargar: ", "partida nueva", "partida cargada", "partida de PC: ",
                           "(aún no se hace) ", "el jugador cruza ", "MoveTo: ", "no se puede poner el vídeo", "se sale del juego", "combate: ", "esperar o viajar: ", "viajar: ", "viaje rápido", "el jugador sale "})
         if (!std::strncmp(text, p, std::strlen(p))) return true;
     return false;

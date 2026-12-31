@@ -123,6 +123,7 @@ struct FosExtras {
     uint8_t lockFlags = 0;
     float health = -1, objectHealth = -1;
     std::vector<std::pair<uint32_t, int>> factions;
+    int last = -1;            // el último dato que se empezó a leer
     bool whole = true;        // false: hay algo que no se sabe leer, y lo de detrás se ha perdido
 };
 void readFosExtras(FosReader& r, int version, FosExtras& out);
