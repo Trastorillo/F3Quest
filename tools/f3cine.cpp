@@ -40,7 +40,7 @@ struct Take {
         while (f.read(&kind, 1) && f.read(reinterpret_cast<char*>(&t), 8) && f.read(reinterpret_cast<char*>(&n), 4)) {
             b.resize(n);
             if (!f.read(reinterpret_cast<char*>(b.data()), n)) break;
-            if (kind == 'P' && n == sizeof(f3net::Pose)) {
+            if (kind == 'P' && n >= 160 && n <= sizeof(f3net::Pose)) {  // las tomas de la 3.1 no traen los dedos
                 if (t0 < 0) t0 = t;
                 f3net::Pose p;
                 std::memcpy(&p, b.data(), n);

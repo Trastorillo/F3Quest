@@ -296,6 +296,46 @@ std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p) {
     return w.out;
 }
 
+namespace {
+
+// Una dirección en dos bytes: el octaedro desplegado en un cuadrado. Se aparta como mucho un grado
+void putDir(Writer& w, const float v[3]) {
+    const float n = std::fabs(v[0]) + std::fabs(v[1]) + std::fabs(v[2]);
+    float x = 1, y = 0;
+    if (std::isfinite(n) && n > 1e-6f) {
+        x = v[0] / n, y = v[1] / n;
+        if (v[2] < 0) {
+            const float a = (1 - std::fabs(y)) * (x < 0 ? -1.0f : 1.0f);
+            y = (1 - std::fabs(x)) * (y < 0 ? -1.0f : 1.0f), x = a;
+        }
+    }
+    w.u8(uint32_t(std::lround(x * 127) + 128)), w.u8(uint32_t(std::lround(y * 127) + 128));
+}
+void getDir(Reader& r, float v[3]) {
+    float x = std::max(-1.0f, (float(r.u8()) - 128) / 127), y = std::max(-1.0f, (float(r.u8()) - 128) / 127);
+    v[2] = 1 - std::fabs(x) - std::fabs(y);
+    if (v[2] < 0) {
+        const float a = (1 - std::fabs(y)) * (x < 0 ? -1.0f : 1.0f);
+        y = (1 - std::fabs(x)) * (y < 0 ? -1.0f : 1.0f), x = a;
+    }
+    const float n = std::sqrt(x * x + y * y + v[2] * v[2]);
+    v[0] = x / n, v[1] = y / n, v[2] /= n;
+}
+constexpr size_t kFingerBytes = 5 * 3 * 2 * 2;
+
+}  // namespace
+
+std::vector<uint8_t> packHands(uint32_t from, const Pose& p) {
+    const uint32_t which = (p.hand[0] && p.fingers[0].real ? 1 : 0) | (p.hand[1] && p.fingers[1].real ? 2 : 0);
+    if (!which) return {};
+    Writer w = start(Kind::kHands, from);
+    w.u32(p.time), w.u8(which);
+    for (int h = 0; h < 2; ++h)
+        for (int f = 0; f < 5 && (which >> h & 1); ++f)
+            for (int s = 0; s < 3; ++s) putDir(w, p.fingers[h].dir[f][s]), putDir(w, p.fingers[h].hinge[f][s]);
+    return w.out;
+}
+
 Packet unpack(const uint8_t* data, size_t size) {
     Packet k, bad;
     if (size > kMaxPacket) return bad;
@@ -378,6 +418,19 @@ Packet unpack(const uint8_t* data, size_t size) {
             if (n < 0.5f || n > 1.5f) return bad;
             for (float& v : p.vel) v = r.part(kFast);
             p.run = r.unit();
+            break;
+        }
+        case uint32_t(Kind::kHands): {
+            k.kind = Kind::kHands;
+            k.pose.time = r.u32();
+            const uint32_t which = r.u8();
+            if (!r.ok || !which || which > 3 || r.left != kFingerBytes * (which == 3 ? 2 : 1)) return bad;
+            for (int h = 0; h < 2; ++h) {
+                if (!(which >> h & 1)) continue;
+                k.pose.fingers[h].real = true;
+                for (int f = 0; f < 5; ++f)
+                    for (int s = 0; s < 3; ++s) getDir(r, k.pose.fingers[h].dir[f][s]), getDir(r, k.pose.fingers[h].hinge[f][s]);
+            }
             break;
         }
         case uint32_t(Kind::kVoice): {

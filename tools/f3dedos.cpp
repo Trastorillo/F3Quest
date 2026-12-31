@@ -22,6 +22,7 @@
 #include "preview.h"
 #include "world/actor.h"
 #include "world/cell.h"
+#include "world/friend_body.h"
 #include "world/player_body.h"
 #include "fake_hand.h"
 
@@ -321,6 +322,29 @@ int realPhotos(const GameData& gd, PlayerBody& body, const std::string& out) {
                 }
         }
         worst = std::max(worst, off);
+        // Y en las gafas de un amigo, por los paquetes
+        const float straight[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        const f3net::Pose sent = friendPoseOf(in, straight, 1, true);
+        const auto a = f3net::packPose(5, 1, sent), b = f3net::packHands(5, sent);
+        f3net::Pose got = f3net::unpack(a.data(), a.size()).pose;
+        const f3net::Packet hands = f3net::unpack(b.data(), b.size());
+        for (int h = 0; h < 2; ++h) got.fingers[h] = hands.pose.fingers[h];
+        BodyPoseState st2;
+        std::vector<NifXform> theirs;
+        posePlayerBody(body, st2, bodyInputOf(got), 0, theirs);
+        float away = 0;
+        for (int h = 0; h < 2; ++h)
+            for (int d = 0; d < 5; ++d)
+                for (int s = 0; s < 3; ++s) {
+                    const int n = d == 4 ? body.thumbs[h][s] : body.fingers[h][d][s];
+                    if (n < 0) continue;
+                    float x[3], y[3];
+                    for (int k = 0; k < 3; ++k) x[k] = world[size_t(n)].r[k * 3], y[k] = theirs[size_t(n)].r[k * 3];
+                    norm3(x), norm3(y);
+                    away = std::max(away, std::acos(std::clamp(dot3(x, y), -1.0f, 1.0f)) * kDeg);
+                }
+        std::printf("%-8s y en las gafas del amigo: %.1f grados\n", f.name, away);
+        if (away > 1.5f) worst = 99;
         std::printf("%-8s la falange que más se aparta de la de verdad: %.1f grados; dedos %.2f %.2f %.2f %.2f, pulgar %.2f\n", f.name, off,
                     shape[1].curl[0], shape[1].curl[1], shape[1].curl[2], shape[1].curl[3], shape[1].curl[4]);
         Scene s;

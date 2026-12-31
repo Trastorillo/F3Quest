@@ -3704,7 +3704,8 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
         in.grip[h] = 0.15f + 0.85f * (app.fistShut[h] ? std::max(squeeze, trigger) : squeeze);
         in.thumb[h] = thumbTouch ? 1.0f : 0.0f;
         if (const HandInput& free = HandInput::get(); free.valid(h)) {
-            // Sin mandos: cada dedo como el suyo. A las gafas de un amigo le llegan el índice, los otros tres y el pulgar
+            // Sin mandos: cada dedo como el suyo, también en las gafas de un amigo. Las de antes de la 3.2 solo entienden el índice, los
+            // otros tres juntos y el pulgar
             const f3::HandShape& s = free.shape(h);
             in.real[h] = true;
             std::memcpy(in.realDir[h], s.dir, sizeof(in.realDir[h]));

@@ -35,6 +35,7 @@
 #include "world/facegen.h"
 #include "world/friend_body.h"
 #include "world/help_signal.h"
+#include "fake_hand.h"
 
 using namespace f3;
 using namespace f3net;
@@ -157,6 +158,126 @@ void testPackets() {
             wild += !std::isfinite(v) || std::fabs(v) > 4.1e6f;
     }
     check(wild == 0 && kept > 0, "400.000 paquetes estropeados: ninguno trae números imposibles");
+}
+
+// Los dedos de una mano de mentira
+Fingers fingersOf(int h, const FakePose& f) {
+    HandShape s;
+    Fingers o;
+    if ((o.real = handShape(fakeHand(h, f), s))) std::memcpy(o.dir, s.dir, sizeof o.dir), std::memcpy(o.hinge, s.hinge, sizeof o.hinge);
+    return o;
+}
+// Lo que más se aparta una falange de otra, en grados
+float apart(const Fingers& a, const Fingers& b) {
+    float worst = 0;
+    const auto angle = [&](const float* x, const float* y) {
+        const float c[3] = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+        worst = std::max(worst, std::atan2(std::hypot(c[0], c[1], c[2]), x[0] * y[0] + x[1] * y[1] + x[2] * y[2]) * 57.2958f);
+    };
+    for (int f = 0; f < 5; ++f)
+        for (int s = 0; s < 3; ++s) angle(a.dir[f][s], b.dir[f][s]), angle(a.hinge[f][s], b.hinge[f][s]);
+    return worst;
+}
+
+void testFingers() {
+    std::puts("Los dedos");
+    std::mt19937 rng(11);
+    std::normal_distribution<float> g;
+    std::uniform_real_distribution<double> u(0, 1);
+    const float at[3] = {100, 200, 300};
+    Pose p = person(at, 1);
+    check(packHands(5, p).empty(), "con mandos no se manda nada");
+    float worst = 0;
+    size_t size = 0;
+    bool whole = true;
+    for (int i = 0; i < 20000; ++i) {
+        const int which = 1 + i % 3;
+        for (int h = 0; h < 2; ++h) {
+            Fingers& f = p.fingers[h];
+            f.real = which >> h & 1;
+            for (auto* all : {&f.dir, &f.hinge})
+                for (auto& finger : *all)
+                    for (auto& v : finger) {
+                        float n = 0;
+                        for (float& x : v) x = g(rng), n += x * x;
+                        for (float& x : v) x /= std::sqrt(n);
+                    }
+        }
+        p.time = rng();
+        const auto data = packHands(5, p);
+        size = std::max(size, data.size());
+        const Packet k = unpack(data.data(), data.size());
+        if (k.kind != Kind::kHands || k.pose.time != p.time) { whole = false; break; }
+        for (int h = 0; h < 2; ++h) {
+            whole = whole && k.pose.fingers[h].real == p.fingers[h].real;
+            if (p.fingers[h].real) worst = std::max(worst, apart(k.pose.fingers[h], p.fingers[h]));
+        }
+    }
+    char line[200];
+    std::snprintf(line, sizeof line, "ida y vuelta: una falange se aparta como mucho %.2f grados; %zu bytes las dos manos", worst, size);
+    check(whole && worst < 1.2f && size < 140, line);
+    const auto good = packHands(5, p);
+    size_t cut = 0;
+    for (size_t n = 0; n < good.size(); ++n) cut += unpack(good.data(), n).kind != Kind::kBad;
+    auto longer = good;
+    longer.push_back(0);
+    check(!cut && unpack(longer.data(), longer.size()).kind == Kind::kBad, "cortados o con algo de más se tiran");
+    long wild = 0, kept = 0;
+    for (int i = 0; i < 200000; ++i) {
+        auto d = good;
+        for (int n = 1 + int(rng() % 8); n--;) d[9 + rng() % (d.size() - 9)] = uint8_t(rng());
+        const Packet k = unpack(d.data(), d.size());
+        if (k.kind != Kind::kHands) continue;
+        ++kept;
+        for (const Fingers& f : k.pose.fingers)
+            for (int a = 0; f.real && a < 15; ++a) {
+                const float *v = f.dir[a / 3][a % 3], *w = f.hinge[a / 3][a % 3];
+                wild += !(std::fabs(std::hypot(v[0], v[1], v[2]) - 1) < 1e-3f) || !(std::fabs(std::hypot(w[0], w[1], w[2]) - 1) < 1e-3f);
+            }
+    }
+    check(!wild && kept > 0, "200.000 estropeados: ninguno trae direcciones imposibles");
+    // La mano se abre y se cierra con una wifi regular, y luego deja de verse
+    const auto truth = [&](double t) {
+        const float k = float(0.5 - 0.5 * std::cos(t * 4));
+        FakePose f{"", {70 * k, 60 * k, 75 * k, 80 * k}, 40 * k};
+        return fingersOf(1, f);
+    };
+    struct Fly { double at; uint32_t seq; Pose p; bool hands; };
+    std::vector<Fly> fly;
+    const uint32_t start = 0xFFFFFFFFu - 3000;
+    uint32_t seq = 0;
+    for (double t = 0; t < 14; t += 1.0 / kPoseHz) {
+        p.time = start + uint32_t(t * 1000), ++seq;
+        p.fingers[0].real = false, p.fingers[1] = truth(t);
+        for (int hands = 0; hands < (t < 10 && seq % 2 ? 2 : 1); ++hands)
+            if (u(rng) >= 0.03) fly.push_back({t + 0.01 + 0.05 * u(rng) * u(rng), seq, p, hands == 1});
+    }
+    std::sort(fly.begin(), fly.end(), [](const Fly& a, const Fly& b) { return a.at < b.at; });
+    PoseTrack track;
+    size_t next = 0;
+    double sum = 0, most = 0, step = 0;
+    long n = 0, missing = 0, left = 0;
+    Fingers was;
+    for (double t = 0; t < 13.5; t += 1.0 / 72) {
+        for (; next < fly.size() && fly[next].at <= t; ++next) {
+            const Packet k = [&] { const auto d = fly[next].hands ? packHands(5, fly[next].p) : packPose(5, fly[next].seq, fly[next].p); return unpack(d.data(), d.size()); }();
+            if (fly[next].hands) track.addFingers(k.pose.time, k.pose.fingers);
+            else track.add(k.seq, k.pose, 1000 + t);
+        }
+        Pose o;
+        if (!track.at(1000 + t, o)) continue;
+        if (t > 11) { left += o.fingers[1].real; continue; }
+        if (t < 1 || t > 9.9) continue;
+        if (!o.fingers[1].real || o.fingers[0].real) { ++missing; continue; }
+        const double e = apart(o.fingers[1], truth(t - 0.01 - PoseTrack::kDelay));
+        sum += e, most = std::max(most, e), ++n;
+        if (was.real) step = std::max(step, double(apart(o.fingers[1], was)));
+        was = o.fingers[1];
+    }
+    std::snprintf(line, sizeof line, "abriendo y cerrando la mano con wifi regular: de media a %.1f grados y como mucho %.0f; lo más que salta en un fotograma, %.0f; sin dedos %ld de %ld",
+                  sum / double(std::max(1L, n)), most, step, missing, n);
+    check(n > 600 && !missing && sum / double(n) < 6 && step < 25, line);
+    check(!left, "si las gafas dejan de verle la mano, vuelve a los tres números de la postura");
 }
 
 struct Wifi { const char* name; double delay, jitter, loss, copies; };
@@ -295,6 +416,15 @@ void testLinks() {
     char line[160];
     std::snprintf(line, sizeof line, "%u posturas, %u perdidas; ida y vuelta %.0f ms (%d vueltas del programa en 2,5 s)", s.poses, s.missed, guest.link.rttMs(), ticks);
     // Con el PC ocupado el programa da menos vueltas: no puede enviar más posturas que vueltas, ni contestar antes
+    // Los dedos del anfitrión, por la red de verdad; el invitado lleva mandos
+    host.pose.fingers[0] = fingersOf(0, kFakePoses[5]), host.pose.fingers[1] = fingersOf(1, kFakePoses[3]);
+    const bool seen = until(2, [&] {
+        Pose a, b;
+        return guest.link.friendPose(seconds(), a) && a.fingers[0].real && a.fingers[1].real && apart(a.fingers[0], host.pose.fingers[0]) < 1.2f &&
+               apart(a.fingers[1], host.pose.fingers[1]) < 1.2f && host.link.friendPose(seconds(), b) && !b.fingers[0].real && !b.fingers[1].real;
+    }, {&host, &guest});
+    check(seen, "el invitado ve los dedos del anfitrión, uno a uno");
+    host.pose.fingers[0] = host.pose.fingers[1] = {};
     check(int(s.poses) >= std::min(75, ticks) * 9 / 10 && s.poses <= 110 && !s.missed && guest.link.rttMs() >= 0 && guest.link.rttMs() < 20 + 2 * 2500.0f / float(std::max(1, ticks)), line);
     // Cambia de celda; y otra vez mientras el invitado carga
     host.pose = standing(-4000, kB);
@@ -636,6 +766,7 @@ int fakeGuest(const std::string& ip, double howLong) {
     if (!f.open(Role::kGuest, ip)) return 1;
     std::puts("Buscando unas gafas en Tests > Co-op test: host...");
     Follow follow;
+    bool fingers = false;
     float center[3] = {0, 0, 0};
     uint32_t place = 0, going = 0;
     double from = 0, arrives = 0;
@@ -656,7 +787,8 @@ int fakeGuest(const std::string& ip, double howLong) {
                 break;
             default: break;
         }
-        if (place) mine = stroll(center, 110, now - from, here ? &h : nullptr), mine.place = place;
+        if (place) mine = stroll(center, 110, now - from, here ? &h : nullptr), mine.place = place, mine.fingers[1] = fingersOf(1, kFakePoses[5]);
+        if (here && h.fingers[1].real != fingers) fingers = !fingers, std::puts(fingers ? "se le ven los dedos" : "ya no se le ven los dedos");
         f.link.update(now, place ? &mine : nullptr);
         f.note(now);
     }
@@ -699,7 +831,7 @@ int fakeHost(const std::string& ip, double howLong, const std::string& dir, int 
     std::puts("Esperando unas gafas en Tests > Co-op test: guest...");
     size_t now_in = 0;
     double from = seconds();
-    bool with = false;
+    bool with = false, fingers = false;
     for (const double end = seconds() + howLong; seconds() < end; std::this_thread::sleep_for(std::chrono::milliseconds(8))) {
         const double now = seconds();
         Pose g;
@@ -712,7 +844,8 @@ int fakeHost(const std::string& ip, double howLong, const std::string& dir, int 
             std::printf("el anfitrión se va a %s\n", spots[now_in].name.c_str());
         }
         Pose mine = stroll(spots[now_in].at, spots[now_in].radius, now - from, here ? &g : nullptr);
-        mine.place = spots[now_in].place;
+        mine.place = spots[now_in].place, mine.fingers[1] = fingersOf(1, kFakePoses[5]);
+        if (here && g.fingers[1].real != fingers) fingers = !fingers, std::puts(fingers ? "se le ven los dedos" : "ya no se le ven los dedos");
         f.link.update(now, &mine);
         f.note(now);
     }
@@ -913,6 +1046,7 @@ int redCommand(int argc, char** argv) {
     if (mode == "coste" && argc > 3) return cost(argv[3]);
     if (mode != "prueba") return 2;
     testPackets();
+    testFingers();
     std::puts("Movimiento");
     for (const Wifi& n : {Wifi{"wifi buena", 0.004, 0.01, 0, 0}, Wifi{"wifi regular", 0.01, 0.06, 0.03, 0.02}, Wifi{"wifi mala", 0.02, 0.12, 0.15, 0.05}}) testMotion(n);
     testLinks();

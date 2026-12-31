@@ -553,7 +553,7 @@ una). Hay routers que no dejan hablar a los aparatos entre sí (las redes de inv
 
 | Pieza | Qué hace |
 |---|---|
-| `src/net/protocol.*` | Los paquetes: 93 bytes por postura. Lo que llega mal se tira entero. Versión 3: nombres y el mundo a trozos |
+| `src/net/protocol.*` | Los paquetes: 93 bytes por postura, y 134 por los dedos de las dos manos sin mandos (`kHands`, 15 veces por segundo, desde la 3.2; las de antes los tiran). Lo que llega mal se tira entero. Versión 3: nombres y el mundo a trozos |
 | `src/net/pose_track.*` | Movimiento suave: pinta con 0,1 s de retraso y mezcla posturas |
 | `src/net/link.*` | Encontrarse (aviso por UDP al puerto 28712), papeles, 30 posturas por segundo, cortes y vueltas |
 | `src/net/follow.h` | Cuándo tiene el invitado que cargar la celda del anfitrión o ponerse a su lado |

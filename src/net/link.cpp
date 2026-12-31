@@ -35,7 +35,7 @@ bool Link::open(const Config& c, std::string* error) {
     }
     id_ = atRandom();
     wanted_ = true;
-    helloAt_ = answerAt_ = poseAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
+    helloAt_ = answerAt_ = poseAt_ = fingersAt_ = reopenAt_ = refuseAt_ = 0, refusedAt_ = -100;
     seq_ = 0, stats_ = {};
     now_ = -1;
     asking_ = false;
@@ -161,6 +161,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
         if (voiceIn_.size() < 100) voiceIn_.insert(voiceIn_.end(), k.voice.begin(), k.voice.end());
         return;
     }
+    if (k.kind == Kind::kHands) return track_.addFingers(k.pose.time, k.pose.fingers);
     if (k.kind != Kind::kPose) return;
     heard_ = now;
     track_.add(k.seq, k.pose, now);
@@ -350,6 +351,10 @@ void Link::update(double now, const Pose* mine) {
         Pose p = *mine;
         p.time = clockMs(now);
         send(peerAt_, packPose(id_, ++seq_, p));
+        if (now >= fingersAt_) {  // los dedos, en una de cada dos
+            fingersAt_ = now + 0.75 / double(kFingersHz);
+            if (const auto hands = packHands(id_, p); !hands.empty()) send(peerAt_, hands);
+        }
     }
     if (!peer_) state_ = now - refusedAt_ < kRefusedShown ? refused_ : State::kSearching;
     else if (now - heard_ > PoseTrack::kLost) state_ = State::kSilent;

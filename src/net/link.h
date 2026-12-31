@@ -119,7 +119,7 @@ private:
     PoseTrack track_;
     State state_ = State::kOff;
     std::string version_, name_;
-    double now_ = -1, heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;
+    double now_ = -1, heard_ = 0, helloAt_ = 0, answerAt_ = 0, poseAt_ = 0, fingersAt_ = 0, reopenAt_ = 0, refusedAt_ = -100, refuseAt_ = 0;
     State refused_ = State::kSearching;
     uint32_t theirTime_ = 0;
     double theirTimeAt_ = 0;

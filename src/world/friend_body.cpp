@@ -45,6 +45,9 @@ f3net::Pose friendPoseOf(const BodyPoseInput& in, const float headRot[9], uint32
         std::memcpy(p.handPos[h], in.handPos[h], sizeof p.handPos[h]);
         f3net::quatOf(in.handRot[h], p.handRot[h]);
         p.index[h] = in.index[h], p.grip[h] = in.grip[h], p.thumb[h] = in.thumb[h];
+        f3net::Fingers& f = p.fingers[h];
+        f.real = in.real[h];
+        if (f.real) std::memcpy(f.dir, in.realDir[h], sizeof f.dir), std::memcpy(f.hinge, in.realHinge[h], sizeof f.hinge);
     }
     std::memcpy(p.aim, in.aim, sizeof p.aim);
     std::memcpy(p.vel, in.vel, sizeof p.vel);
@@ -65,6 +68,9 @@ BodyPoseInput bodyInputOf(const f3net::Pose& p) {
         std::memcpy(in.handPos[h], p.handPos[h], sizeof in.handPos[h]);
         f3net::matrixOf(p.handRot[h], in.handRot[h]);
         in.index[h] = p.index[h], in.grip[h] = p.grip[h], in.thumb[h] = p.thumb[h];
+        const f3net::Fingers& f = p.fingers[h];
+        in.real[h] = p.hand[h] && f.real;
+        if (in.real[h]) std::memcpy(in.realDir[h], f.dir, sizeof f.dir), std::memcpy(in.realHinge[h], f.hinge, sizeof f.hinge);
     }
     std::memcpy(in.aim, p.aim, sizeof in.aim);
     std::memcpy(in.vel, p.vel, sizeof in.vel);

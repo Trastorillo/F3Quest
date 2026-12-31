@@ -17,7 +17,14 @@ constexpr uint8_t kProtocol = 7;     // 2: anfitrión e invitado, y place es el 
                                      // amigo; 4: objetos (deal.h); 5: cogerlos con permiso; 6: combate de visita;
                                      // 7: golpes, granadas, minas y explosivos del visitante, lo que se ve disparar y los que aparecen
 constexpr size_t kMaxPacket = 1200;
-constexpr float kPoseHz = 30;
+constexpr float kPoseHz = 30, kFingersHz = 15;
+
+// Los dedos de una mano que ven las cámaras (sin mandos): de cada falange, hacia dónde va y su bisagra, en los ejes de la mano, como
+// BodyPoseInput::realDir y realHinge. Unitarios
+struct Fingers {
+    bool real = false;
+    float dir[5][3][3] = {}, hinge[5][3][3] = {};
+};
 
 // Postura de un jugador en el mundo del juego (unidades, Z arriba). Los giros son cuaterniones (x, y, z, w) de los ejes de
 // OpenXR (X derecha, Y arriba, -Z adelante) llevados al mundo
@@ -36,6 +43,7 @@ struct Pose {
     float aim[3] = {-0.122f, -0.702f, -0.702f};  // BodyPoseInput::aim
     float vel[2] = {0, 0}, run = 0;
     bool armed = false, onGround = true;
+    Fingers fingers[2];                // van en su propio paquete (kHands). Sin ellos valen index, grip y thumb
 };
 
 // Manda el anfitrión: el invitado va a su celda. Solo se unen uno de cada
@@ -87,7 +95,7 @@ struct Mail {
 
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
 enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
-                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12 };  // kVoice: desde la 1.8; las de antes lo tiran
+                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
 
 // Estado absoluto: el siguiente paquete corrige las pérdidas sin retrasar las posturas ni los objetos.
 constexpr size_t kMaxActors = 36, kMaxSeen = 7;
@@ -174,7 +182,7 @@ struct Packet {
     uint32_t from = 0;
     uint32_t seq = 0;                  // kPose
     Hello hello;
-    Pose pose;
+    Pose pose;                         // en kHands, solo time y fingers
     Beacon beacon;
     WorldPart world;
     Mail mail;
@@ -183,6 +191,8 @@ struct Packet {
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
 std::vector<uint8_t> packPose(uint32_t from, uint32_t seq, const Pose& p);
+// Los dedos de p, con su reloj (time). Vacío si no hay ninguna mano sin mando
+std::vector<uint8_t> packHands(uint32_t from, const Pose& p);
 std::vector<uint8_t> packBye(uint32_t from);
 std::vector<uint8_t> packSeek(uint32_t from);
 std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b);

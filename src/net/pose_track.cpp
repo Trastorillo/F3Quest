@@ -17,6 +17,21 @@ void slerp(const float a[4], const float b[4], float k, float out[4]) {
     for (int i = 0; i < 4; ++i) out[i] = n > 1e-4f ? out[i] / n : b[i];
 }
 
+// De una dirección a otra
+void swing(const float a[3], const float b[3], float k, float out[3]) {
+    float v[3], n = 0;
+    for (int i = 0; i < 3; ++i) v[i] = mix(a[i], b[i], k), n += v[i] * v[i];
+    n = std::sqrt(n);
+    for (int i = 0; i < 3; ++i) out[i] = n > 1e-3f ? v[i] / n : b[i];
+}
+Fingers blend(const Fingers& a, const Fingers& b, float k) {
+    if (!a.real || !b.real) return k < 0.5f ? a : b;
+    Fingers o = b;
+    for (int f = 0; f < 5; ++f)
+        for (int s = 0; s < 3; ++s) swing(a.dir[f][s], b.dir[f][s], k, o.dir[f][s]), swing(a.hinge[f][s], b.hinge[f][s], k, o.hinge[f][s]);
+    return o;
+}
+
 float distance(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
 
 }  // namespace
@@ -38,6 +53,7 @@ Pose blend(const Pose& a, const Pose& b, float k) {
         o.index[h] = mix(a.index[h], b.index[h], k);
         o.grip[h] = mix(a.grip[h], b.grip[h], k);
         o.thumb[h] = mix(a.thumb[h], b.thumb[h], k);
+        o.fingers[h] = blend(a.fingers[h], b.fingers[h], k);
     }
     return o;
 }
@@ -48,7 +64,7 @@ bool PoseTrack::add(uint32_t seq, const Pose& p, double now) {
     if (!any_) base_ = p.time;
     const double t = double(int32_t(p.time - base_)) / 1000;  // sin problema cuando el contador da la vuelta
     // Tras un corte largo el otro puede haber parado su reloj (gafas en reposo): se empieza de cero
-    if (any_ && now - last_ > kLost) samples_.clear(), offset_ = now - t;
+    if (any_ && now - last_ > kLost) samples_.clear(), fingers_.clear(), offset_ = now - t;
     if (any_ && (seq == newest_ || (!samples_.empty() && int32_t(seq - samples_.front().seq) <= 0))) return false;
     auto it = samples_.end();
     while (it != samples_.begin() && int32_t(std::prev(it)->seq - seq) > 0) --it;
@@ -67,9 +83,37 @@ bool PoseTrack::add(uint32_t seq, const Pose& p, double now) {
     return true;
 }
 
+void PoseTrack::addFingers(uint32_t time, const Fingers f[2]) {
+    if (!any_) return;
+    const double t = double(int32_t(time - base_)) / 1000;
+    if (std::fabs(t - samples_.back().t) > kLost) return;           // de antes de un corte, o un reloj que no es el suyo
+    if (!fingers_.empty() && t <= fingers_.back().t) return;         // llega tarde: ya hay otros
+    fingers_.push_back({t, {f[0], f[1]}});
+    while (fingers_.size() > 16) fingers_.pop_front();
+}
+
+void PoseTrack::fingersAt(double t, Pose& out) const {
+    out.fingers[0].real = out.fingers[1].real = false;
+    if (fingers_.empty()) return;
+    size_t i = 0;
+    while (i < fingers_.size() && fingers_[i].t < t) ++i;
+    if (i == fingers_.size()) {
+        if (t - fingers_.back().t > kFingers) return;
+        for (int h = 0; h < 2; ++h) out.fingers[h] = fingers_.back().f[h];
+    } else {
+        const Touch &b = fingers_[i], &a = i ? fingers_[i - 1] : b;
+        if (b.t - t > kFingers) return;
+        // Con un hueco largo entre los dos, los nuevos empiezan cuando llegan
+        const float k = b.t - a.t > kFingers || b.t <= a.t ? 1.0f : float((t - a.t) / (b.t - a.t));
+        for (int h = 0; h < 2; ++h) out.fingers[h] = blend(a.f[h], b.f[h], k);
+    }
+    for (int h = 0; h < 2; ++h) out.fingers[h].real = out.fingers[h].real && out.hand[h];
+}
+
 bool PoseTrack::at(double now, Pose& out) const {
     if (samples_.empty() || silence(now) > kGone) return false;
     const double t = now - offset_ - kDelay;
+    struct Hands { const PoseTrack& me; double t; Pose& out; ~Hands() { me.fingersAt(t, out); } } hands{*this, t, out};  // se salga por donde se salga
     const Sample& last = samples_.back();
     if (t >= last.t) {
         out = last.p;
