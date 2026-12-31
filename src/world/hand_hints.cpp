@@ -10,7 +10,7 @@ namespace f3 {
 const HandHintInfo& handHint(HandHint h) {
     static const HandHintInfo k[int(HandHint::kCount)] = {
         {"Walk", "Tilt left fist", "Close fist and tilt it", "Close your left fist and tilt it where you want to go. Tilt it further to run. Straighten it to stop.", 0},
-        {"Turn", "Tilt right hand", "Close hand and tilt it", "Tilt your right hand to the left or right, with the fist closed or holding a weapon.", 1},
+        {"Turn", "Tilt right palm", "Palm down, tilt it", "Open your right hand flat with the palm down, and tilt it to the left or right.", 1},
         {"Use, Talk, Open", "Right pinch", "Pinch once", "Pinch once with your right hand, or tap your closed right fist with the thumb.", 1},
         {"Grab", "Close hand", "Close your hand on it", "Close your hand on small objects to pick them up, or on the weapons you carry on your body.", 1},
         {"Draw Weapon", "Right thumb up", "Index out, thumb up", "Right hand like a pistol: index finger straight and the other three closed. Raise your thumb.", 1},
@@ -19,14 +19,15 @@ const HandHintInfo& handHint(HandHint h) {
         {"Reload", "Left thumb tap", "Tap fist with your thumb", "Close your left fist and tap your index finger with the thumb.", 0},
         {"V.A.T.S.", "Bend left index", "Index out, then bend it", "Close your left hand with the index finger straight, then bend that finger.", 0},
         {"Punch", "Closed fists", "Close your fist and hit", "With no weapon out, close your fists and hit.", 1},
-        {"Crouch", "Left hand down", "Palm down, lower hand", "Open your left hand flat with the palm down, and lower it.", 0},
-        {"Stand Up, Jump", "Left hand up", "Palm up, raise hand", "Open your left hand flat with the palm up, and raise it. Crouched, you stand up. Standing, you jump.", 0},
+        {"Crouch", "Right palm down", "Palm down, lower hand", "Right hand open, palm down: lower it as far as you want to crouch. Close it to stay at that height.", 1},
+        {"Stand Up, Jump", "Right palm up", "Palm down, raise hand", "Right hand open, palm down: raise it to stand up. Standing, raise it quickly to jump.", 1},
         {"Pip-Boy", "See left wrist", "Look at your wrist", "Look at your left wrist like a watch, or touch it with your right index finger. Lower your arm to close it.", 0},
         {"Pip-Boy Light", "Hold left wrist", "Hold a finger on it", "Hold your right index finger on the Pip-Boy.", 0},
         {"Pause", "Left palm pinch", "Palm to face and pinch", "Turn your left palm towards your face and pinch.", 0},
         {"Menus", "Right laser", "Point and pinch", "Point with your right hand and pinch to choose. Pinch and drag to scroll. Up close, just touch it.", 1},
         {"Back", "Left pinch", "Pinch to go back", "In a menu, pinch once with your left hand to go back.", 0},
         {"Fly", "Right hand flat", "Palm down, raise hand", "With Fly on, open your right hand, palm down. Raise it to go up, lower it to go down; further is faster.", 1},
+        {"Two Hands", "Hold the barrel", "Close hand on barrel", "Close your left hand on the barrel of a long weapon to aim better. You do not walk until you let go.", 0},
     };
     return k[std::clamp(int(h), 0, int(HandHint::kCount) - 1)];
 }
@@ -44,7 +45,7 @@ void HandHints::did(HandHint h, float amount) {
 // Las que son de lo que está pasando no esperan turno
 bool HandHints::urgent(HandHint h) const {
     return h == HandHint::kPick || h == HandHint::kBack || h == HandHint::kDraw || h == HandHint::kFire || h == HandHint::kPunch || h == HandHint::kReload ||
-           h == HandHint::kVats || h == HandHint::kStand;
+           h == HandHint::kVats;
 }
 
 HandHint HandHints::want(int hand, const HandHintsInput& in) const {
@@ -60,12 +61,13 @@ HandHint HandHints::want(int hand, const HandHintsInput& in) const {
     if (hand) {
         if (in.combat) return pick({in.armed ? HandHint::kFire : in.weapon ? HandHint::kDraw : HandHint::kPunch});
         if (in.canFly && !knows(HandHint::kFly) && rest_[int(HandHint::kFly)] <= 0) return HandHint::kFly;
-        return calm ? pick({HandHint::kTurn, in.armed ? HandHint::kHolster : in.weapon ? HandHint::kDraw : no}) : no;
+        if (in.crouched) return low_ > 3 ? pick({HandHint::kStand}) : no;
+        return calm ? pick({HandHint::kTurn, HandHint::kCrouch, in.armed ? HandHint::kHolster : in.weapon ? HandHint::kDraw : no}) : no;
     }
     if (in.dry && in.armed && !knows(HandHint::kReload)) return pick({HandHint::kReload});
     if (in.combat) return pick({in.armed ? HandHint::kVats : no});
-    if (in.crouched) return low_ > 3 ? pick({HandHint::kStand}) : no;
-    return calm || !knows(HandHint::kWalk) ? pick({HandHint::kWalk, HandHint::kPip, HandHint::kCrouch, HandHint::kPause}) : no;
+    if (in.support) return no;
+    return calm || !knows(HandHint::kWalk) ? pick({HandHint::kWalk, in.longGun ? HandHint::kHold : no, HandHint::kPip, HandHint::kPause}) : no;
 }
 
 bool HandHints::update(const HandHintsInput& in) {
@@ -84,8 +86,9 @@ bool HandHints::update(const HandHintsInput& in) {
             if (o.fire && !was_.fire && in.armed) did(HandHint::kFire, 0.5f);
             if (o.reload && !was_.reload && in.armed) did(HandHint::kReload);
             if (o.vats && !was_.vats) did(HandHint::kVats);
-            if (o.crouch && !was_.crouch) did(HandHint::kCrouch);
-            if (o.jump && !was_.jump) did(HandHint::kStand);
+            if (o.squat >= 0 && in.crouched && !wasLow_) did(HandHint::kCrouch);
+            if ((o.jump && !was_.jump) || (o.squat >= 0 && !in.crouched && wasLow_)) did(HandHint::kStand);
+            if (in.support) did(HandHint::kHold, dt);
             if (o.lift != 0) did(HandHint::kFly, dt);
             if (o.pause && !was_.pause) did(HandHint::kPause);
             if (o.grab[1] && !in.armed && in.combat) did(HandHint::kPunch, dt / 2);
@@ -96,14 +99,15 @@ bool HandHints::update(const HandHintsInput& in) {
         if (in.pip && !wasPip_) did(HandHint::kPip);
         was_ = o;
     }
-    wasPip_ = in.pip;
+    wasPip_ = in.pip, wasLow_ = in.crouched;
     for (int h = 0; h < 2; ++h) {
         Side& s = side_[h];
         const HandHint next = in.on && in.valid[h] ? want(h, in) : HandHint::kCount;
         s.wait -= dt;
         if (s.at != HandHint::kCount) {
             s.time += dt;
-            if (next != s.at) s.out = true;
+            // Otra que puede esperar no quita la que ya se está leyendo
+            if (next != s.at && (next == HandHint::kCount || urgent(next) || (urgent(s.at) && (s.at != HandHint::kDraw || in.armed)) || knows(s.at) || (s.at == HandHint::kHold && !in.longGun))) s.out = true;
             if (s.time > kShown && !s.out) {
                 s.out = true, rest_[int(s.at)] = kRest;
                 if (++seen_[int(s.at)] >= kSeen) known |= 1 << int(s.at);
@@ -175,7 +179,11 @@ Drawing drawing(HandHint h) {
     Drawing d;
     switch (h) {
     case HandHint::kWalk: fist(d, 50, 50, 0.62f), arrow(d, 50, 8, 0, -1), arrow(d, 50, 94, 0, 1), arrow(d, 8, 50, -1, 0), arrow(d, 92, 50, 1, 0); break;
-    case HandHint::kTurn: fist(d, 50, 48, 0.8f), arrow(d, 6, 48, -1, 0), arrow(d, 94, 48, 1, 0); break;
+    case HandHint::kTurn:  // la mano plana, vista de frente, y hacia dónde se ladea
+        d.push_back({40, 60, 50, 76, 5.6f}), d.push_back({36, 50, 64, 50, 10});
+        arrow(d, 13, 30, 0, -1, 9), d.push_back({13, 32, 13, 68, 3.6f}), arrow(d, 87, 70, 0, 1, 9), d.push_back({87, 32, 87, 68, 3.6f});
+        break;
+    case HandHint::kHold: fist(d, 50, 56, 0.8f), d.push_back({4, 30, 96, 30, 5}), d.push_back({30, 34, 30, 44, 6}), d.push_back({44, 32, 44, 44, 6}), d.push_back({58, 32, 58, 44, 6}), d.push_back({70, 34, 70, 44, 6}); break;
     case HandHint::kGrab: fist(d, 50, 48, 1); break;
     case HandHint::kPunch: fist(d, 50, 56, 0.85f); for (int i = -1; i <= 1; ++i) d.push_back({50 + 24.0f * float(i), 18 + 4.0f * float(i * i), 50 + 30.0f * float(i), 6 + 5.0f * float(i * i), 3.4f}); break;
     case HandHint::kDraw: side(d, Finger::kStraight, 1), arrow(d, 60, 6, 0, -1); d.push_back({60, 8, 60, 24, 3.4f}); break;
@@ -186,9 +194,9 @@ Drawing drawing(HandHint h) {
     case HandHint::kCrouch:
     case HandHint::kStand: {
         const bool down = h == HandHint::kCrouch;
-        const float y = down ? 26.0f : 74.0f, s = down ? 1.0f : -1.0f;
-        d.push_back({6, y + 2 * s, 24, y, 9}), d.push_back({28, y, 48, y, 10}), d.push_back({52, y - 2 * s, 92, y, 6});
-        d.push_back({38, y + 8 * s, 58, y + 13 * s, 5.4f});
+        const float y = down ? 26.0f : 70.0f, s = down ? 1.0f : -1.0f;  // la palma, abajo en las dos
+        d.push_back({6, y + 2, 24, y, 9}), d.push_back({28, y, 48, y, 10}), d.push_back({52, y - 2, 92, y, 6});
+        d.push_back({38, y + 8, 58, y + 13, 5.4f});
         arrow(d, 50, down ? 92.0f : 8.0f, 0, s, 12), d.push_back({50, down ? 58.0f : 42.0f, 50, down ? 90.0f : 10.0f, 3.8f});
         break;
     }

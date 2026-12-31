@@ -31,6 +31,7 @@ struct VrHandsInput {
     // tocar el modelo de la empuñadura hacia delante (0: dentro)
     bool hasFore = false;
     float fore[3] = {0, 0, 0}, gap = 1e9f;
+    float closer = 1;             // cuánto de lo normal hay que acercarse para agarrarla (sin mandos, menos aire)
     bool draw = false, stow = false;  // el gesto de sacar o guardar el arma, sin ir a la funda
     bool holsters = true, chest = true, twoHands = true;  // las opciones
     // De quién lleva qué

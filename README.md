@@ -46,7 +46,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 ## Estado de la versión 3.0
 
 - Jugar sin mandos: al soltarlos, el juego sigue tus manos dedo a dedo y los botones pasan a ser gestos (ver [Sin mandos](#sin-mandos)). Al coger un mando todo vuelve a ser como antes.
-- Se anda inclinando el puño izquierdo cerrado, como una palanca, y se gira inclinando la mano derecha a los lados, también con el arma.
+- Se anda inclinando el puño izquierdo cerrado, como una palanca, y se gira ladeando la mano derecha abierta, con la palma hacia abajo.
 - El arma se saca y se guarda con el pulgar: con el índice estirado y los otros tres dedos cerrados, arriba la saca y abajo la guarda. Ese índice es el gatillo.
 - Los menús se manejan con un láser que sale de la mano derecha: señalar elige y pellizcar acepta. De cerca, se tocan con el índice.
 - El Pip-Boy se abre al mirarse la muñeca izquierda, como un reloj.
@@ -234,14 +234,15 @@ La misma lista, en el juego: `Settings > Hands`.
 | Acción | Gesto |
 |---|---|
 | Andar | Cerrar el puño izquierdo e inclinarlo hacia donde se quiera ir (más, correr). Se para al enderezarlo o abrirlo |
-| Girar | Inclinar la mano derecha a los lados, con el puño cerrado o con el arma |
-| Agacharse | La mano izquierda abierta y plana, con la palma hacia abajo: bajarla |
-| Levantarse / saltar | Igual, con la palma hacia arriba: subirla. Agachado, levanta; de pie, salta |
-| Andar y girar, de otra forma | Pellizcar y arrastrar, como un stick: con la izquierda se anda y con la derecha se gira |
+| Girar | La mano derecha abierta y plana, con la palma hacia abajo: ladearla a la izquierda o a la derecha |
+| Agacharse | Con la misma mano, bajarla: se agacha tanto como se baje. Al cerrarla se queda a esa altura |
+| Levantarse / saltar | Con la misma mano, subirla. De pie, subirla de golpe salta |
+| Andar, de otra forma | Pellizcar con la izquierda y arrastrar, como un stick |
 | Usar, hablar, abrir | Un pellizco corto con la derecha, o un toque del pulgar con el puño cerrado |
 | Sacar el arma | Mano de pistola: tres dedos cerrados, el índice estirado y el pulgar hacia arriba |
 | Disparar | Doblar ese índice |
-| Guardar el arma | Con el índice estirado, bajar el pulgar |
+| Guardar el arma | Con el índice estirado, bajar el pulgar. Tarda un segundo en poder salir otra vez |
+| Sujetar el arma con las dos manos | Con un arma larga, cerrar la mano izquierda sobre el cañón o el guardamanos. Mientras la sujeta, ese puño no anda ni abre V.A.T.S. |
 | V.A.T.S. | Con la mano izquierda cerrada y el índice estirado, doblarlo |
 | Recargar | Un toque del pulgar izquierdo con el puño cerrado |
 | Coger cosas, armas del cuerpo | Cerrar la mano |

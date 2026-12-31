@@ -14,7 +14,9 @@ struct HandInputFrame {
     XrTime time = 0;
     float dt = 0;
     float head[3] = {0, 0, 0}, headYaw = 0, look[3] = {0, 0, -1};
-    bool menu = false, pointer = false, pip = false, pipWrist = false, vats = false, map = false, still = false, armed = false, crouched = false, busy[2] = {false, false};
+    bool menu = false, pointer = false, pip = false, pipWrist = false, vats = false, map = false, still = false, armed = false, busy[2] = {false, false};
+    bool near = false, seated = false, support = false;  // la derecha tiene algo que coger al lado; en una silla; la izquierda sujeta el arma
+    float squat = 0;
     bool canFly = false, flying = false;
     bool focused = true;  // el juego es lo que tiene delante (no el menú de las gafas)
 };

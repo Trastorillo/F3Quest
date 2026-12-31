@@ -298,6 +298,14 @@ void twoHands() {
     s.set(0, side), s.in.hand[0].grip = true, s.step();
     check(!s.h.twoHanded(), "lejos del cañón no la agarra");
     s.in.hand[0].grip = false, s.step();
+    const float by[3] = {102, 5, 95};  // a 8 unidades: con el mando basta, sin mandos es cerrar la mano al aire
+    s.set(0, by), s.in.closer = 0.7f, s.in.hand[0].grip = true, s.step();
+    check(!s.h.twoHanded(), "sin mandos hay que tocarla");
+    s.in.hand[0].grip = false, s.step();
+    const float on[3] = {105, 5, 95};
+    s.set(0, on), s.in.hand[0].grip = true, s.step();
+    check(s.h.twoHanded(), "y tocándola, la agarra");
+    s.in.closer = 1, s.in.hand[0].grip = false, s.step(), s.set(0, side);
     s.in.hasFore = true, std::memcpy(s.in.fore, side, sizeof(side)), s.in.hand[0].grip = true, s.step();
     check(s.h.twoHanded(), "salvo que el juego la coja por ahí");
     s.in.hand[0].grip = false, s.step();

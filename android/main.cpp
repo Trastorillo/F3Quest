@@ -532,6 +532,9 @@ struct App {
     // empuja a fondo un rato: rozarlo levantaba sin querer en mitad del examen
     bool standArmed = false;
     float standHold = 0;
+    float squat = 0;        // lo agachado que va: 0 de pie, 1 del todo (con los mandos, una cosa u otra)
+    bool grabNear = false;  // junto a la mano derecha hay algo que coger
+    float grabNearWait = 0;
     float crouchView = 0;   // unidades del juego que se baja la vista ahora
     float poseDrop = 0;     // de ellas, por estar agachado o sentado en un mueble (suavizado); el resto es la talla
     float viewScale = 1;    // talla del personaje (niño, bebé), suavizada
@@ -2347,6 +2350,8 @@ void updateHandHints(App& app, const float elbow[2][3], const float wrist[2][3],
         in.menu = menuInFront(app), in.pip = pipboyCapturesInput(app.pip);
         in.armed = app.weaponShown, in.crouched = app.clicks.crouched;
         in.weapon = app.character && app.character->playerWeapon() != 0;
+        in.support = app.hands.twoHanded();
+        if (const f3::WeaponStats* s = in.armed && app.options.twoHands && in.weapon ? app.character->weaponStats(app.character->playerWeapon()) : nullptr) in.longGun = f3::weaponIsLong(s->anim);
         in.combat = c->isInCombat(f3::CharacterSystem::kPlayerRef) || c->isCombatTarget(f3::CharacterSystem::kPlayerRef);
         in.canFly = app.jetpack || app.options.rescueFlight;
         in.dry = in.armed && c->clip() == 0 && c->reserve() > 0;
@@ -2697,9 +2702,11 @@ void readClicks(App& app, float dt) {
         return XR_SUCCEEDED(HandInput::get().boolean(app.session, &gi, &st)) && st.isActive && st.currentState;
     };
     const bool menu = menuInFront(app);
+    const bool crouchWas = app.clicks.crouched;
     const f3::StickClicks::Events e = app.clicks.update(down(app.crouchAction), down(app.runAction),
                                                         !menu && !app.game.movementLocked() && !app.toddler,
                                                         !menu && app.exterior.active(), dt);
+    if (app.clicks.crouched != crouchWas) app.squat = app.clicks.crouched ? 1.0f : 0.0f;
     if (e.run) {
         haptic(app, 0.4f, 50);
         LOGI("correr: %s", app.clicks.run ? "sí" : "no");
@@ -2851,11 +2858,17 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.pipWrist = f.pip && !app.pip.floatingSet;
         f.map = pip && (app.pip.character->menus().mapShown() || app.pip.character->menus().questsShown());
         f.still = app.game.movementLocked();
-        f.armed = app.weaponShown, f.crouched = app.clicks.crouched;
+        f.armed = app.weaponShown, f.squat = app.squat;
+        f.near = app.grabNear, f.seated = app.sittingDown, f.support = app.hands.twoHanded();
         f.canFly = app.jetpack || app.options.rescueFlight, f.flying = app.fly.flying;
         for (int h = 0; h < 2; ++h) f.busy[h] = app.loose.held(h ? 0 : 1) != 0 || app.hands.stimHand() == h || (app.systemsUp && app.combat.combat()->grabbingBody() && app.dragHand == h);
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
-        if (HandInput::get().update(app.session, f)) haptic(app, 0.3f, 60);
+        if (HandInput::get().update(app.session, f)) {
+            haptic(app, 0.3f, 60);
+            if (!HandInput::get().on()) app.squat = app.clicks.crouched ? 1.0f : 0.0f;
+        }
+        // Con la palma se queda a cualquier altura; para el juego va agachado desde la mitad
+        if (const float s = HandInput::get().out().squat; s >= 0) app.squat = s, app.clicks.crouched = s > (app.clicks.crouched ? 0.4f : 0.5f);
         if (f.pip && HandInput::get().out().closePip) app.pip.character->closeMenu();
     }
     readJump(app);
@@ -2980,8 +2993,8 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         const f3::PlayerBody* b = app.bodyUp ? app.body.get() : nullptr;
         float drop = 0;
         if (app.sittingDown) drop = b && b->seat ? b->eyeHeight - b->seatEye[2] : 40.0f;
-        else if (app.clicks.crouched) drop = b && b->crouchDrop > 1 ? b->crouchDrop : 50.0f;
-        app.poseDrop += (drop - app.poseDrop) * smooth;
+        else drop = app.squat * (b && b->crouchDrop > 1 ? b->crouchDrop : 50.0f);
+        app.poseDrop += (drop - app.poseDrop) * (HandInput::get().out().squat >= 0 ? std::min(1.0f, dt * 14.0f) : smooth);  // con la palma, detrás de la mano
         // Niño o bebé: los ojos a esa proporción de la altura que tendrían de adulto, siguiendo a la cabeza sin retraso
         const float eyeUnits = headPos.y * kUnitsPerMeter + app.heightOffset;
         app.crouchView = app.poseDrop * app.viewScale + eyeUnits * (1.0f - app.viewScale);
@@ -4621,7 +4634,8 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
             in.gap = f3::weaponGap(*app.body, app.weaponWorld, in.hand[0].pos);
         }
     }
-    in.holsters = app.options.holsters, in.chest = app.options.chestStimpak, in.twoHands = app.options.twoHands && !HandInput::get().on();  // sin mandos se dispara solo con la derecha
+    in.holsters = app.options.holsters, in.chest = app.options.chestStimpak, in.twoHands = app.options.twoHands;
+    if (HandInput::get().on()) in.closer = 0.7f;  // sin mandos, tocándola: el puño cerrado al aire es para andar
     in.has = [&c](uint32_t id) { return c.itemCount(f3::CharacterSystem::kPlayerRef, id) > 0; };
     in.isLong = isLong;
     in.stimpak = [&]() -> uint32_t {
@@ -4839,6 +4853,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         // Antes que nada, lo que lleva en el cuerpo
         const f3::VrHandsOutput did = updateHands(app, dt, grip, leftGrip, !menus && !app.pip.open && !app.pip.grabbing && !app.loading.active() && free && (gw->activationEnabled() || gw->visiting()));
         if (did.taken[1]) gripDown = gripEdge = false;
+        if (!HandInput::get().out().palm) app.grabNear = false, app.grabNearWait = 0;
+        else if ((app.grabNearWait -= dt) <= 0) app.grabNearWait = 0.1f, app.grabNear = free && gw->activationEnabled() && app.loose.nearest(gw->grabCandidates(), hand) != 0;
         if (did.taken[0]) leftDown = leftEdge = false;
         for (int side = 0; side < 2; ++side) {
             if (!(side ? leftEdge : gripEdge)) continue;

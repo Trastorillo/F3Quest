@@ -157,7 +157,8 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
     std::memcpy(in.look, f.look, sizeof in.look);
     in.headYaw = f.headYaw;
     right_ = in.hand[1], std::memcpy(head_, f.head, sizeof head_), yaw_ = f.headYaw;
-    in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed, in.crouched = f.crouched;
+    in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed;
+    in.squat = f.squat, in.near = f.near, in.seated = f.seated, in.support = f.support;
     in.canFly = f.canFly, in.flying = f.flying;
     in.busy[0] = f.busy[0], in.busy[1] = f.busy[1];
     in.menuPressed = menuPressed && !menuWas_;
@@ -169,14 +170,14 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
     const f3::HandGesturesOutput was_ = out_;
     if (f.focused) out_ = gestures_.update(in);
     else gestures_.reset(), out_ = {};
-    if (out_.crouch && !was_.crouch) LOGI("manos: %s", f.crouched ? "se levanta" : "se agacha");
+    if (out_.squat < 0 && was_.squat >= 0) LOGI("manos: agachado al %.0f %%", f.squat * 100);
     if (out_.jump && !was_.jump) LOGI("manos: salta");
     if ((logTime_ += f.dt) > 30) {
         logTime_ = 0;
         auto& s = gestures_.stats;
         const auto deg = [](float r) { return r * 57.29578f; };
-        LOGI("manos: puños %d y %d; izquierdo, grados: adelante %.0f, atrás %.0f, izquierda %.0f, derecha %.0f; derecha a los lados %.0f y %.0f; mano plana %d (palma abajo %.1f s y %.0f cm, arriba %.1f s y %.0f cm); toques %d y %d",
-             s.fists[0], s.fists[1], deg(s.tilt[0]), deg(s.tilt[1]), deg(s.tilt[2]), deg(s.tilt[3]), deg(s.roll[0]), deg(s.roll[1]), s.waves, s.flat[0], s.reach[0] * 100, s.flat[1], s.reach[1] * 100, s.taps[0], s.taps[1]);
+        LOGI("manos: puño %d veces, grados: adelante %.0f, atrás %.0f, izquierda %.0f, derecha %.0f; palma derecha %.1f s, a los lados %.0f y %.0f, hasta el %.0f %% agachado y %d saltos; toques %d y %d",
+             s.fists, deg(s.tilt[0]), deg(s.tilt[1]), deg(s.tilt[2]), deg(s.tilt[3]), s.palm, deg(s.roll[0]), deg(s.roll[1]), s.squat * 100, s.jumps, s.taps[0], s.taps[1]);
         s = {};
     }
     return on_ != was;
@@ -220,7 +221,7 @@ XrResult HandInput::boolean(XrSession s, const XrActionStateGetInfo* gi, XrActio
     const Actions& a = actions;
     const XrAction x = gi->action;
     const bool down = x == a.use || x == a.accept ? out_.use : x == a.jump ? out_.jump : x == a.back ? out_.back : x == a.fire ? out_.fire
-                    : x == a.vats ? out_.vats : x == a.crouch ? out_.crouch : x == a.grab ? out_.grab[1] : x == a.more ? out_.more
+                    : x == a.vats ? out_.vats : x == a.grab ? out_.grab[1] : x == a.more ? out_.more
                     : x == a.pause ? out_.pause : x == a.prev ? out_.prevTab : x == a.next ? out_.nextTab
                     : x == a.tab ? out_.reload && !menu_ : false;
     st->isActive = XR_TRUE;

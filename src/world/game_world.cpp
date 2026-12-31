@@ -1508,7 +1508,7 @@ std::string GameWorld::expandText(const std::string& s) const {
     // botón. Los de los mandos Touch (README, Controles)
     struct Control { const char* name; const char* phrase; const char* button; const char* gesture; const char* hand; };
     static const Control kControls[] = {
-        {"sUActnJump", "push B", "B", "raise your flat left hand, palm up", "flat left hand up"},
+        {"sUActnJump", "push B", "B", "raise your flat right hand quickly, palm down", "flat right hand up"},
         {"sUActnMenumode", "push Y", "Y", "look at your left wrist", "left wrist"},
         {"sUActnRun", "push in the right stick", "right stick click", "tilt your closed left fist further", "left fist"},
         {"sUActnForward", "push the left stick", "the left stick", "close your left fist and tilt it", "your left fist"},
@@ -1520,7 +1520,7 @@ std::string GameWorld::expandText(const std::string& s) const {
         {"sUActnUse", "pull the right trigger", "the right trigger", "bend your right index finger", "your right index finger"},
         {"sUActnBlock", "point the right controller", "the right controller", "raise your right hand", "your right hand"},
         {"sUActnVats", "pull the left trigger", "the left trigger", "close your left hand with the index finger straight and bend it", "your left index finger"},
-        {"sUActnCrouch", "push in the left stick", "left stick click", "lower your flat left hand, palm down", "flat left hand down"},
+        {"sUActnCrouch", "push in the left stick", "left stick click", "lower your flat right hand, palm down", "flat right hand down"},
         {"sUActnGrab", "squeeze the right grip", "the right grip", "close your right hand", "your right hand"},
     };
     for (const Control& c : kControls)

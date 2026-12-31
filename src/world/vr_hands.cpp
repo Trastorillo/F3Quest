@@ -174,8 +174,9 @@ VrHandsOutput VrHands::update(const VrHandsInput& in) {
     }
     if (press[0] && in.twoHands && in.weapon && in.weaponLong && in.hand[1].valid && !in.hand[0].busy && stimHand_ != 0) {
         float at;
-        const bool near = toSegment(in.hand[0].pos, in.grip, in.tip, at) < kBarrelReach * in.scale || in.gap < kSkinReach * in.scale ||
-                          (in.hasFore && dist(in.hand[0].pos, in.fore) < kBarrelReach * in.scale);
+        const float reach = in.closer * in.scale;
+        const bool near = toSegment(in.hand[0].pos, in.grip, in.tip, at) < kBarrelReach * reach || in.gap < kSkinReach * reach ||
+                          (in.hasFore && dist(in.hand[0].pos, in.fore) < kBarrelReach * reach);
         if (near && dist(in.hand[0].pos, in.hand[1].pos) > 9 * in.scale) {
             two_ = twoFresh_ = true;
             press[0] = false, taken_[0] = true, out.buzz[0] = 0.3f;

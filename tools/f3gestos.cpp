@@ -26,9 +26,10 @@ struct Sim {
     Sim() { in.dt = 1 / 72.0f, in.on = in.valid[0] = in.valid[1] = in.weapon = true; }
     void run(float s) {
         for (int i = 0, n = int(s * 72); i < n; ++i) {
-            const HandHint was[2] = {h.hint(0), h.hint(1)};
+            const float was[2] = {h.alpha(0), h.alpha(1)};
             h.update(in);
-            for (int k = 0; k < 2; ++k) shown[int(h.hint(k))] += h.hint(k) != was[k];
+            // Las que se quitan nada más salir, porque ya hay otra, no llegan a verse
+            for (int k = 0; k < 2; ++k) shown[int(h.hint(k))] += h.alpha(k) > 0.3f && was[k] <= 0.3f;
             both += !in.menu && h.alpha(0) > 0.3f && h.alpha(1) > 0.3f;
         }
     }
@@ -82,7 +83,8 @@ int gestosCommand(int argc, char** argv) {
       s.in.out.draw = true; s.run(1 / 71.0f); s.in.out.draw = false, s.in.armed = true; s.run(3); check(s.see(1, HandHint::kFire) || s.see(0, HandHint::kVats), "con ella en la mano: disparar o V.A.T.S."); check(!s.both, "de una en una"); }
     { Sim s; s.knowAll({HandHint::kPunch}); s.in.weapon = false, s.in.combat = true; s.run(2); check(s.see(1, HandHint::kPunch), "sin armas: a puñetazos"); }
     { Sim s; s.knowAll({HandHint::kReload}); s.in.armed = s.in.combat = true; s.run(3); check(s.h.hint(0) == kNo, "con balas, nada de recargar"); s.in.dry = true; s.run(1.5f); check(s.see(0, HandHint::kReload), "cargador vacío: cómo recargar"); s.in.dry = false; s.run(0.5f); check(s.h.hint(0) == kNo, "y al llenarlo se quita"); }
-    { Sim s; s.knowAll({HandHint::kStand}); s.in.crouched = true; s.run(2); check(s.h.hint(0) == kNo, "recién agachado, nada"); s.run(4); check(s.see(0, HandHint::kStand), "agachado un rato: cómo levantarse"); }
+    { Sim s; s.knowAll({HandHint::kStand}); s.in.crouched = true; s.run(2); check(s.h.hint(1) == kNo, "recién agachado, nada"); s.run(4); check(s.see(1, HandHint::kStand), "agachado un rato: cómo levantarse"); }
+    { Sim s; s.knowAll({HandHint::kHold}); s.in.armed = true; s.run(9); check(s.h.hint(0) == kNo, "con una pistola, nada de las dos manos"); s.in.longGun = true; s.run(1); check(s.see(0, HandHint::kHold), "con un rifle, cómo sujetarlo"); s.in.support = true; s.run(2.5f); check(s.h.hint(0) == kNo && s.h.knows(HandHint::kHold), "y al hacerlo se aprende"); }
     { Sim s; s.in.menu = true; s.run(3); check(s.see(0, HandHint::kBack) && s.see(1, HandHint::kPick), "en un menú, cada mano la suya"); }
     { Sim s; s.in.on = false; s.run(30); check(s.h.hint(0) == kNo && s.h.hint(1) == kNo, "con los mandos no sale ninguna"); s.in.on = true, s.in.valid[0] = false; s.run(3); check(s.h.hint(0) == kNo, "ni junto a una mano que no se ve"); }
     { Sim s; s.knowAll({}); for (int i = 0; i < 6; ++i) s.in.combat = i & 1, s.in.armed = i & 2, s.in.crouched = i & 4, s.run(20); int all = 0; for (int i = 0; i < int(HandHint::kCount); ++i) all += s.shown[i]; check(!all, "sabiéndolas todas no molestan"); }

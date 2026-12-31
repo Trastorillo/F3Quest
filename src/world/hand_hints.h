@@ -11,7 +11,7 @@
 
 namespace f3 {
 
-enum class HandHint { kWalk, kTurn, kUse, kGrab, kDraw, kFire, kHolster, kReload, kVats, kPunch, kCrouch, kStand, kPip, kLight, kPause, kPick, kBack, kFly, kCount };
+enum class HandHint { kWalk, kTurn, kUse, kGrab, kDraw, kFire, kHolster, kReload, kVats, kPunch, kCrouch, kStand, kPip, kLight, kPause, kPick, kBack, kFly, kHold, kCount };
 struct HandHintInfo {
     const char* name;   // en los ajustes y en la pista
     const char* brief;  // en los ajustes: cabe en el sitio de los valores
@@ -26,6 +26,7 @@ struct HandHintsInput {
     bool on = false;       // jugando con las manos y sin nada que lo tape
     bool menu = false, pip = false, armed = false, crouched = false, combat = false;
     bool weapon = false;   // lleva un arma equipada, en la mano o guardada
+    bool longGun = false, support = false;  // el arma que lleva es de dos manos; y la sujeta con las dos
     bool canFly = false;   // con el modo de volar puesto
     bool dry = false;      // el cargador vacío y con qué llenarlo
     bool valid[2] = {false, false};
@@ -51,7 +52,7 @@ private:
     float done_[int(HandHint::kCount)] = {}, rest_[int(HandHint::kCount)] = {}, calm_ = 0, low_ = 0;
     int seen_[int(HandHint::kCount)] = {};
     HandGesturesOutput was_;
-    bool wasPip_ = false;
+    bool wasPip_ = false, wasLow_ = false;
 };
 
 // El dibujo de la mano: tapa (0 a 1) de cada punto de un cuadrado de size x size
