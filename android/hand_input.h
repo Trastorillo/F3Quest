@@ -5,6 +5,7 @@
 #include <openxr/openxr.h>
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "world/free_hands.h"
@@ -17,7 +18,8 @@ struct HandInputFrame {
     bool menu = false, pointer = false, pip = false, pipWrist = false, vats = false, map = false, still = false, armed = false, busy[2] = {false, false};
     bool near = false, seated = false, support = false;  // la derecha tiene algo que coger al lado; en una silla; la izquierda sujeta el arma
     float squat = 0;
-    bool canFly = false, flying = false;
+    bool mayFly = false, flying = false;
+    f3::HandRest rest;    // la postura de descanso, de los ajustes
     bool focused = true;  // el juego es lo que tiene delante (no el menú de las gafas)
 };
 
@@ -41,6 +43,12 @@ public:
     bool shut(int h) const { return on_ && have_[h] && out_.grab[h]; }
     bool running() const { return on_ && out_.run; }
     const f3::HandGesturesOutput& out() const { return out_; }
+    // Medir la postura de descanso (Settings > Hands). Mientras, las manos no aprietan nada
+    void calibrate() { calibration_.start(); if (!on_) calibration_.fail(); }
+    void cancelCalibration() { calibration_.cancel(); }
+    bool calibrating() const { return calibration_.busy(); }
+    int calibrationStep() const { return calibration_.step(); }
+    bool takeRest(f3::HandRest& r) { if (measured_) r = rest_; return std::exchange(measured_, false); }
     // Hacia dónde señala la derecha (en el espacio de HandInputFrame): el rayo del sistema o, sin él, del hombro al nudillo
     bool ray(float from[3], float dir[3]) const;
     // Su yema y hacia dónde va el índice, para tocar de cerca
@@ -76,6 +84,9 @@ private:
     f3::HandShape shape_[2];
     f3::HandGestures gestures_;
     f3::HandGesturesOutput out_;
+    f3::HandCalibration calibration_;
+    f3::HandRest rest_;
+    bool measured_ = false;
     bool menu_ = false;
     f3::TrackedHand right_;
     float from_[3] = {0, 0, 0}, dir_[3] = {0, 0, -1}, head_[3] = {0, 0, 0}, yaw_ = 0;

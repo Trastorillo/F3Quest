@@ -26,7 +26,7 @@ const HandHintInfo& handHint(HandHint h) {
         {"Pause", "Left palm pinch", "Palm to face and pinch", "Turn your left palm towards your face and pinch.", 0},
         {"Menus", "Right laser", "Point and pinch", "Point with your right hand and pinch to choose. Pinch and drag to scroll. Up close, just touch it.", 1},
         {"Back", "Left pinch", "Pinch to go back", "In a menu, pinch once with your left hand to go back.", 0},
-        {"Fly", "Right hand flat", "Palm down, raise hand", "With Fly on, close your left fist and raise your right palm to take off. Then raise or lower that palm.", 1},
+        {"Fly", "Raise both palms", "Palms up, raise hands", "With Fly on, turn both palms up and raise your hands to take off. Then raise or lower your right palm.", 1},
         {"Two Hands", "Hold the barrel", "Close hand on barrel", "Close your left hand on the barrel of a long weapon to aim better. You do not walk until you let go.", 0},
         {"Jump", "Left fist up", "Pull closed fist up", "Close your left fist, as if to walk, and pull it up quickly.", 0},
     };
@@ -68,7 +68,7 @@ HandHint HandHints::want(int hand, const HandHintsInput& in) const {
     if (in.dry && in.armed && !knows(HandHint::kReload)) return pick({HandHint::kReload});
     if (in.combat) return pick({in.armed ? HandHint::kVats : no});
     if (in.support) return no;
-    return calm || !knows(HandHint::kWalk) ? pick({HandHint::kWalk, in.canFly ? no : HandHint::kJump, in.longGun ? HandHint::kHold : no, HandHint::kPip, HandHint::kPause}) : no;
+    return calm || !knows(HandHint::kWalk) ? pick({HandHint::kWalk, HandHint::kJump, in.longGun ? HandHint::kHold : no, HandHint::kPip, HandHint::kPause}) : no;
 }
 
 bool HandHints::update(const HandHintsInput& in) {
@@ -91,6 +91,7 @@ bool HandHints::update(const HandHintsInput& in) {
             if (o.jump && !was_.jump) did(HandHint::kJump);
             if (o.squat >= 0 && !in.crouched && wasLow_) did(HandHint::kStand);
             if (in.support) did(HandHint::kHold, dt);
+            if (o.takeOff) did(HandHint::kFly);
             if (o.lift != 0) did(HandHint::kFly, dt);
             if (o.pause && !was_.pause) did(HandHint::kPause);
             if (o.grab[1] && !in.armed && in.combat) did(HandHint::kPunch, dt / 2);

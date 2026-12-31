@@ -27,6 +27,7 @@ public:
     // saves: (nombre, texto) de las partidas guardadas, la última primero
     // Los del menú Ajustes: se cambian aquí mismo
     void setOptions(f3::GameOptions* o) { options_ = o; }
+    void redrawOptions() { dirty_ = true; }  // ha cambiado un ajuste desde fuera
     bool takeOptionsChanged() { const bool c = optionsChanged_; optionsChanged_ = false; return c; }
     // Solo Ajustes, delante de la partida parada. Al volver atrás del todo, take() da kClosed
     void openSettings();

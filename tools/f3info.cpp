@@ -278,6 +278,17 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 72 * 5; ++i) depth.update(dt, {box});
             check(near < 0.65f && std::fabs(after - near) < 0.01f && depth.distance() > 1.1f, "quieto: si algo se pone delante se acerca, y no va y viene");
         }
+        {
+            GameOptions g, h;
+            const auto value = [](const GameOptions& x) { return optionRows(x, OptionsPage::kHands)[1].value; };
+            check(value(g) == "Default" && changeOption(g, OptionsPage::kHands, 1, 1) && value(g) == "Get Ready" && !changeOption(g, OptionsPage::kHands, 1, 1), "Neutral Pose: elegirla empieza a medir, una vez");
+            g.restStep = 0, g.rest.ahead = 0.3f, g.rest.palm = -0.2f;
+            check(value(g) == "Custom" && g.save(file) && h.load(file) && std::fabs(h.rest.ahead - 0.3f) < 0.001f && std::fabs(h.rest.palm + 0.2f) < 0.001f && value(h) == "Custom", "y se guarda");
+            resetOptions(h, OptionsPage::kHands);
+            check(value(h) == "Default", "restablecer vuelve a la de fábrica");
+            GameOptions same;
+            check(same.save(file) && h.load(file) && value(h) == "Default", "la de fábrica, guardada y leída, sigue siéndolo");
+        }
         int rows = 0;
         for (int p = 0; p < int(OptionsPage::kCount); ++p)
             for (size_t r = 0; r < optionRows(o, OptionsPage(p)).size(); ++r, ++rows) {
@@ -319,6 +330,7 @@ int main(int argc, char** argv) {
                   "Custom recupera los tres ajustes originales");
         }
         check(o.save(file) && back.load(file), "se guarda y se lee");
+        o.restStep = 0;  // medir la postura no se guarda: solo lo medido
         back.snapTurn = o.snapTurn, back.seated = o.seated;  // estos dos los guarda Android
         bool same = true;
         for (int p = 0; p < int(OptionsPage::kCount); ++p) {

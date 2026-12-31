@@ -26,6 +26,39 @@ float dist(const float* a, const float* b) {
     return std::sqrt(dot(d, d));
 }
 
+// Lo que se ladea una mano abierta con la palma hacia abajo, respecto a la horizontal: positivo, el pulgar arriba (la derecha)
+bool palmRoll(const float f[3], const float t[3], float& roll) {
+    float up[3], r[3];
+    for (int i = 0; i < 3; ++i) up[i] = (i == 1) - f[i] * f[1];
+    if (!norm(up)) return false;
+    cross(f, up, r);
+    roll = std::remainder(std::atan2(dot(t, r), dot(t, up)) + 1.5707963f, 6.2831853f);
+    return true;
+}
+
+// Hacia dónde se inclinan los nudillos del puño desde la vertical (adelante y a la derecha de yaw), en radianes
+void fistTilt(const float t[3], float yaw, float& ahead, float& right) {
+    const float flat = std::hypot(t[0], t[2]), much = flat > 1e-4f ? std::atan2(flat, t[1]) / flat : 0;
+    ahead = -(t[0] * std::sin(yaw) + t[2] * std::cos(yaw)) * much, right = (t[0] * std::cos(yaw) - t[2] * std::sin(yaw)) * much;
+}
+
+// Lo mismo, desde una postura de descanso: se gira el conjunto hasta que esa queda vertical
+void tiltFrom(const HandRest& rest, float& ahead, float& right) {
+    const auto dir = [](float a, float r, float v[3]) {  // derecha, arriba y adelante
+        const float angle = std::hypot(a, r), k = angle > 1e-5f ? std::sin(angle) / angle : 1;
+        v[0] = r * k, v[1] = std::cos(angle), v[2] = a * k;
+    };
+    float v[3], u[3];
+    dir(ahead, right, v), dir(rest.ahead, rest.right, u);
+    // El giro más corto que lleva u a (0, 1, 0)
+    const float axis[3] = {-u[2], 0, u[0]}, c = u[1], k = dot(axis, v) / std::max(1 + c, 1e-3f);
+    float x[3], o[3];
+    cross(axis, v, x);
+    for (int i = 0; i < 3; ++i) o[i] = v[i] * c + x[i] + axis[i] * k;
+    const float flat = std::hypot(o[0], o[2]), much = flat > 1e-5f ? std::atan2(flat, o[1]) / flat : 0;
+    ahead = o[2] * much, right = o[0] * much;
+}
+
 // Ejes de la mano, como los mide buildPlayerBody en el esqueleto: de la muñeca a la base del corazón, y del meñique al índice
 bool axes(const TrackedHand& h, float f[3], float t[3], float n[3]) {
     sub(h.pos[kMiddle1], h.pos[kWrist], f);
@@ -215,14 +248,15 @@ void HandGestures::lean(const HandGesturesInput& in, const HandShape& s, float s
         const float l = std::hypot(q[1], q[3]);
         const float ty = l > 1e-4f ? q[1] / l : 0, tw = l > 1e-4f ? q[3] / l : 1, yaw = L.yaw + 2 * std::atan2(ty, tw);
         // La palanca son los nudillos, del meñique al índice: lo que se apartan de la vertical, y hacia dónde
-        const float flat = std::hypot(t[0], t[2]), angle = std::atan2(flat, t[1]), much = flat > 1e-4f ? angle / flat : 0;
-        const float fwd = -(t[0] * std::sin(yaw) + t[2] * std::cos(yaw)) * much - kFistAhead, side = (t[0] * std::cos(yaw) - t[2] * std::sin(yaw)) * much - kFistRight;
+        float fwd, side;
+        fistTilt(t, yaw, fwd, side);
+        tiltFrom(in.rest, fwd, side);
         if (!L.set) {
             if (std::hypot(fwd, side) > kFistNear) return;
             L.set = true;
         }
         // El tirón hacia arriba salta
-        const float y = in.hand[0].pos[kPalm][1] - in.head[1];
+        const float y = in.hand[0].pos[kWrist][1] - in.head[1];
         if (L.calm < kSettled) {
             L.calm = L.calm > 0 && std::fabs(y - L.was) < kSettle * dt ? L.calm + dt : 1e-6f;
             L.up = y;
@@ -230,7 +264,7 @@ void HandGestures::lean(const HandGesturesInput& in, const HandShape& s, float s
         L.was = y;
         L.up = std::min(y, L.up + (y - L.up) * (1 - std::exp(-dt / kJumpLag)));
         if (jumpWait_ > 0) L.up = y;
-        if (y - L.up > kJump && !in.still && !in.canFly && !in.flying) jump_.hit(), jumpWait_ = 0.7f, L.up = y, ++stats.jumps;
+        if (y - L.up > kJump && !in.still && !in.flying) jump_.hit(), jumpWait_ = 0.7f, L.up = y, ++stats.jumps;
         const float k = 1 - std::exp(-dt / 0.035f);
         L.at[0] += (side - L.at[0]) * k, L.at[1] += (fwd - L.at[1]) * k;
         stats.tilt[0] = std::max(stats.tilt[0], L.at[1]), stats.tilt[1] = std::max(stats.tilt[1], -L.at[1]);
@@ -271,35 +305,29 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
     };
     if (in.menu || in.busy[1] || in.systemGesture[1] || pinch_[1].on) return end();
     bool flat = false;
-    float f[3], t[3], n[3];
+    float f[3], t[3], n[3], d = 0;  // d: lo que se ladea desde el descanso
     if (have) {
         axes(in.hand[1], f, t, n);  // en la derecha n sale por el dorso
         const float open = (s.curl[0] + s.curl[1] + s.curl[2] + s.curl[3]) / 4;
         // Al mover el brazo la muñeca se tuerce: empezado, se le perdona más
-        flat = open < (P.on ? 0.36f : 0.22f) && std::fabs(f[1]) < (P.on ? 0.80f : 0.65f) && n[1] > (P.on ? 0.25f : 0.6f);
+        flat = palmRoll(f, t, d) && open < (P.on ? 0.36f : 0.22f) && std::fabs(f[1]) < (P.on ? 0.80f : 0.65f);
+        d = std::remainder(d - in.rest.palm, 6.2831853f);
+        flat = flat && std::cos(d) * std::sqrt(1 - f[1] * f[1]) > (P.on ? 0.25f : 0.6f);
     }
     if (!flat) {
         if (!P.on || (P.lost += dt) > (have ? 0.12f : 0.3f)) return end();
         if (P.set) o.palm = true, o.lift = P.lift, o.turn[0] = have ? 0 : P.turn;  // un parpadeo de las cámaras no corta
         return;
     }
-    const float* at = in.hand[1].pos[kPalm];
+    const float* at = in.hand[1].pos[kWrist];  // la muñeca: al ladear la mano, la palma sube y baja
     const float y = at[1];
     if (!P.on) P = Palm(), P.on = true, P.flew = in.flying, P.speed = 1, std::memcpy(P.at, at, sizeof P.at);
     const float step = y - P.at[1], k = 1 - std::exp(-dt / 0.05f);
     if (P.lost == 0 && dt > 0) P.v += (step / dt - P.v) * k, P.speed += (dist(at, P.at) / dt - P.speed) * k;
     P.lost = 0;
     std::memcpy(P.at, at, sizeof P.at);
-    // Hacia dónde queda el pulgar, visto por detrás de la mano
-    float up[3], r[3];
-    for (int i = 0; i < 3; ++i) up[i] = (i == 1) - f[i] * f[1];
-    norm(up);
-    cross(f, up, r);
-    const float now = std::atan2(dot(t, r), dot(t, up));
-    const float level = now + 1.5707963f - kPalmLevel, d = std::atan2(std::sin(level), std::cos(level));  // lo que se aparta de la horizontal
     if (!P.set) {
-        // Para despegar (con el puño izquierdo cerrado) o en el aire no hay que esperar a que se pare
-        const bool soon = in.flying || (in.canFly && lean_.on);
+        const bool soon = in.flying;  // en el aire no hay que esperar a que se pare
         P.time = (soon || P.speed < kSettle) && std::fabs(d) < kPalmNear ? P.time + dt : 0;
         P.from = P.up = y;
         P.set = P.time >= (soon ? 0.03f : kSettled);
@@ -312,7 +340,12 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
     P.tilt += (d - P.tilt) * (1 - std::exp(-dt / 0.045f));
     stats.roll[0] = std::max(stats.roll[0], -P.tilt), stats.roll[1] = std::max(stats.roll[1], P.tilt);
     const float full = P.tilt < 0 ? kRollFullLeft : kRollFull, len = std::fabs(P.tilt);
-    const bool moving = P.drag && P.calm == 0 && P.turn == 0;  // una cosa cada vez: agachándose no gira, y girando no se agacha
+    // Una cosa cada vez: agachándose de verdad no gira, y girando no se agacha. Si solo ha bajado un poco, era para girar
+    const bool moving = P.drag && P.calm == 0 && P.turn == 0 && std::fabs(in.squat - P.base) > 0.2f;
+    if (P.drag && len > kRollDead && !moving && P.turn == 0) {
+        if (P.calm == 0) o.squat = P.base;
+        P.drag = false, P.from = y;
+    }
     float turn = 0;
     if (len > kRollDead && !moving && P.speed < kFast) {
         const float much = std::min(1.0f, (len - kRollDead) / (full - kRollDead)), way = P.tilt > 0 ? 1.0f : -1.0f;
@@ -326,7 +359,7 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
     // La altura
     if (P.flew != in.flying) {
         P.flew = in.flying;
-        if (!in.flying) P.from = P.up = y, P.lift = 0;  // ha aterrizado: a partir de aquí, agacharse
+        P.from = P.up = y, P.lift = 0;  // al aterrizar, a partir de aquí agacharse; al despegar, subir
     }
     if (in.still) {
         P.from += step, P.up = y, P.lift = 0;
@@ -342,7 +375,7 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
         } else if (!P.drag) {
             P.from += (y - P.from) * (1 - std::exp(-dt / (y > P.from ? 5.0f : 1.5f)));
             const float off = y - P.from;
-            if (off < -kDip || (off > kDip && squat > 0)) {
+            if (std::max(len, std::fabs(d)) < kRollDead * 0.7f && (off < -kDip || (off > kDip && squat > 0))) {
                 P.drag = true, P.base = squat, P.from = y, P.calm = P.oldTime = 0;
                 for (float& v : P.old) v = squat;
             }
@@ -363,20 +396,23 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
             }
         }
         P.stand = squat > 0 && !in.seated ? 0 : P.stand + dt;
-        // El centro de subir sigue a la mano: cuenta subirla con ganas, no poco a poco. De una silla levanta; volar, solo con el
-        // puño izquierdo cerrado
-        const bool fly = in.canFly && lean_.on && !in.seated;
-        P.up = std::min(y, P.up + (y - P.up) * (1 - std::exp(-dt / (fly ? 0.7f : 0.3f))));
-        if (!fly && (hold || P.stand < 0.35f || jumpWait_ > 0 || !in.seated)) P.up = y;
-        if (!fly && in.seated && y - P.up > kJump) jump_.hit(), jumpWait_ = 0.7f, P.up = y, ++stats.jumps;
-    }
-    if (!in.canFly && !in.flying) {
+        // De una silla, subirla con ganas levanta. El centro sigue a la mano: poco a poco no cuenta
+        P.up = std::min(y, P.up + (y - P.up) * (1 - std::exp(-dt / 0.3f)));
+        if (hold || P.stand < 0.35f || jumpWait_ > 0 || !in.seated) P.up = y;
+        if (in.seated && y - P.up > kJump) jump_.hit(), jumpWait_ = 0.7f, P.up = y, ++stats.jumps;
         P.lift = 0;
         return;
     }
+    if (airTime_ < 3) {
+        // Recién despegado las manos están en alto: hasta que esta vuelve a su sitio y se para, su altura no cuenta
+        P.calm = P.speed < kSettle && y < airTop_ - 0.08f ? P.calm + dt : 0;
+        P.up = y;
+        if (P.calm > 0.25f) airTime_ = 3;
+    }
+    if (P.turn != 0 && P.lift == 0) P.up += step;  // girar no sube ni baja
     const float off = y - P.up;
     float want = 0;
-    if (std::fabs(off) > (in.flying ? kLiftDead : kTakeOff)) {
+    if (std::fabs(off) > kLiftDead) {
         const float much = std::clamp((std::fabs(off) - kLiftDead) / (kLiftFull - kLiftDead), 0.0f, 1.0f);
         want = (off > 0 ? 1.0f : -1.0f) * (0.1f + 0.9f * much * std::sqrt(much));
     }
@@ -579,6 +615,32 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
         touching_ = false;
     }
 
+    // Las dos palmas hacia arriba: levantarlas despega y bajarlas aterriza. Empezado, se perdona más que se tuerzan
+    airTime_ += dt;
+    bool palms = in.mayFly && !in.menu && !in.still && !in.busy[0] && !in.busy[1] && !in.support && !in.seated && have[0] && have[1] && !pinch_[0].on && !pinch_[1].on;
+    for (int h = 0; h < 2 && palms; ++h) {
+        float f[3], t[3], n[3];
+        axes(in.hand[h], f, t, n);  // n sale por el dorso en la derecha y por la palma en la izquierda
+        const float open = (shape[h].curl[0] + shape[h].curl[1] + shape[h].curl[2] + shape[h].curl[3]) / 4;
+        palms = open < (palmsUp_ > 0 ? 0.5f : 0.4f) && (h ? -n[1] : n[1]) > (palmsUp_ > 0 ? 0.5f : 0.7f);
+    }
+    palmsGone_ = palms ? 0 : palmsGone_ + dt;
+    if (palmsGone_ > 0.15f) palmsUp_ = 0;
+    if (palmsGone_ > 0.3f) palmsSpent_ = false;
+    if (palms) {
+        bool up = true, down = true;
+        for (int h = 0; h < 2; ++h) {
+            const float y = in.hand[h].pos[kWrist][1], k = 1 - std::exp(-dt / 1.5f);  // muy poco a poco no cuenta
+            if (palmsUp_ < kPalmsUp) palmsLow_[h] = palmsHigh_[h] = y;
+            palmsLow_[h] = std::min(y, palmsLow_[h] + (y - palmsLow_[h]) * k), palmsHigh_[h] = std::max(y, palmsHigh_[h] + (y - palmsHigh_[h]) * k);
+            up = up && y - palmsLow_[h] > kPalmsMove, down = down && palmsHigh_[h] - y > kPalmsMove;
+        }
+        palmsUp_ += dt;
+        if (!palmsSpent_ && up && !in.flying) o.takeOff = palmsSpent_ = true, airTime_ = 0;
+        if (!palmsSpent_ && down && in.flying) o.land = palmsSpent_ = true;
+        if (airTime_ < 3) airTop_ = in.hand[1].pos[kWrist][1];
+    }
+
     for (int h = 0; h < 2; ++h) {
         if (have[h] && !touching_ && !(h == 0 && in.support)) thumb(h, in, shape[h], closed[h], dt);
         else thumb_[h] = Thumb();
@@ -607,6 +669,38 @@ HandGesturesOutput HandGestures::update(const HandGesturesInput& in) {
     if (!in.menu || in.vats) o.fire = trigger_[1] && in.armed, o.vats = trigger_[0];
     o.more = more_.run(dt), o.prevTab = prev_.run(dt), o.nextTab = next_.run(dt);
     return o;
+}
+
+void HandCalibration::tick(float dt) {
+    if (step_ == kOff) return;
+    time_ += dt;
+    if (busy() && time_ > kLimit) fail();
+    if (!busy() && time_ > kShown) *this = HandCalibration();
+}
+
+bool HandCalibration::update(const HandGesturesInput& in, HandRest& out) {
+    if (!busy() || time_ < kSettle) return false;
+    HandShape s[2];
+    const auto again = [&] { step_ = kReady, still_ = 0, count_ = 0; return false; };
+    if (!handShape(in.hand[0], s[0]) || !handShape(in.hand[1], s[1])) return again();
+    const float shut = (s[0].curl[1] + s[0].curl[2] + s[0].curl[3]) / 3, open = (s[1].curl[0] + s[1].curl[1] + s[1].curl[2] + s[1].curl[3]) / 4;
+    float f[3], t[3], n[3], now[3];
+    axes(in.hand[0], f, t, n);
+    fistTilt(t, in.headYaw, now[0], now[1]);
+    axes(in.hand[1], f, t, n);
+    if (shut < 0.6f || open > 0.36f || std::fabs(f[1]) > 0.65f || !palmRoll(f, t, now[2])) return again();
+    // Más torcidas no son de estar quieto: no quedaría hacia dónde inclinarlas
+    if (std::hypot(now[0], now[1]) > 1.05f || now[2] < -0.6f || now[2] > 1.1f) return again();
+    if (!count_) std::memcpy(from_, now, sizeof from_), sum_[0] = sum_[1] = sum_[2] = 0;
+    for (int i = 0; i < 3; ++i)
+        if (std::fabs(now[i] - from_[i]) > 0.12f) return again();
+    step_ = kHold;
+    for (int i = 0; i < 3; ++i) sum_[i] += now[i];
+    ++count_;
+    if ((still_ += in.dt) < kNeed) return false;
+    out.ahead = sum_[0] / float(count_), out.right = sum_[1] / float(count_), out.palm = sum_[2] / float(count_);
+    step_ = kDone, time_ = 0;
+    return true;
 }
 
 }  // namespace f3

@@ -29,7 +29,7 @@ struct Sim {
     bool seen[2] = {true, true};
     HandGesturesOutput o;
     // Veces que se ha apretado cada botón
-    int use = 0, back = 0, jump = 0, pause = 0, more = 0, prev = 0, next = 0, fire = 0, vats = 0, reload = 0, draw = 0, stow = 0, close = 0, up = 0, down = 0, side = 0;
+    int use = 0, back = 0, jump = 0, pause = 0, more = 0, prev = 0, next = 0, fire = 0, vats = 0, reload = 0, draw = 0, stow = 0, close = 0, offs = 0, lands = 0, up = 0, down = 0, side = 0;
     // El pulgar: apoyado en el índice (0), hacia arriba (1) o hacia delante (2), con el resto de la pose; -1: el de la pose.
     // push: lo que se ha movido, en la sala. Con la mano de canto (roll -90), como quien coge un mando
     int thumb[2] = {-1, -1};
@@ -72,7 +72,7 @@ struct Sim {
         const int n = std::max(1, int(s * 72));
         for (int i = 0; i < n; ++i) push[h][0] += x / n, push[h][2] += z / n, run(1 / 72.0f);
     }
-    float moved = 0, turned = 0, moreTime = 0;
+    float moved = 0, turned = 0, lifted = 0, moreTime = 0;
     Sim() { in.dt = 1 / 72.0f, in.head[1] = 1.6f; }
     void run(float s) {
         for (int i = 0, n = int(std::lround(s * 72)); i < n; ++i) {
@@ -89,7 +89,7 @@ struct Sim {
             use += o.use && !w.use, back += o.back && !w.back, jump += o.jump && !w.jump, pause += o.pause && !w.pause;
             more += o.more && !w.more, prev += o.prevTab && !w.prevTab, next += o.nextTab && !w.nextTab, fire += o.fire && !w.fire;
             vats += o.vats && !w.vats, reload += o.reload && !w.reload;
-            draw += o.draw, stow += o.stow, close += o.closePip;
+            draw += o.draw, stow += o.stow, close += o.closePip, offs += o.takeOff, lands += o.land, lifted += std::fabs(o.lift);
             if (in.menu) up += o.move[1] > 0.5f && w.move[1] < 0.5f, down += o.move[1] < -0.5f && w.move[1] > -0.5f, side += std::fabs(o.move[0]) > 0.5f && std::fabs(w.move[0]) < 0.5f;
             moved += (std::fabs(o.move[0]) + std::fabs(o.move[1])) * in.dt, turned += o.turn[0] * in.dt, moreTime += o.more ? in.dt : 0;
         }
@@ -129,7 +129,7 @@ int libresCommand(int, char**) {
       s.lean(0, 0, 0, 0.15f); s.run(0.2f); check(s.o.move[1] == 0, "al enderezarlo se para"); s.lean(0, 25, 0, 0.1f); s.run(0.4f);
       s.pose[0] = &kRelax; s.thumb[0] = -1; s.run(0.12f); check(s.o.move[1] == 0 && !s.buttons(), "y al abrirlo también, sin tocar ningún botón"); }
     { Sim s; s.fist(0); s.lean(0, 0, 36, 0.15f); s.run(0.4f); check(s.o.move[0] > 0.48f && s.o.move[1] == 0 && !s.o.run, "a la derecha: de lado"); s.lean(0, 0, -24, 0.2f); s.run(0.5f); check(s.o.move[0] < -0.48f && s.o.move[1] == 0, "a la izquierda, igual");
-      s.lean(0, -32, 6, 0.2f); s.run(0.5f); check(s.o.move[1] < -0.48f && s.o.move[0] == 0 && !s.o.run, "atrás: atrás, sin correr"); s.lean(0, 15, 26, 0.2f); s.run(0.5f); check(s.o.move[0] > 0.3f && s.o.move[1] > 0.3f, "en diagonal, los dos"); }
+      s.lean(0, -32, 6, 0.2f); s.run(0.5f); check(s.o.move[1] < -0.48f && s.o.move[0] == 0 && !s.o.run, "atrás: atrás, sin correr"); s.lean(0, 19, 26, 0.2f); s.run(0.5f); check(s.o.move[0] > 0.3f && s.o.move[1] > 0.3f, "en diagonal, los dos"); }
     { Sim s; s.fist(0); s.lean(0, 26, 12, 0.2f); s.run(0.5f); check(s.o.move[1] > 0.48f && s.o.move[0] == 0, "adelante algo torcido es adelante"); }
     for (float yaw : {-60.0f, 45.0f, 90.0f}) { Sim s; s.yaw[0] = yaw; s.fist(0); s.lean(0, 26, 6, 0.2f); s.run(0.5f); check(s.o.move[1] > 0.45f && std::fabs(s.o.move[0]) < 0.1f, "con el puño apuntando a " + std::to_string(int(yaw)) + " grados, adelante sigue siendo adelante"); }
     for (float roll : {0.0f, -45.0f, -140.0f}) { Sim s; s.roll[0] = roll; s.pose[0] = &kFist; s.run(1); const bool still = s.moved == 0; s.roll[0] = -90; s.run(0.3f); const bool up = s.moved == 0; s.lean(0, 26, 6, 0.2f); s.run(0.5f);
@@ -161,12 +161,21 @@ int libresCommand(int, char**) {
     {
         const auto up = [&](Sim& s, float y) { s.slide(1, 0, y, 0, 0.4f); s.run(0.8f); return s.o.lift; };
         { Sim s; s.pose[1] = &open; s.run(0.4f); check(up(s, 0.2f) == 0, "sin el modo de volar, nada"); }
-        { Sim s; s.in.canFly = true; s.pose[1] = &open; s.run(0.4f); check(s.o.lift == 0, "abrirla no despega"); s.slide(1, 0, 0.2f, 0, 0.3f); check(s.o.lift == 0, "ni subirla sin cerrar el puño izquierdo"); }
-        { Sim s; s.in.canFly = true; s.fist(0); s.pose[1] = &open; s.run(0.4f); check(s.o.lift == 0, "con el puño izquierdo cerrado, quieta no despega"); int n = 0; while (s.o.lift == 0 && n < 72) s.slide(1, 0, 0.3f / 72, 0, 1 / 72.0f), ++n;
-          std::printf("  subiéndola a 30 cm/s despega en %d ms\n", int(n * 1000 / 72)); check(n < 14 && s.o.lift < 0.1f && s.jump == 0, "y al subirla, enseguida y despacio"); }
-        { Sim s; s.in.canFly = true; s.fist(0); s.pose[1] = &kRelax; s.run(0.3f); s.pose[1] = &open; int n = 0; while (s.o.lift == 0 && n < 72) s.slide(1, 0, 0.5f / 72, 0, 1 / 72.0f), ++n; check(n < 16, "también si la abre ya subiendo"); }
-        { Sim s; s.in.canFly = true; s.fist(0); s.run(0.3f); s.slide(0, 0, 0.14f, 0, 0.12f); s.run(0.2f); check(s.jump == 0, "con el modo de volar, el tirón del izquierdo no salta"); }
-        { Sim s; s.in.canFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f);
+        { Sim s; s.in.mayFly = true; s.fist(0); s.pose[1] = &open; s.run(0.4f); up(s, 0.2f); s.lean(1, 0, 48, 0.2f); s.run(0.5f); check(s.o.lift == 0 && !s.offs && s.o.turn[0] > 0.8f, "en el suelo, con el puño cerrado, subir la derecha y girar no despega"); }
+        { Sim s; s.in.mayFly = true; s.fist(0); s.run(0.3f); s.slide(0, 0, 0.14f, 0, 0.12f); s.run(0.2f); check(s.jump == 1 && !s.offs, "y el tirón del izquierdo salta, aunque el vuelo esté encendido"); }
+        const auto palms = [&](Sim& s) { s.pose[0] = s.pose[1] = &open; s.roll[0] = s.roll[1] = 180; s.run(0.4f); };
+        const auto both = [&](Sim& s, float y, float t) { for (int i = 0, n = int(t * 72); i < n; ++i) s.at[0][1] += y / n, s.at[1][1] += y / n, s.run(1 / 72.0f); };
+        { Sim s; palms(s); both(s, 0.25f, 0.6f); check(!s.offs && s.quiet(), "las dos palmas arriba, sin el modo de volar, nada"); }
+        { Sim s; s.in.mayFly = true; palms(s); s.run(2); check(!s.offs && s.quiet(), "con él, ponerlas no despega"); both(s, 0.06f, 2); check(!s.offs, "ni moverlas un poco"); both(s, 0.2f, 0.5f); check(s.offs == 1 && s.quiet(), "levantar las dos, sí, una vez y sin apretar nada"); both(s, 0.2f, 0.5f); both(s, -0.3f, 0.6f); check(s.offs == 1 && !s.lands, "y seguir moviéndolas no repite"); }
+        { Sim s; s.in.mayFly = true; palms(s); s.slide(1, 0, 0.25f, 0, 0.5f); check(!s.offs, "levantar solo una, nada"); }
+        { Sim s; s.in.mayFly = true; s.pose[0] = s.pose[1] = &open; s.run(0.4f); both(s, 0.25f, 0.5f); check(!s.offs, "con las palmas hacia abajo, tampoco"); }
+        { Sim s; s.in.mayFly = true; s.pose[0] = s.pose[1] = &kFist; s.roll[0] = s.roll[1] = 180; s.run(0.4f); both(s, 0.25f, 0.5f); check(!s.offs, "ni con los puños cerrados"); }
+        { Sim s; s.in.mayFly = true; palms(s); both(s, 0.25f, 0.5f); s.in.flying = true; s.run(0.3f);
+          for (int i = 0; i < 29; ++i) s.roll[1] -= 180.0f / 29, s.run(1 / 72.0f);
+          s.fist(0); s.run(0.5f); s.slide(1, 0, -0.25f, 0, 0.8f); check(s.o.lift == 0 && s.o.palm, "después, volver la palma y bajar el brazo a su sitio no baja al suelo"); s.run(0.6f);
+          check(up(s, 0.15f) > 0.2f, "y desde ahí, subirla sube"); check(up(s, -0.30f) < -0.2f, "y bajarla baja");
+          Sim z; z.in.mayFly = z.in.flying = true; palms(z); both(z, -0.2f, 0.5f); check(z.lands == 1 && !z.offs, "en el aire, bajar las dos palmas aterriza"); }
+        { Sim s; s.in.mayFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f);
           const float a = up(s, 0.07f), b = up(s, 0.07f), c = up(s, 0.15f);
           std::printf("  a 7, 14 y 29 cm: %.2f, %.2f y %.2f\n", double(a), double(b), double(c));
           check(a > 0.05f && b > 2 * a && c > 0.97f, "más alta, más deprisa");
@@ -174,8 +183,44 @@ int libresCommand(int, char**) {
           const float d = up(s, -0.09f), e = up(s, -0.20f);
           check(d < -0.05f && e < 2 * d && e < -0.95f, "bajarla baja, igual");
           s.pose[1] = &kFist; s.run(0.4f); check(s.o.lift == 0, "cerrarla deja quieto en el aire"); check(s.buttons() == 0, "y no aprieta nada"); }
-        { Sim s; s.in.canFly = s.in.flying = true; s.pose[1] = &open; s.roll[1] = 180; s.run(0.4f); check(up(s, 0.2f) == 0, "con la palma hacia arriba, nada"); }
-        { Sim s; s.in.canFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f); up(s, 0.2f); s.in.menu = true; s.run(0.1f); check(s.o.lift == 0, "con un menú delante, quieto"); }
+        { Sim s; s.in.mayFly = s.in.flying = true; s.pose[1] = &open; s.roll[1] = 180; s.run(0.4f); check(up(s, 0.2f) == 0, "con la palma hacia arriba, nada"); }
+        { Sim s; s.in.mayFly = s.in.flying = true; s.fist(0); s.pose[1] = &open; s.run(0.4f); s.lean(1, 0, 48, 0.3f); s.run(1); s.lean(1, 0, 0, 0.2f); s.run(0.4f); s.lean(1, 0, -30, 0.3f); s.run(1); check(s.lifted == 0 && s.o.turn[0] < -0.8f, "girar a los dos lados ni sube ni baja"); }
+        { Sim s; s.in.mayFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f); up(s, 0.2f); s.in.menu = true; s.run(0.1f); check(s.o.lift == 0, "con un menú delante, quieto"); }
+    }
+    std::printf("despegar y aterrizar\n");
+    {
+        HandFlight f;
+        float z = 100, vz = 0, top = 0;
+        const auto fly = [&](float palm, float t) { for (int i = 0; i < int(t * 72); ++i) { const float l = f.update(z, palm, 1 / 72.0f); vz += (l * 700 - vz) * 5 / 72; z += vz / 72; top = std::max(top, vz); } };
+        f.rise(z), fly(0, 3);
+        std::printf("  sube %.0f cm, a %.0f cm/s como mucho\n", double((z - 100) / 0.7f), double(top / 0.7f));
+        check(std::fabs(z - 128) < 2.5f && top < 45 && f.way == 0, "sube unos 40 cm, despacio, y ahí se queda");
+        const float at = z;
+        f.sink(), fly(0, 1);
+        check(z < at - 30, "aterrizar baja");
+        fly(0.1f, 0.1f);
+        check(f.way == 0, "y mover la palma lo deja");
+    }
+    std::printf("la postura de descanso\n");
+    {
+        // Las manos de quien descansa torcido: el puño 18° adelante y 12° hacia dentro, la palma ladeada 25°
+        Sim s; s.fist(0); s.pose[1] = &open; s.tip[0] = 18, s.bank[0] = 12, s.bank[1] = 25; s.run(1);
+        HandCalibration c;
+        HandRest r;
+        const auto measure = [&](float t) { for (int i = 0; i < int(t * 72); ++i) { s.run(1 / 72.0f); c.tick(1 / 72.0f); if (c.update(s.in, r)) return true; } return false; };
+        c.start();
+        check(!measure(1.5f) && c.step() == HandCalibration::kHold, "hay que estar quieto un momento");
+        check(measure(1.5f) && c.step() == HandCalibration::kDone, "y la mide");
+        std::printf("  puño %.0f° y %.0f°, palma %.0f°\n", double(r.ahead * 57.3f), double(r.right * 57.3f), double(r.palm * 57.3f));
+        Sim q; q.in.rest = r; q.tip[0] = 18, q.bank[0] = 12, q.bank[1] = 25; q.fist(0); q.pose[1] = &open; q.run(2);
+        check(q.quiet() && q.o.palm, "con ella, las manos así no andan ni giran");
+        q.lean(0, 18 + 28, 12, 0.2f); q.run(0.6f); check(q.o.move[1] > 0.45f && std::fabs(q.o.move[0]) < 0.15f, "inclinar el puño desde ahí anda recto");
+        q.lean(0, 18, 12, 0.2f); q.run(0.4f); check(q.o.move[1] == 0, "de vuelta, se para");
+        q.lean(1, 0, 25 + 45, 0.2f); q.run(0.6f); const float a = q.o.turn[0]; q.lean(1, 0, 25 - 32, 0.3f); q.run(0.8f); const float b = q.o.turn[0]; q.lean(1, 0, 25, 0.2f); q.run(0.3f);
+        std::printf("  a los lados: %.2f y %.2f\n", double(a), double(b));
+        check(a > 0.8f && b < -0.8f && q.o.turn[0] == 0, "y la palma gira igual a los dos lados");
+        c.start(); s.pose[1] = &kFist; check(!measure(16) && c.step() == HandCalibration::kFail, "con la derecha cerrada no vale, y lo dice");
+        c.tick(4); check(c.step() == HandCalibration::kOff, "y se quita solo");
     }
     std::printf("agacharse y levantarse, la palma derecha hacia abajo; saltar, el puño izquierdo\n");
     { Sim s; s.pose[1] = &open; s.run(0.4f); s.slide(1, 0, -0.09f, 0, 0.4f); s.run(0.2f); const float a = s.in.squat; s.slide(1, 0, -0.07f, 0, 0.3f); s.run(0.6f); const float b = s.in.squat;

@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "world/free_hands.h"
 #include "world/menu_place.h"
 
 namespace f3 {
@@ -55,6 +56,8 @@ struct GameOptions {
     // Gestos con las manos (vr_hands.h) y la mira de las armas que la llevan
     bool holsters = true, chestStimpak = true, twoHands = true, scopes = true;
     bool handHints = true;                    // pistas junto a las manos al jugar sin mandos (world/hand_hints.h)
+    HandRest rest;                            // la postura de descanso de las manos, y por dónde va la calibración (HandCalibration::Step)
+    int restStep = 0;
     int handsKnown = 0;                       // y los gestos que ya se ha visto hacer, un bit cada uno
     bool pipFront = false;                    // el Pip-Boy, en grande delante del jugador en vez de en la muñeca
     bool snapTurn = false, seated = true;     // de las gafas: los guarda Android con lo demás de la app

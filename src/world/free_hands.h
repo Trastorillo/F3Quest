@@ -3,6 +3,7 @@
 // lo usa android/hand_input.cpp y en el PC lo comprueba f3info libres.
 // Medidas en metros y en el espacio de la sala (STAGE): x derecha, y arriba, z hacia atrás.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 
 namespace f3 {
@@ -34,7 +35,15 @@ struct HandShape {
 };
 bool handShape(const TrackedHand& in, HandShape& out);
 
+// La postura de descanso, en radianes: con las manos así ni anda ni gira. De fábrica, el puño izquierdo vertical y la palma derecha
+// horizontal, según los miden los nudillos (grados tomados jugando); se puede calibrar (HandCalibration)
+struct HandRest {
+    float ahead = -0.087f, right = 0.105f;  // hacia dónde se inclina el puño: adelante y a la derecha
+    float palm = 0.157f;                    // lo que se ladea la palma: el pulgar más alto que el meñique
+};
+
 struct HandGesturesInput {
+    HandRest rest;
     float dt = 0;
     float head[3] = {0, 0, 0}, headYaw = 0;  // adelante = (-sin, -cos) en x, z
     float look[3] = {0, 0, -1};              // hacia dónde mira, con su inclinación
@@ -54,7 +63,7 @@ struct HandGesturesInput {
     bool near = false;           // la derecha tiene al lado algo que coger: bajarla es ir a por ello
     bool seated = false;         // en una silla: subir la palma levanta de ella, y no se agacha
     bool support = false;        // la izquierda sujeta el arma: hasta que la suelte no anda ni hace nada más
-    bool canFly = false, flying = false;  // el modo de volar está puesto; y va por el aire
+    bool mayFly = false, flying = false;  // el ajuste de volar está encendido; y va por el aire
 };
 
 // Lo que haría cada botón del mando
@@ -67,12 +76,13 @@ struct HandGesturesOutput {
     bool press = false;             // pellizco derecho, para el láser de los menús
     bool draw = false, stow = false;  // sacar y guardar el arma (un solo fotograma)
     bool closePip = false;
+    bool takeOff = false, land = false;  // las dos palmas arriba: subiéndolas, despegar; bajándolas, al suelo (un solo fotograma)
     float squat = -1;               // lo agachado que tiene que ir (-1: como esté)
     bool palm = false;              // la derecha, abierta con la palma hacia abajo, está mandando
     float lift = 0;                 // volando: sube (hasta 1) o baja (hasta -1)
 };
 
-// El puño izquierdo cerrado es una palanca con el centro siempre en el mismo sitio: el puño vertical, con el pulgar arriba.
+// El puño izquierdo cerrado es una palanca con el centro siempre en el mismo sitio (HandRest): el puño vertical, con el pulgar arriba.
 // Inclinarlo anda hacia ese lado, más deprisa cuanto más, y muy inclinado corre. Si se cierra torcido no hace nada hasta ponerlo recto.
 // Al abrirlo se para. Con el puño cerrado las cámaras casi no ven el pulgar, pero la mano entera sí: por eso no va con él. Un
 // toque suyo en el índice recarga (izquierdo) o usa. También se anda pellizcando y arrastrando. Usar: además, un pellizco corto
@@ -82,7 +92,8 @@ struct HandGesturesOutput {
 // baje y subirla levanta, y al cerrarla se queda a esa altura. Cerrada, con un arma o cogiendo
 // algo no hace nada de eso. Cuenta desde que la mano se para así: llevarla hasta ahí no es un gesto.
 // Saltar: con el puño izquierdo cerrado, un tirón suyo hacia arriba.
-// Con el modo de volar puesto, subir la derecha con el puño izquierdo cerrado despega, y en el aire cuanto más se sube o se baja desde donde se abrió, más deprisa se
+// Volar, si está encendido: las dos manos abiertas con las palmas hacia arriba, y levantarlas, despega un poco (HandFlight); bajarlas así
+// lleva al suelo. En el aire se anda y se gira igual, y cuanto más se sube o se baja la derecha desde donde se paró, más deprisa se
 // sube o se baja. Cerrarla deja quieto en el aire.
 // Arma: con los otros tres dedos cerrados y el índice estirado, levantar el pulgar la saca y bajarlo la guarda. Ese índice es
 // el gatillo; el izquierdo, igual, V.A.T.S. Recién guardada tarda en poder salir: la mano pasa por ahí al relajarse. Solo valen si antes se ha visto el índice estirado: cerrar la mano no dispara.
@@ -99,14 +110,12 @@ public:
     // El pulgar: hueco entre él y el índice para darlo por apoyado y por levantado; recorrido sin efecto, a tope y corriendo
     static constexpr float kOn = 0.007f, kOff = 0.028f, kLift = 0.012f;
     static constexpr float kThumbDead = 0.004f, kFlick = 0.009f;
-    // El puño vertical, según lo miden los nudillos: un poco hacia atrás y hacia dentro (grados tomados jugando). En radianes
-    static constexpr float kFistAhead = -0.087f, kFistRight = 0.105f;
-    // Inclinarlo desde ahí: hasta dónde vale para empezar, nada, al paso entero, corriendo y corriendo a tope
+    // Inclinar el puño desde su descanso, en radianes: hasta dónde vale para empezar, nada, al paso entero, corriendo y corriendo a tope
     static constexpr float kFistNear = 0.42f, kTiltDead = 0.227f, kTiltFull = 0.49f, kTiltBack = 0.45f, kTiltRun = 0.58f, kTiltWalk = 0.51f, kTiltSprint = 0.80f;
     static constexpr float kWalkFrom = 0.17f, kWalkFull = 0.5f;  // el stick: echar a andar y el paso entero (PlayerMove)
     static constexpr float kSpeedUp = 1.2f, kSlowDown = 6;       // lo que cambia por segundo, al acelerar y al frenar
-    // La palma horizontal: los nudillos del índice quedan algo más altos. Ladearla desde ahí; hacia la izquierda la muñeca da menos
-    static constexpr float kPalmLevel = 0.157f, kPalmNear = 0.384f;
+    // Ladear la palma desde el suyo: hasta dónde vale para empezar, nada y a tope; hacia la izquierda la muñeca da menos
+    static constexpr float kPalmNear = 0.384f;
     static constexpr float kRollDead = 0.262f, kRollFull = 0.70f, kRollFullLeft = 0.52f;
     static constexpr float kTurnUp = 1.6f, kTurnDown = 8;
     static constexpr float kLiftUp = 1.6f, kLiftDown = 5;
@@ -115,7 +124,8 @@ public:
     static constexpr float kFast = 1.1f;                       // m/s: gesticular, no girar
     static constexpr float kFall = 1.0f;                       // m/s: el brazo que se deja caer no agacha
     static constexpr float kJump = 0.07f, kJumpLag = 0.15f;    // el tirón hacia arriba: lo que deja atrás a una referencia que la sigue en esos segundos
-    static constexpr float kLiftDead = 0.03f, kLiftFull = 0.28f, kTakeOff = 0.025f;  // volar: nada, a tope y lo que hay que subirla en el suelo
+    static constexpr float kLiftDead = 0.04f, kLiftFull = 0.28f;  // volar: nada y a tope
+    static constexpr float kPalmsUp = 0.15f, kPalmsMove = 0.10f;  // las dos palmas arriba: segundos antes de contar y metros que hay que moverlas
     static constexpr float kStowed = 1.0f, kWary = 3.0f;       // tras guardar el arma: lo que no puede salir, y lo que cuesta algo más
     static constexpr float kThumbUp = 0.6f, kThumbDown = 0.4f;  // lo que apunta hacia arriba en la mano de pistola
     static constexpr float kReady = 0.12f, kPull = 0.62f, kRelease = 0.48f, kStraight = 0.42f;  // gatillo, según HandShape::curl
@@ -189,6 +199,50 @@ private:
     float touchTime_ = 0;
     TrackedHand left_;                  // la última buena: la derecha la tapa al tocar la muñeca
     float leftAge_ = 1e9f;
+    // Las dos palmas arriba: cuánto llevan, lo más bajo y lo más alto de cada una, y si ya han hecho lo suyo
+    float palmsUp_ = 0, palmsGone_ = 0, palmsLow_[2] = {0, 0}, palmsHigh_[2] = {0, 0};
+    bool palmsSpent_ = false;
+    float airTop_ = 0, airTime_ = 1e9f;  // la derecha al despegar, y desde cuándo: volver de ahí a su sitio no baja
+};
+
+// El despegue y el aterrizaje sin botones: sube a unos 40 cm y ahí se queda, o baja despacio hasta el suelo. Mover la palma manda más
+struct HandFlight {
+    static constexpr float kHover = 28;  // unidades del juego
+    int way = 0;                         // 1 subiendo, -1 bajando
+    float to = 0, time = 0;
+    void rise(float z) { way = 1, to = z + kHover, time = 0; }
+    void sink() { way = -1, time = 0; }
+    // Lo que sube o baja (de -1 a 1, como la palma) estando a la altura z
+    float update(float z, float palm, float dt) {
+        if (palm != 0) way = 0;
+        if (way == 0) return palm;
+        time += dt;
+        if (way < 0) return -std::min(0.35f, 0.08f + 0.1f * time);
+        if (z >= to - 0.5f || time > 4) return way = 0, 0.0f;  // ya está, o hay un techo
+        return std::clamp((to - z) * 0.003f, 0.006f, 0.045f);
+    }
+};
+
+// Medir la postura de descanso: el puño izquierdo cerrado y la mano derecha abierta, con la palma hacia abajo, quietos donde a uno le
+// resulte cómodo
+class HandCalibration {
+public:
+    enum Step { kOff, kReady, kHold, kDone, kFail };  // el mismo orden que en los ajustes (GameOptions::restStep)
+    static constexpr float kSettle = 1.0f, kNeed = 1.5f, kLimit = 15, kShown = 3;  // segundos: lo de antes de mirar, quietas, lo que espera y lo que se ve el resultado
+    void start() { *this = HandCalibration(), step_ = kReady; }
+    void fail() { step_ = kFail, time_ = 0; }
+    void cancel() { *this = HandCalibration(); }
+    bool busy() const { return step_ == kReady || step_ == kHold; }
+    Step step() const { return step_; }
+    // true: acaba de medirla, en out
+    bool update(const HandGesturesInput& in, HandRest& out);
+    // Cada fotograma, haya manos o no
+    void tick(float dt);
+
+private:
+    Step step_ = kOff;
+    float time_ = 0, still_ = 0, sum_[3] = {0, 0, 0}, from_[3] = {0, 0, 0};
+    int count_ = 0;
 };
 
 }  // namespace f3

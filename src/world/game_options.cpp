@@ -37,7 +37,10 @@ Option list(const char* l, int GameOptions::* m, std::vector<const char*> names)
 std::vector<Option> handRows() {
     Option hints = flag("Hand Hints", &GameOptions::handHints, "Off", "On");
     hints.about = "Without controllers, shows the gestures you have not used yet next to your hands. Off and on: all again.";
-    std::vector<Option> out{hints};
+    // Al elegirla empieza a medir; el valor cuenta por dónde va
+    Option rest = list("Neutral Pose", &GameOptions::restStep, {"Default", "Get Ready", "Hold Still", "Done", "Try Again"});
+    rest.about = "No controllers: left fist closed, right hand open, palm down, both where they rest. Keep still 2 seconds.";
+    std::vector<Option> out{hints, rest};
     for (int i = 0; i < int(HandHint::kCount); ++i) {
         const HandHintInfo& h = handHint(HandHint(i));
         out.push_back({h.name, {}, {}, {}, {h.brief}, h.about, true});
@@ -94,7 +97,9 @@ const std::vector<Named>& saved() {
     auto f = [](const char* k, float G::* m) { return Named{k, [m](const G& o) { return o.*m; }, [m](G& o, float v) { o.*m = std::clamp(v, 0.0f, 1.0f); }}; };
     auto n = [](const char* k, int G::* m, int top) { return Named{k, [m](const G& o) { return float(o.*m); }, [m, top](G& o, float v) { o.*m = int(std::clamp(v, 0.0f, float(top))); }}; };
     auto s = [](const char* k, int i) { return Named{k, [i](const G& o) { return o.volume[i]; }, [i](G& o, float v) { o.volume[i] = std::clamp(v, 0.0f, 1.0f); }}; };
+    auto r = [](const char* k, float HandRest::* m) { return Named{k, [m](const G& o) { return o.rest.*m; }, [m](G& o, float v) { o.rest.*m = std::clamp(v, -1.1f, 1.1f); }}; };
     static const std::vector<Named> kSaved = {
+        r("reposoPunoAdelante", &HandRest::ahead), r("reposoPunoDerecha", &HandRest::right), r("reposoPalma", &HandRest::palm),
         n("iDifficulty", &G::difficulty, 4), b("bSaveOnRest", &G::saveOnRest), b("bSaveOnWait", &G::saveOnWait),
         b("bSaveOnTravel", &G::saveOnTravel), b("bSolidCombat", &G::solidNpcs), b("rescueFlight", &G::rescueFlight), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
         n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1), b("saludEnMano", &G::handHealth), b("pipBoyDelante", &G::pipFront),
@@ -104,7 +109,7 @@ const std::vector<Named>& saved() {
         s("fDefaultVoiceVolume", G::kVoice), s("fDefaultEffectsVolume", G::kEffects), s("fDefaultRadioVolume", G::kRadio),
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
         n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("armasEnCuerpo", &G::holsters), b("estimulantePecho", &G::chestStimpak),
-        b("dosManos", &G::twoHands), b("miras", &G::scopes), b("pistasManos", &G::handHints), n("gestosSabidos3", &G::handsKnown, (1 << int(HandHint::kCount)) - 1), b("spaceWarp", &G::spaceWarp),
+        b("dosManos", &G::twoHands), b("miras", &G::scopes), b("pistasManos", &G::handHints), n("gestosSabidos4", &G::handsKnown, (1 << int(HandHint::kCount)) - 1), b("spaceWarp", &G::spaceWarp),
         n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::Quality), n("pantallaHz", &G::refresh, 1), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
         n("camaraBala", &G::bulletCamera, 2)};
     return kSaved;
@@ -178,7 +183,9 @@ std::vector<OptionRow> optionRows(const GameOptions& now, OptionsPage p) {
             r.less = r.amount > 0.001f, r.more = r.amount < 0.999f;
         } else {
             const bool forced = p == OptionsPage::kDisplay && d.list && d.list(o) == &o.textures && o.renderMode == GameOptions::Quality;
-            r.value = forced ? d.names.back() : d.names[size_t(d.flag ? int(*d.flag(o)) : std::clamp(*d.list(o), 0, int(d.names.size()) - 1))];
+            const HandRest usual;
+            const bool own = o.rest.ahead != usual.ahead || o.rest.right != usual.right || o.rest.palm != usual.palm;
+            r.value = d.list && d.list(o) == &o.restStep && !o.restStep && own ? "Custom" : forced ? d.names.back() : d.names[size_t(d.flag ? int(*d.flag(o)) : std::clamp(*d.list(o), 0, int(d.names.size()) - 1))];
         }
         out.push_back(std::move(r));
         // Los perfiles fijan SpaceWarp, MSAA y resolución dinámica. Conservar los valores de Custom.
@@ -199,6 +206,11 @@ bool changeOption(GameOptions& o, OptionsPage p, int row, int dir) {
         return true;
     }
     if (d.list) {  // da la vuelta
+        if (d.list(o) == &o.restStep) {
+            if (o.restStep == HandCalibration::kReady || o.restStep == HandCalibration::kHold) return false;
+            o.restStep = HandCalibration::kReady;
+            return true;
+        }
         if (d.list(o) == &o.textures && o.renderMode == GameOptions::Quality) return false;  // Quality ya las pone altas
         const int n = int(d.names.size());
         *d.list(o) = (*d.list(o) + (dir > 0 ? 1 : n - 1)) % n;
@@ -219,7 +231,7 @@ void resetOptions(GameOptions& o, OptionsPage p) {
         else if (d.list) *d.list(o) = *d.list(factory);
         else *d.bar(o) = *d.bar(factory);
     }
-    if (p == OptionsPage::kHands) o.handsKnown = 0;
+    if (p == OptionsPage::kHands) o.handsKnown = 0, o.rest = factory.rest;
 }
 
 }  // namespace f3

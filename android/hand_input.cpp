@@ -150,6 +150,8 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
         have_[0] = have_[1] = false;
         held_[0] = held_[1] = 1e9f;
     }
+    calibration_.tick(f.dt);
+    if (!on_ && calibration_.busy()) calibration_.fail();
     if (!on_) return on_ != was;
 
     in.dt = f.dt;
@@ -159,7 +161,7 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
     right_ = in.hand[1], std::memcpy(head_, f.head, sizeof head_), yaw_ = f.headYaw;
     in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed;
     in.squat = f.squat, in.near = f.near, in.seated = f.seated, in.support = f.support;
-    in.canFly = f.canFly, in.flying = f.flying;
+    in.mayFly = f.mayFly, in.flying = f.flying, in.rest = f.rest;
     in.busy[0] = f.busy[0], in.busy[1] = f.busy[1];
     in.menuPressed = menuPressed && !menuWas_;
     menuWas_ = menuPressed;
@@ -168,10 +170,15 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
         have_[h] = held_[h] < f3::HandGestures::kLost;
     }
     const f3::HandGesturesOutput was_ = out_;
-    if (f.focused) out_ = gestures_.update(in);
+    if (calibration_.update(in, rest_)) {
+        measured_ = true;
+        LOGI("manos: postura de descanso medida: puño %.0f° adelante y %.0f° a la derecha, palma %.0f°", rest_.ahead * 57.29578f, rest_.right * 57.29578f, rest_.palm * 57.29578f);
+    }
+    if (f.focused && !calibration_.busy()) out_ = gestures_.update(in);
     else gestures_.reset(), out_ = {};
     if (out_.squat < 0 && was_.squat >= 0) LOGI("manos: agachado al %.0f %%", f.squat * 100);
     if (out_.jump && !was_.jump) LOGI("manos: salta");
+    if (out_.takeOff || out_.land) LOGI("manos: %s con las dos palmas", out_.takeOff ? "despega" : "aterriza");
     if ((logTime_ += f.dt) > 30) {
         logTime_ = 0;
         auto& s = gestures_.stats;

@@ -514,6 +514,7 @@ struct App {
     float velZ = 0;
     bool jetpack = false, debugVisit = false;    // Port Dev: puede volar; y está en la visita de un Live Report
     f3::FlyState fly;
+    f3::HandFlight handFlight;  // despegar y aterrizar con las dos palmas
     bool updateTold = false;  // el aviso de versión nueva, en el título
     double updateAsk = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
@@ -2388,7 +2389,7 @@ void updateMenuRay(App& app, const XrVector3f& headPos) {
     const float eye[3] = {headPos.x, headPos.y, headPos.z};
     if (where == kNone) return app.menuRay.hide();
     app.menuRay.show(o, p, ray.from, eye, where == kPip && !app.pip.showFront ? f3::CompassView::kMain : app.compass.color);
-    if (where == kTitle) app.title.point(o);
+    if (where == kTitle && !hands.calibrating()) app.title.point(o);  // midiendo la postura, las manos no eligen
     if (where == kRace) app.raceMenu.point(o);
     if (where == kPip) pipboyPoint(app.pip, o);
     if (where == kGame) app.game.point(o);
@@ -2560,7 +2561,7 @@ bool swimMove(App& app, float body[3], float dx, float dy, float dt) {
 
 // La mochila de Port Dev (f3::flyStep). Devuelve true si vuela, y entonces ya se ha movido
 bool flyMove(App& app, float body[3], float dx, float dy, float dt) {
-    if (!app.jetpack && !app.options.rescueFlight) return app.fly = {}, false;
+    if (!app.jetpack && !app.options.rescueFlight) return app.fly = {}, app.handFlight = {}, false;
     if (dt <= 0) return app.fly.flying;
     const bool hands = HandInput::get().on();
     const float fast = !app.fly.flying ? 1.0f : hands ? 1.2f : 2.0f;  // para cruzar la zona, el doble de deprisa; con las manos se perdía el control
@@ -2570,10 +2571,15 @@ bool flyMove(App& app, float body[3], float dx, float dy, float dt) {
         vel[0] *= c, vel[1] *= c, vel[2] = speed * std::sin(app.headPitch);
     }
     const bool outside = app.exterior.active(), free = !menuInFront(app) && !app.game.movementLocked();
-    const float lift = free && hands ? 0.6f * HandInput::get().out().lift : 0;
-    if (!f3::flyStep(app.fly, body, vel, free && app.jumpHeld, free && app.descending, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
+    if (!hands || !free) app.handFlight = {};
+    if (free && hands && HandInput::get().out().takeOff && !app.fly.flying) app.handFlight.rise(body[2]);
+    if (free && hands && HandInput::get().out().land) app.handFlight.sink();
+    const float lift = free && hands ? app.handFlight.update(body[2], 0.6f * HandInput::get().out().lift, dt) : 0;
+    // Con las manos no hay botón de subir: saltar es saltar
+    if (!f3::flyStep(app.fly, body, vel, free && !hands && app.jumpHeld, free && app.descending, dt, [&app, outside](float* p, float x, float y, float& vz, float t) {
             return outside ? app.exterior.move(p, x, y, vz, t) : app.loaded->collision.move(p, x, y, vz, t);
         }, lift)) return false;
+    if (!app.fly.flying) app.handFlight = {};
     app.velZ = 0;
     app.swim.swimming = app.swim.wading = app.swim.underwater = false;
     app.onGround = !app.fly.flying;
@@ -2677,6 +2683,20 @@ void readJump(App& app) {
     app.jumpPressed = fresh && !app.sittingDown;
     app.standPressed = fresh && app.sittingDown;  // sentado, B levanta
     app.jumpHeld = down;
+}
+
+// ¿B sube en vez de saltar? Con las manos se salta aunque el vuelo esté encendido
+bool jumpFlies(const App& app) { return (app.jetpack || app.options.rescueFlight) && (!HandInput::get().on() || app.fly.flying); }
+
+// Settings > Hands > Neutral Pose: la mide HandInput y se guarda con los ajustes. Salir del menú o restablecerlos la deja como estaba
+void updateHandRest(App& app) {
+    HandInput& hands = HandInput::get();
+    int& step = app.options.restStep;
+    if (!app.title.active()) step = 0;
+    if (step == f3::HandCalibration::kReady && !hands.calibrating()) hands.calibrate();
+    else if (step == 0 && hands.calibrationStep()) hands.cancelCalibration();
+    if (hands.takeRest(app.options.rest) && !app.options.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
+    if (step != hands.calibrationStep()) step = hands.calibrationStep(), app.title.redrawOptions();
 }
 
 // Salto: solo desde el suelo y una vez por pulsación
@@ -2861,9 +2881,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.still = app.game.movementLocked();
         f.armed = app.weaponShown, f.squat = app.squat;
         f.near = app.grabNear, f.seated = app.sittingDown, f.support = app.hands.twoHanded();
-        f.canFly = app.jetpack || app.options.rescueFlight, f.flying = app.fly.flying;
+        f.mayFly = app.jetpack || app.options.rescueFlight, f.flying = app.fly.flying, f.rest = app.options.rest;
         for (int h = 0; h < 2; ++h) f.busy[h] = app.loose.held(h ? 0 : 1) != 0 || app.hands.stimHand() == h || (app.systemsUp && app.combat.combat()->grabbingBody() && app.dragHand == h);
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
+        updateHandRest(app);
         if (HandInput::get().update(app.session, f)) {
             haptic(app, 0.3f, 60);
             if (!HandInput::get().on()) app.squat = app.clicks.crouched ? 1.0f : 0.0f;
@@ -2897,7 +2918,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     // Reservar la pulsación completa para el descenso: al aterrizar no activa una puerta ni recoge objetos.
     const bool rawA = use.isActive && use.currentState;
     if (!rawA) app.descending = false;
-    else if (!app.aDown && app.fly.flying && (app.jetpack || app.options.rescueFlight) &&
+    else if (!app.aDown && app.fly.flying && !HandInput::get().on() && (app.jetpack || app.options.rescueFlight) &&
              !menuInFront(app) && !app.game.movementLocked()) app.descending = true;
     const bool aHeld = rawA && !app.descending;
     const bool aPressed = aHeld && !app.aDown;
@@ -3096,7 +3117,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.player[2] = body[2] = ground;
                 app.exteriorSnap = false;
             }
-            if (!app.jetpack && !app.options.rescueFlight) jump(app);
+            if (!jumpFlies(app)) jump(app);
             if (flyMove(app, body, dx, dy, dt)) {
             } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
             else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
@@ -3109,7 +3130,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Sentado: no se mueve ni cae
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
-        if (!app.jetpack && !app.options.rescueFlight) jump(app);
+        if (!jumpFlies(app)) jump(app);
         if (flyMove(app, body, dx, dy, dt)) {
         } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
         else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
