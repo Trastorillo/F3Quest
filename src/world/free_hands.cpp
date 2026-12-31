@@ -410,9 +410,17 @@ void HandGestures::palm(const HandGesturesInput& in, const HandShape& s, bool ha
         if (P.calm > 0.25f) airTime_ = 3;
     }
     if (P.turn != 0 && P.lift == 0) P.up += step;  // girar no sube ni baja
+    if (in.craft) {
+        // Levantarla de las piernas a su sitio no sube. Y el centro nunca queda lejos: volver un poco ya frena
+        if (y < in.head[1] - kLap) P.up = std::max(P.up, y);
+        P.up = std::clamp(P.up, y - kLiftFull, y + kCraftDown);
+        if (P.lift == 0 && std::fabs(y - P.up) < kLiftDead) P.up += (y - P.up) * (1 - std::exp(-dt / 1.5f));  // el brazo que se cansa no baja
+    }
     const float off = y - P.up;
     float want = 0;
-    if (std::fabs(off) > kLiftDead) {
+    if (in.craft && off < -kLiftDead) {
+        want = -0.25f - 0.75f * std::clamp((-off - kLiftDead) / (kCraftDown - kLiftDead), 0.0f, 1.0f);
+    } else if (std::fabs(off) > kLiftDead) {
         const float much = std::clamp((std::fabs(off) - kLiftDead) / (kLiftFull - kLiftDead), 0.0f, 1.0f);
         want = (off > 0 ? 1.0f : -1.0f) * (0.1f + 0.9f * much * std::sqrt(much));
     }

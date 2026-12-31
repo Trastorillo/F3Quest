@@ -28,8 +28,14 @@ float toward(float v, float to, float step) { return v < to ? std::min(v + step,
 
 void Vertibird::matrix(float m[16]) const {
     const float a = yaw + kPi, c = std::cos(a), s = std::sin(a);
-    const float r[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, pos[0], pos[1], pos[2], 1};
-    std::memcpy(m, r, sizeof r);
+    const float p = kNose * tilt, cp = std::cos(p), sp = std::sin(p), cb = std::cos(bank), sb = std::sin(bank);
+    const float in[3][3] = {{cb, sp * sb, -cp * sb}, {0, cp, sp}, {sb, -sp * cb, cp * cb}};  // por columnas
+    float off[3];
+    for (int k = 0; k < 3; ++k) off[k] = kLean[k] - (in[0][k] * kLean[0] + in[1][k] * kLean[1] + in[2][k] * kLean[2]);
+    const auto put = [&](float* o, const float* v, float w) { o[0] = c * v[0] - s * v[1], o[1] = s * v[0] + c * v[1], o[2] = v[2], o[3] = w; };
+    for (int i = 0; i < 3; ++i) put(m + 4 * i, in[i], 0);
+    put(m + 12, off, 1);
+    for (int k = 0; k < 3; ++k) m[12 + k] += pos[k];
 }
 
 void Vertibird::toWorld(const float p[3], float out[3]) const {
@@ -38,9 +44,17 @@ void Vertibird::toWorld(const float p[3], float out[3]) const {
     for (int k = 0; k < 3; ++k) out[k] = m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k];
 }
 
+void Vertibird::lean(float turn, float ahead, float across, float dt) {
+    // Parado en el aire se ladea poco; en marcha, como en una curva
+    const float t = std::clamp(turn / kTurn, -1.0f, 1.0f), fast = std::clamp(ahead / kSpeed, 0.0f, 1.0f);
+    // De lado, solo si va despacio y sin girar: en una curva lo que queda de la marcha de antes la ladearía hacia fuera
+    const float want = t * (0.05f + 0.15f * fast) - 0.10f * std::clamp(across / kSide, -1.0f, 1.0f) * (1 - std::fabs(t)) * (1 - fast) * (1 - fast);
+    bank += (want - bank) * (1 - std::exp(-1.8f * dt));
+}
+
 bool Vertibird::floorAt(float x, float y, float z, const VertibirdWorld& w, float& floor, float* ceiling) const {
     Vertibird at = *this;
-    at.pos[0] = x, at.pos[1] = y, at.pos[2] = z;
+    at.pos[0] = x, at.pos[1] = y, at.pos[2] = z, at.tilt = at.bank = 0;
     bool any = false;
     floor = -1e9f;
     if (ceiling) *ceiling = 1e9f;
@@ -69,7 +83,7 @@ bool Vertibird::floorAt(float x, float y, float z, const VertibirdWorld& w, floa
 
 bool Vertibird::landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const {
     Vertibird at = *this;
-    at.pos[0] = x, at.pos[1] = y, at.pos[2] = z;
+    at.pos[0] = x, at.pos[1] = y, at.pos[2] = z, at.tilt = at.bank = 0;
     float lo = 1e9f, hi = -1e9f;
     for (const Under& u : kWheels) {
         const float local[3] = {u.x, u.y, 0};
@@ -164,6 +178,13 @@ void Vertibird::collide(float feet[3]) const {
 }
 
 void Vertibird::follow(const float at[3], float heading, bool inAir, float props, float engines, float dt) {
+    // Lo que se ladea no viene en el mensaje: sale de cómo se mueve
+    if (const float d[2] = {at[0] - pos[0], at[1] - pos[1]}; here && inAir && dt > 0 && std::hypot(d[0], d[1]) < 300) {
+        const float fx = -std::sin(heading), fy = std::cos(heading);
+        lean(std::remainder(heading - yaw, 2 * kPi) / dt, (d[0] * fx + d[1] * fy) / dt, (d[0] * fy - d[1] * fx) / dt, dt);
+    } else {
+        lean(0, 0, 0, dt);
+    }
     here = true, flying = inAir;
     std::memcpy(pos, at, sizeof pos);
     yaw = heading, power = props, tilt = engines;
@@ -177,6 +198,7 @@ Vertibird::Note Vertibird::update(const VertibirdInput& in, float dt, const Vert
     if (!flying) {
         vel[0] = vel[1] = vel[2] = turning = 0;
         tilt = toward(tilt, 0, 0.6f * dt);
+        lean(0, 0, 0, dt);
         if (!aboard || in.lift < 0.3f || power < kReadyPower) return Note::kNone;
         flying = true;
         return Note::kTookOff;
@@ -188,6 +210,11 @@ Vertibird::Note Vertibird::update(const VertibirdInput& in, float dt, const Vert
     const float yawWas = yaw;
     yaw = std::remainder(yaw + turning * dt, 2 * kPi);
     if (!floorAt(pos[0], pos[1], pos[2], w, floor) || floor > pos[2] + 60) yaw = yawWas, turning = 0;
+    // La marcha gira en buena parte con él: si no, en las curvas derrapa
+    if (const float a = 0.75f * std::remainder(yaw - yawWas, 2 * kPi); a != 0) {
+        const float c = std::cos(a), s = std::sin(a), x = vel[0];
+        vel[0] = c * x - s * vel[1], vel[1] = s * x + c * vel[1];
+    }
     // Hacia dónde: acelera despacio y frena algo más deprisa
     const float fx = -std::sin(yaw), fy = std::cos(yaw), rx = fy, ry = -fx;
     const float ahead = in.forward * (in.forward > 0 ? kSpeed : kBack), across = in.side * kSide;
@@ -253,6 +280,7 @@ Vertibird::Note Vertibird::update(const VertibirdInput& in, float dt, const Vert
     // Los motores se echan hacia donde va
     const float along = (vel[0] * fx + vel[1] * fy) / kSpeed;
     tilt += (0.95f * along - tilt) * std::min(1.0f, 1.5f * dt);
+    lean(turning, along * kSpeed, vel[0] * rx + vel[1] * ry, dt);
     return note;
 }
 
@@ -611,14 +639,18 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]) {
     }
 }
 
-void Vertibird::radioScreen(float middle[3], float right[3]) const {
-    const float a[3] = {0, kRadioFront + kCabinAt[1], kRadioTop - kRadioHigh / 2 + kCabinAt[2]}, b[3] = {a[0] - kRadioWide / 2, a[1], a[2]};
-    toWorld(a, middle), toWorld(b, right);
+void Vertibird::radioScreen(float middle[3], float right[3], float top[3]) const {
+    const float a[3] = {0, kRadioFront + kCabinAt[1], kRadioTop - kRadioHigh / 2 + kCabinAt[2]}, b[3] = {a[0] - kRadioWide / 2, a[1], a[2]}, c[3] = {a[0], a[1], a[2] + kRadioHigh / 2};
+    toWorld(a, middle), toWorld(b, right), toWorld(c, top);
 }
 
-void radioPanel(const float a[3], const float b[3], float model[16]) {
-    const float x = b[0] - a[0], z = b[2] - a[2], l = std::max(1e-4f, std::hypot(x, z));  // siempre de pie: el aparato no cabecea
-    const float m[16] = {x / l, 0, z / l, 0, 0, 1, 0, 0, -z / l, 0, x / l, 0, a[0], a[1], a[2], 1};
+void radioPanel(const float a[3], const float b[3], const float c[3], float model[16]) {
+    float x[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, y[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    for (float* v : {x, y}) {
+        const float l = std::max(1e-4f, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+        for (int k = 0; k < 3; ++k) v[k] /= l;
+    }
+    const float m[16] = {x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0], 0, a[0], a[1], a[2], 1};
     std::memcpy(model, m, sizeof m);
 }
 

@@ -285,7 +285,7 @@ int flight(const std::string& dir) {
             v.toWorld(kVertibirdSeats[i ? 1 : 0].eye, p.eye);
             p.feetZ = p.eye[2] - 87, p.headYaw = v.yaw;
         } else if (i) return;
-        p.ride.on = true, p.ride.flying = v.flying, p.ride.yaw = v.yaw, p.ride.power = v.power;
+        p.ride.on = true, p.ride.flying = v.flying, p.ride.yaw = v.yaw, p.ride.power = v.power, p.ride.tilt = v.tilt;
         p.ride.seat = !aboard[i] ? f3net::Ride::kNone : i ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
         std::memcpy(p.ride.pos, v.pos, sizeof v.pos);
     };
@@ -299,8 +299,8 @@ int flight(const std::string& dir) {
         listen(p, 0);
         Vertibird& v = craft[0];
         const float k = float(t.now - from) * 0.8f;
-        v.here = v.flying = true, v.power = 1, v.yaw = std::remainder(k, 6.2831853f);
-        v.pos[0] = base[0] + out + 1500 * std::cos(k), v.pos[1] = base[1] + 1500 * std::sin(k), v.pos[2] = base[2] + 2000;
+        const float at[3] = {base[0] + out + 1500 * std::cos(k), base[1] + 1500 * std::sin(k), base[2] + 2000};
+        v.follow(at, std::remainder(k, 6.2831853f), true, 1, 0.9f, 0.02f);  // inclinado, como de verdad
         sit(p, 0);
     };
     for (int i = 1; i < 3; ++i) r.p(i).dress = [&, i](f3net::Pose& p) {

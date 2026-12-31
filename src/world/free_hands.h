@@ -64,6 +64,7 @@ struct HandGesturesInput {
     bool seated = false;         // en una silla: subir la palma levanta de ella, y no se agacha
     bool support = false;        // la izquierda sujeta el arma: hasta que la suelte no anda ni hace nada más
     bool mayFly = false, flying = false;  // el ajuste de volar está encendido; y va por el aire
+    bool craft = false;          // y es pilotando el Vertibird, con las piernas debajo de la mano
 };
 
 // Lo que haría cada botón del mando
@@ -125,6 +126,8 @@ public:
     static constexpr float kFall = 1.0f;                       // m/s: el brazo que se deja caer no agacha
     static constexpr float kJump = 0.07f, kJumpLag = 0.15f;    // el tirón hacia arriba: lo que deja atrás a una referencia que la sigue en esos segundos
     static constexpr float kLiftDead = 0.04f, kLiftFull = 0.28f;  // volar: nada y a tope
+    // Pilotando: bajar pide mucho menos, y por debajo de kLap (metros bajo los ojos) la mano está en las piernas, no en su sitio
+    static constexpr float kCraftDown = 0.12f, kLap = 0.50f;
     static constexpr float kPalmsUp = 0.15f, kPalmsMove = 0.10f;  // las dos palmas arriba: segundos antes de contar y metros que hay que moverlas
     static constexpr float kStowed = 1.0f, kWary = 3.0f;       // tras guardar el arma: lo que no puede salir, y lo que cuesta algo más
     static constexpr float kThumbUp = 0.6f, kThumbDown = 0.4f;  // lo que apunta hacia arriba en la mano de pistola

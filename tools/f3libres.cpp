@@ -183,6 +183,16 @@ int libresCommand(int, char**) {
           const float d = up(s, -0.09f), e = up(s, -0.20f);
           check(d < -0.05f && e < 2 * d && e < -0.95f, "bajarla baja, igual");
           s.pose[1] = &kFist; s.run(0.4f); check(s.o.lift == 0, "cerrarla deja quieto en el aire"); check(s.buttons() == 0, "y no aprieta nada"); }
+        // Pilotando el Vertibird, sentado: la mano a la altura del codo, y las piernas 14 cm más abajo
+        const auto pilot = [&](Sim& s, float under) { s.in.flying = s.in.craft = true, s.in.head[1] = s.at[1][1] + under, s.pose[1] = &open, s.run(0.4f); };
+        { Sim s; pilot(s, 0.47f); const float a = up(s, -0.06f), b = up(s, -0.07f);
+          std::printf("  pilotando, 6 y 13 cm por debajo: %.2f y %.2f\n", double(a), double(b));
+          check(a < -0.3f && b < -0.95f, "pilotando, bajarla un poco ya baja, y en 13 cm a tope"); check(up(s, 0.10f) == 0, "y volver un poco frena");
+          check(up(s, 0.30f) > 0.5f && up(s, -0.33f) < -0.2f, "de subir a bajar no hace falta llegar a las piernas"); }
+        { Sim s; pilot(s, 0.64f); s.lifted = 0; check(up(s, 0.13f) == 0 && s.lifted == 0, "levantarla de las piernas a su sitio no sube"); check(up(s, 0.15f) > 0.2f, "seguir subiéndola, sí");
+          s.slide(1, 0, -0.26f, 0, 0.6f), s.run(0.8f); check(s.o.lift < -0.9f, "y dejarla otra vez en las piernas baja y aterriza"); }
+        { Sim s; pilot(s, 0.47f); s.lifted = 0; s.slide(1, 0, -0.10f, 0, 12); check(s.lifted == 0, "el brazo que se cansa poco a poco no baja"); }
+        { Sim s; pilot(s, 0.47f); s.lean(1, 0, 48, 0.3f); s.run(1); check(s.lifted == 0 && s.o.turn[0] > 0.8f, "y girar no sube ni baja"); }
         { Sim s; s.in.mayFly = s.in.flying = true; s.pose[1] = &open; s.roll[1] = 180; s.run(0.4f); check(up(s, 0.2f) == 0, "con la palma hacia arriba, nada"); }
         { Sim s; s.in.mayFly = s.in.flying = true; s.fist(0); s.pose[1] = &open; s.run(0.4f); s.lean(1, 0, 48, 0.3f); s.run(1); s.lean(1, 0, 0, 0.2f); s.run(0.4f); s.lean(1, 0, -30, 0.3f); s.run(1); check(s.lifted == 0 && s.o.turn[0] < -0.8f, "girar a los dos lados ni sube ni baja"); }
         { Sim s; s.in.mayFly = s.in.flying = true; s.pose[1] = &open; s.run(0.4f); up(s, 0.2f); s.in.menu = true; s.run(0.1f); check(s.o.lift == 0, "con un menú delante, quieto"); }

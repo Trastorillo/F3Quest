@@ -6,6 +6,7 @@
 //                         puesto <salida.png> <x> <y> <z> <rumbo> <inclinación> [hélices 0-1] [motores rad]   el que se pilota, desde ahí
 //                         piezas <salida.png> <x> <y> <z> <rumbo> <inclinación> <ficha,x,y,z[,giro]>...   juntas, desde ahí (grados)
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -421,6 +422,45 @@ int flight() {
     fly(a, flat, {1, 0.2f, 0.4f, 0.2f}, 8, 90), fly(b, flat, {1, 0.2f, 0.4f, 0.2f}, 8, 36);
     std::snprintf(line, sizeof line, "a 36 y a 90 Hz va igual: se separa %.0f de %.0f", std::hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]), std::hypot(a.pos[0], a.pos[1]));
     check(std::hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]) < 250, line);
+    {
+        // La inclinación: morro abajo al avanzar, se ladea hacia donde gira, y los de delante no lo notan en los ojos
+        std::puts("La inclinación");
+        Vertibird l;
+        l.here = l.flying = l.aboard = true, l.power = 1, l.pos[2] = 3000;
+        const auto at = [&](float x, float y, float z) { const float p[3] = {x, y, z}; float o[3]; l.toWorld(p, o); return std::array<float, 3>{o[0] - l.pos[0], o[1] - l.pos[1], o[2] - l.pos[2]}; };
+        // En grados: lo que baja el morro, y lo que baja el lado derecho de quien mira al morro
+        const auto nose = [&] { return std::asin((at(0, 200, 0)[2] - at(0, -400, 0)[2]) / 600) * 57.2958f; };
+        const auto right = [&] { return std::asin((at(300, 0, 0)[2] - at(-300, 0, 0)[2]) / 600) * 57.2958f; };
+        float eyes = 0, step = 0, was[2] = {0, 0};
+        const auto go = [&](VertibirdInput in, float s) {
+            for (int i = 0; i < int(s * 72); ++i) {
+                fly(l, Fake(), in, 1.01f / 72);
+                for (int k = 0; k < 2; ++k) eyes = std::max(eyes, std::fabs(at(kVertibirdSeats[k].eye[0], kVertibirdSeats[k].eye[1], kVertibirdSeats[k].eye[2])[2] - kVertibirdSeats[k].eye[2]));
+                const float now[2] = {nose(), right()};
+                for (int k = 0; k < 2; ++k) step = std::max(step, std::fabs(now[k] - was[k]) * 72), was[k] = now[k];
+            }
+        };
+        go({1, 0, 0, 0}, 6);
+        const float n = nose(), r0 = right();
+        go({1, 0, 1, 0}, 4);
+        const float r1 = right();
+        go({1, 0, -1, 0}, 5);
+        const float r2 = right();
+        std::printf("  avanzando, morro %.1f grados abajo; girando a la derecha se ladea %.1f, y a la izquierda %.1f; hasta %.0f grados/s; los ojos se mueven %.1f\n", n, r1, r2, step, eyes);
+        check(n > 7 && n < 13 && std::fabs(r0) < 0.5f, "avanzando baja el morro");
+        check(r1 > 7 && r1 < 15 && std::fabs(r1 + r2) < 1, "en las curvas se ladea hacia dentro");
+        check(step < 25 && eyes < 12, "despacio, y sin mover los ojos de su sitio");
+        // El invitado lo deduce de cómo se mueve
+        Vertibird g;
+        for (int i = 0; i < 72 * 4; ++i) fly(l, Fake(), {1, 0, 1, 0}, 1.01f / 72), g.follow(l.pos, l.yaw, true, 1, l.tilt, 1 / 72.0f);
+        check(std::fabs(g.bank - l.bank) < 0.02f && g.tilt == l.tilt, "los invitados lo ven igual de inclinado");
+        go({-1, 0, 0, 0}, 5);
+        check(nose() < -1.5f, "hacia atrás, el morro arriba");
+        go({0, 0, 0, 0}, 6);
+        check(std::fabs(nose()) < 0.5f && std::fabs(right()) < 0.5f, "parado en el aire, recto");
+        go({0, 0, 0, -1}, 15);
+        check(!l.flying && std::fabs(nose()) < 0.1f && std::fabs(right()) < 0.1f, "y posado, plano");
+    }
     std::printf("%d mal\n", bad);
     return bad ? 1 : 0;
 }
@@ -547,10 +587,11 @@ int radio() {
             Vertibird v;
             v.here = true, v.yaw = yaw, v.pos[0] = 5000, v.pos[1] = -3000, v.pos[2] = 900;
             const auto metres = [&](const float w[3], float o[3]) { o[0] = (w[0] - v.pos[0]) / 70, o[1] = (w[2] - v.pos[2]) / 70, o[2] = -(w[1] - v.pos[1]) / 70; };
-            float mw[3], rw[3], ew[3], mid[3], right[3], eye[3], model[16];
-            v.radioScreen(mw, rw), v.toWorld(kVertibirdSeats[seat].eye, ew);
-            metres(mw, mid), metres(rw, right), metres(ew, eye);
-            radioPanel(mid, right, model);
+            float mw[3], rw[3], tw[3], ew[3], mid[3], right[3], top[3], eye[3], model[16];
+            v.tilt = yaw * 0.5f, v.bank = yaw * 0.1f;  // inclinado también
+            v.radioScreen(mw, rw, tw), v.toWorld(kVertibirdSeats[seat].eye, ew);
+            metres(mw, mid), metres(rw, right), metres(tw, top), metres(ew, eye);
+            radioPanel(mid, right, top, model);
             MenuPointer p;
             MenuPointer::Panel panel;
             panel.id = &r, panel.model = model, panel.hits = &hits, panel.halfW = kRadioWide / 2 / 70, panel.halfH = kRadioHigh / 2 / 70;

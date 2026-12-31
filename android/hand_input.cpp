@@ -161,7 +161,7 @@ bool HandInput::update(XrSession session, const HandInputFrame& f) {
     right_ = in.hand[1], std::memcpy(head_, f.head, sizeof head_), yaw_ = f.headYaw;
     in.menu = menu_ = f.menu, in.pointer = f.pointer, in.pip = f.pip, in.pipWrist = f.pipWrist, in.vats = f.vats, in.map = f.map, in.still = f.still, in.armed = f.armed;
     in.squat = f.squat, in.near = f.near, in.seated = f.seated, in.support = f.support;
-    in.mayFly = f.mayFly, in.flying = f.flying, in.rest = f.rest;
+    in.mayFly = f.mayFly, in.flying = f.flying, in.craft = f.craft, in.rest = f.rest;
     in.busy[0] = f.busy[0], in.busy[1] = f.busy[1];
     in.menuPressed = menuPressed && !menuWas_;
     menuWas_ = menuPressed;

@@ -267,7 +267,10 @@ en toda su longitud si se pone en (0, -200, 220). De la cabina se quita todo lo 
 
 - `src/world/vertibird.*`: vuelo, frenado ante las paredes, sitios donde posarse y piezas. `android/vertibird_vr.h`: carga y pintado.
   `pilotVertibird` y `updateVertibird` (main.cpp): mandos, subir, bajar y sonido.
-- La cabina no se inclina nunca, para no marear: solo se echan los motores.
+- Al avanzar baja el morro y en las curvas se ladea (`kNose`, `lean`), alrededor de la cabeza de los de delante. Se mueve la cabina,
+  no la vista: el horizonte sigue recto, para no marear. Los invitados lo deducen de cómo se mueve; en los mensajes no va nada nuevo.
+- Sin mandos, sentado, la mano no tiene sitio para bajar: pilotando (`HandGesturesInput::craft`) 4 cm ya bajan y 12 son a tope, y
+  levantarla de las piernas a su altura no sube.
 - Dentro no hacen daño al jugador y no se guarda hasta bajar.
 - Con amigos lo pone y lo pilota el anfitrión, y los invitados suben a su lado (`kVertibirdSeats`). Cada postura lleva detrás un
   paquete `kRide` con el sitio del aparato en ese momento; `seatFriend` sienta a cada uno en el de aquí, para que no tiemble a toda

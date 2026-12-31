@@ -2404,13 +2404,13 @@ void pointRadio(App& app, const float eye[3], XrTime now) {
         ray.dir[0] = -2 * (q.x * q.z + q.w * q.y), ray.dir[1] = -2 * (q.y * q.z - q.w * q.x), ray.dir[2] = -(1 - 2 * (q.x * q.x + q.y * q.y));
         ray.press = app.triggerDown;
     }
-    float w[2][3], s[2][3];
-    app.vertibird.craft.radioScreen(w[0], w[1]);
+    float w[3][3], s[3][3];
+    app.vertibird.craft.radioScreen(w[0], w[1], w[2]);
     const Mat4 m = worldToStage(app);
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 3; ++i)
         for (int k = 0; k < 3; ++k) s[i][k] = m.m[k] * w[i][0] + m.m[4 + k] * w[i][1] + m.m[8 + k] * w[i][2] + m.m[12 + k];
     float model[16];
-    f3::radioPanel(s[0], s[1], model);
+    f3::radioPanel(s[0], s[1], s[2], model);
     f3::MenuPointer::Panel p;
     p.id = &r, p.model = model, p.hits = &r.hits;
     p.halfW = f3::kRadioWide / 2 / kUnitsPerMeter, p.halfH = f3::kRadioHigh / 2 / kUnitsPerMeter;
@@ -3147,7 +3147,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         f.still = app.game.movementLocked();
         f.armed = app.weaponShown, f.squat = app.squat;
         f.near = app.grabNear, f.seated = app.sittingDown, f.support = app.hands.twoHanded();
-        f.mayFly = (app.jetpack || app.options.rescueFlight) && !app.vertibird.craft.aboard, f.flying = app.fly.flying || app.vertibird.craft.aboard, f.rest = app.options.rest;
+        f.mayFly = (app.jetpack || app.options.rescueFlight) && !app.vertibird.craft.aboard, f.flying = app.fly.flying || app.vertibird.craft.aboard, f.craft = app.vertibird.craft.aboard, f.rest = app.options.rest;
         for (int h = 0; h < 2; ++h) f.busy[h] = app.loose.held(h ? 0 : 1) != 0 || app.hands.stimHand() == h || (app.systemsUp && app.combat.combat()->grabbingBody() && app.dragHand == h);
         f.focused = app.state == XR_SESSION_STATE_FOCUSED;
         updateHandRest(app);

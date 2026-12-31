@@ -45,6 +45,10 @@ public:
     float vel[3] = {0, 0, 0}, turning = 0;
     float power = 0;               // hélices, de 0 a 1. Hasta kReadyPower no despega
     float spin = 0, tilt = 0;      // giro de las hélices, y motores hacia delante (rad)
+    // Se inclina al volar: el morro baja con los motores (tilt), y se ladea hacia donde gira (bank, + a la izquierda). Alrededor de la
+    // cabeza de los de delante, y ellos siguen viendo el horizonte recto: se mueve la cabina, no la vista
+    float bank = 0;
+    static constexpr float kNose = 0.18f, kLean[3] = {0, -316, 189};
     static constexpr float kReadyPower = 0.75f;
 
     // Busca sitio llano cerca de at, a ser posible delante, y lo deja posado con el morro de lado. false: no cabe
@@ -56,8 +60,8 @@ public:
     Note update(const VertibirdInput& in, float dt, const VertibirdWorld& w);
     // ¿Se puede subir desde ahí, mirando hacia dir (horizontal)?
     bool within(const float feet[3], const float dir[2]) const;
-    // La pantalla de la radio, en el mundo: su centro y el centro de su borde derecho, vista desde los asientos
-    void radioScreen(float middle[3], float right[3]) const;
+    // La pantalla de la radio, en el mundo: su centro y el centro de sus bordes derecho y de arriba, vista desde los asientos
+    void radioScreen(float middle[3], float right[3], float top[3]) const;
     // Dónde pisa el piloto al bajar. false: no hay sitio
     bool exitSpot(const VertibirdWorld& w, float out[3], bool right = false) const;  // right: el que va a su lado
     // Empuja a quien anda contra el casco posado, en horizontal
@@ -69,6 +73,7 @@ public:
 private:
     // Hasta dónde puede bajar en (x, y): lo que tiene debajo el casco, las alas y la cola. ceiling: y subir
     bool floorAt(float x, float y, float z, const VertibirdWorld& w, float& floor, float* ceiling = nullptr) const;
+    void lean(float turn, float ahead, float across, float dt);
     bool landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const;
 };
 
@@ -86,6 +91,6 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]);
 // La postura del piloto (loadPlayerSeat). Sin Broken Steel no está
 const char* vertibirdSeatPose();
 // Lo que da radioScreen, ya en metros y con Y arriba -> la matriz del panel para señalarlo (MenuPointer::Panel::model)
-void radioPanel(const float middle[3], const float right[3], float model[16]);
+void radioPanel(const float middle[3], const float right[3], const float top[3], float model[16]);
 
 }  // namespace f3

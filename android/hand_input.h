@@ -18,7 +18,7 @@ struct HandInputFrame {
     bool menu = false, pointer = false, pip = false, pipWrist = false, vats = false, map = false, still = false, armed = false, busy[2] = {false, false};
     bool near = false, seated = false, support = false;  // la derecha tiene algo que coger al lado; en una silla; la izquierda sujeta el arma
     float squat = 0;
-    bool mayFly = false, flying = false;
+    bool mayFly = false, flying = false, craft = false;
     f3::HandRest rest;    // la postura de descanso, de los ajustes
     bool focused = true;  // el juego es lo que tiene delante (no el menú de las gafas)
 };

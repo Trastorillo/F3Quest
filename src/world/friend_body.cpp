@@ -118,7 +118,8 @@ void poseFriendHead(const PlayerBody& b, const BodyPoseState& st, const f3net::P
 void seatFriend(f3net::Pose& p, const Vertibird& here, int seat) {
     if (!p.ride.on || p.ride.seat == f3net::Ride::kNone || seat < 0 || seat > 2) return;
     Vertibird there;
-    std::memcpy(there.pos, p.ride.pos, sizeof there.pos), there.yaw = p.ride.yaw;
+    std::memcpy(there.pos, p.ride.pos, sizeof there.pos), there.yaw = p.ride.yaw, there.tilt = p.ride.tilt;
+    there.bank = here.bank;  // es el mismo aparato: lo que se ladea no viene en el mensaje
     const VertibirdSeat &from = kVertibirdSeats[p.ride.seat == f3net::Ride::kPilot ? 0 : 1], &to = kVertibirdSeats[seat];
     float a[3], b[3];
     there.toWorld(from.eye, a), here.toWorld(to.eye, b);
