@@ -55,7 +55,7 @@ public:
     // En el vertibird, hasta el borde del mapa (ExteriorStreamer::fly)
     static constexpr float kFlyMeters = 7500.0f;
     float farMeters() const { return flying_ ? kFlyMeters : kFarMeters; }
-    void fly(bool on) { flying_ = on; }
+    void fly(bool on, float yaw, float turning) { flying_ = on, flyYaw_ = yaw, flyTurn_ = turning; }
     // Para el próximo draw: la cabina en la que van los ojos. De lo de fuera se pinta lo que se ve por sus ventanas. nullptr: nada
     void windows(const f3::CellScene* cabin, f3::Occluders* walls) { cabin_ = cabin, walls_ = walls; }
 
@@ -270,6 +270,7 @@ private:
         int quadFirst[4] = {0, 0, 0, 0}, quadCount[4] = {0, 0, 0, 0};  // índices de cada cuadrante (con faldón)
         bool terrainUp = false;
         bool uploaded = false;
+        double shownAt = 0;                 // volando, desde cuándo se ve (nowMs); 0: desde siempre
         f3::SceneFx fx;                     // partículas, haces y piezas que se mueven solas
         f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas
         // Personajes: paleta de huesos de cada forma con piel, por colocación (filas de 4 floats, 3 por hueso)
@@ -348,6 +349,7 @@ private:
         const Cell* cell;
         size_t placement;
         const Model* model;
+        float show = 1;  // lo que va apareciendo (FlightView::shows)
     };
     // Lo que tapan los edificios y el terreno, un mapa por ojo (world/occlusion.h). Solo si hay tanto que pintar que sale a cuenta
     static constexpr size_t kCoverFrom = 700;  // llamadas de pintado
@@ -357,11 +359,14 @@ private:
     bool coverOn_ = false;
     const f3::CellScene* cabin_ = nullptr;  // windows()
     f3::Occluders* walls_ = nullptr;
-    bool flying_ = false, flew_ = false;  // fly()
+    bool flying_ = false, flew_ = false, high_ = false;  // fly()
+    float flyYaw_ = 0, flyTurn_ = 0;
+    float farTiny_ = f3::FlightView::kStart, load_ = 0;  // FlightView::afford
+    size_t nearCalls_ = 0;
+    int sector_ = -1;  // hacia dónde mira (FlightView::sector) y si va alto
+    static float age(const Cell& c);  // segundos que lleva puesta; mucho, si no tiene que ir apareciendo
     float speed_[2] = {0, 0}, was_[2] = {0, 0};  // del aparato, para pedir antes las celdas hacia las que va
     double wasAt_ = 0;
-    // Volando, lo que de tan lejos no llega a unos píxeles no se pinta: radio entre distancia
-    static constexpr float kFlyTiny = 0.008f;
     size_t covered_ = 0;  // para el registro: llamadas que se han quitado
     void hideCovered(const float vp[16], const float eye[3]);
     std::vector<std::pair<float, const Cell*>> ground_;  // terreno, de cerca a lejos
@@ -373,8 +378,8 @@ private:
     mutable f3::ExteriorWalk walk_;  // move() es const para main.cpp
     void updateHoles();
     float holeTerrain_[4] = {1, 1, 0, 0};
-    static constexpr int kHoleSide = 2 * kObjectRadius + 1;  // celdas con objetos alrededor del jugador (5x5 = 25 bits)
-    uint32_t holeBits_ = 0;
+    static constexpr int kHoleSide = 2 * kTerrainRadius + 1;  // celdas con objetos alrededor del jugador: una fila en cada entero
+    int holeBits_[kHoleSide] = {};
 
     Cell* cellOfRef(uint32_t ref, int& placement);
     std::vector<std::pair<int, int>> shown_;
@@ -486,13 +491,13 @@ private:
     } tu_{}, tf_{};  // de terrainProg_ y farTerrain_
     struct ObjectU {
         GLint vp, model, eye, ambient, sun, sunDir, fogColor, fog, tex, hasTex, unlit, alphaRef, alphaTop, matAlpha, emissive, glow, hasGlow, relief, hasRelief, gloss,
-            additive, tint, hole, holeBits, holeCell0, grade, gradeOff, skinned, lightCount, lightPos, lightColor,
+            additive, tint, hole, holeBits, holeOn, show, holeCell0, grade, gradeOff, skinned, lightCount, lightPos, lightColor,
             lightRadius;
     } ou_{}, os_{}, uf_[2]{};  // de objectProg_, solidProg_ y farProg_
     // Lo último que se le ha mandado a cada programa en este ojo, para no repetirlo. -2 y NAN: no se sabe
     struct Sent {
         int skinned = -2, hasTex = -2, unlit = -2, hasGlow = -2, hasRelief = -2, additive = -2, lights = -2, hole = -2;
-        float alphaRef = NAN, matAlpha = NAN, gloss = NAN, emissive[3] = {NAN, NAN, NAN};
+        float alphaRef = NAN, matAlpha = NAN, gloss = NAN, show = NAN, emissive[3] = {NAN, NAN, NAN};
     };
 };
 

@@ -928,7 +928,9 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
         const int cx = cellCoord(v.pos[0]), cy = cellCoord(v.pos[1]);
         // Lo que hay que pintar: cajas, con sus triángulos y sus llamadas
         enum { kObjects, kGround, kFarGround, kFarThings, kKinds };
-        struct Piece { int kind; float lo[3], hi[3]; size_t tris, calls; int ring, lead; float size; };
+        struct Piece { int kind; float lo[3], hi[3]; size_t tris, calls; int ring, lead; float size; bool fan = false; };
+        FlightView view;
+        view.on = view.high = true, view.aim(v.pos, v.yaw, 0);
         // Con la carga adelantada una celda hacia donde va
         const int ax = cellCoord(v.pos[0] - std::sin(v.yaw) * kExteriorCellSize), ay = cellCoord(v.pos[1] + std::cos(v.yaw) * kExteriorCellSize);
         double spent[4] = {};
@@ -948,13 +950,14 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                         }
                 }
         };
-        for (int y = cy - 4; y <= cy + 4; ++y)
-            for (int x = cx - 4; x <= cx + 4; ++x) {
+        for (int y = cy - 5; y <= cy + 5; ++y)
+            for (int x = cx - 5; x <= cx + 5; ++x) {
+                const bool inFan = view.want(x, y, ax, ay) == FlightView::Want::kWhole;
                 const int ring = std::max(std::abs(x - cx), std::abs(y - cy));
                 ExteriorCell c;
                 const int lead = std::max(std::abs(x - ax), std::abs(y - ay));
                 const auto t0 = clock();
-                if (!buildExteriorCell(esm, gd, ws, tex, x, y, ring <= 3, c)) continue;
+                if ((ring > 4 && !inFan) || !buildExteriorCell(esm, gd, ws, tex, x, y, ring <= 3 || inFan, c)) continue;
                 spent[ring <= 3 ? 0 : 1] += since(t0), ++built[ring <= 3 ? 0 : 1];
                 if (c.hasLand)
                     for (int q = 0; q < 4; ++q) {
@@ -968,6 +971,7 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                     Piece p{kObjects, {}, {}, 0, 0, ring, lead, q.radius};
                     for (const NifShape& s : c.scene.models[size_t(q.model)].shapes) p.tris += s.indices.size() / 3, ++p.calls;
                     for (int k = 0; k < 3; ++k) p.lo[k] = q.center[k] - q.radius, p.hi[k] = q.center[k] + q.radius;
+                    p.fan = inFan;
                     if (q.radius > 0) all.push_back(p);
                 }
             }
@@ -991,7 +995,9 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
             size_t horizon[2] = {};
             for (const bool fly : {false, true}) {
                 ExteriorStreamer st(esmP, gdP, wsP, 2, 4, nullptr, 40, 12);
-                st.fly(fly);
+                FlightView view;
+                view.on = fly, view.at[0] = v.pos[0] / kExteriorCellSize, view.at[1] = v.pos[1] / kExteriorCellSize;
+                st.fly(view);
                 st.center(cx, cy);
                 const auto t0 = clock();
                 double near = 0, far = 0;
@@ -1007,7 +1013,7 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                 st.takeReady();
                 std::printf("%s: las de al lado a los %.0f ms, el horizonte entero (%zu bloques) a los %.0f, todo a los %.0f\n", fly ? "volando" : "a pie", near, horizon[fly], far, since(t0));
                 // Al bajarse sobran los bloques de más
-                st.fly(false);
+                st.fly({});
                 left = st.center(cx, cy).size();
                 std::printf("  al bajarse se sueltan %zu\n", left);
                 check(fly ? left + horizon[0] >= horizon[1] && left > 0 : left == 0, "al bajarse se queda lo de a pie");
@@ -1057,7 +1063,7 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                     writePng(name, Occlusion::kSize, Occlusion::kSize, px);
                 }
             }
-            struct Sum { size_t tris = 0, calls = 0; } now[kKinds], win[kKinds], far[5], next[4];
+            struct Sum { size_t tris = 0, calls = 0; } now[kKinds], win[kKinds], far[5], next[4], was;
             for (const Piece& p : all) {
                 const float c[3] = {(p.lo[0] + p.hi[0]) / 2, (p.lo[1] + p.hi[1]) / 2, (p.lo[2] + p.hi[2]) / 2};
                 const float rad = std::sqrt(std::pow(p.hi[0] - c[0], 2.0f) + std::pow(p.hi[1] - c[1], 2.0f) + std::pow(p.hi[2] - c[2], 2.0f));
@@ -1081,10 +1087,11 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                 }
                 // Lo que se propone: lo que se ve por las ventanas, con las celdas adelantadas, sin lo que no se distingue y más lejos
                 const float away = std::sqrt(std::pow(c[0] - v.pos[0], 2.0f) + std::pow(c[1] - v.pos[1], 2.0f) + std::pow(c[2] - v.pos[2], 2.0f));
-                static const float tiny = std::getenv("F3_MENUDO") ? float(std::atof(std::getenv("F3_MENUDO"))) : 0.006f; static const int things = std::getenv("F3_EDIFICIOS") ? std::atoi(std::getenv("F3_EDIFICIOS")) : 20;
-                if (seen && (p.kind == kObjects ? p.lead <= 2 && p.size > away * tiny : p.kind == kGround ? p.ring <= 4 : p.kind == kFarGround || p.ring <= things))
+                static const int things = std::getenv("F3_EDIFICIOS") ? std::atoi(std::getenv("F3_EDIFICIOS")) : 20;
+                if (seen && (p.kind == kObjects ? p.fan && p.size > away * FlightView::tiny(away) : p.kind == kGround ? p.ring <= 4 : p.kind == kFarGround || p.ring <= things))
                     next[p.kind].tris += p.tris, next[p.kind].calls += p.calls;
                 const int reach = p.kind == kObjects ? 2 : p.kind == kGround ? 4 : p.kind == kFarGround ? 40 : 12;
+                if (seen && p.kind == kObjects && p.lead <= 2 && p.size > away * 0.008f) was.tris += p.tris, was.calls += p.calls;
                 if (p.ring <= reach) {
                     now[p.kind].tris += p.tris, now[p.kind].calls += p.calls;
                     if (seen) win[p.kind].tris += p.tris, win[p.kind].calls += p.calls;
@@ -1104,7 +1111,7 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
             check(!wrong, "nada de lo que se quita se ve por una ventana");
             t0 = Sum();
             for (const Sum& q : next) t0.calls += q.calls, t0.tris += q.tris;
-            std::printf("  propuesta          %5zu llamadas %7zu triángulos (objetos, %zu y %zu)\n", t0.calls, t0.tris, next[0].calls, next[0].tris);
+            std::printf("  volando alto       %5zu llamadas %7zu triángulos (objetos, %zu y %zu; hasta la 3.7, %zu y %zu)\n", t0.calls, t0.tris, next[0].calls, next[0].tris, was.calls, was.tris);
             const char* more[5] = {"objetos a 3 celdas", "edificios lejanos a 20", "de 20 a 28", "de 28 a 40", "suelo de 40 en adelante"};
             for (int k = 0; k < 5; ++k) std::printf("    + %-24s %5zu llamadas %7zu triángulos\n", more[k], far[k].calls, far[k].tris);
         }
@@ -1112,10 +1119,171 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     return bad ? 1 : 0;
 }
 
+// El orden en que se pide el mundo volando (FlightView), sin cargar nada
+int priorities() {
+    using Want = FlightView::Want;
+    bool all = true, ahead = true, behind = true, under = true, low = true, order = true, same = true;
+    for (int turn = 0; turn < 360; turn += 5) {
+        FlightView v;
+        v.on = v.high = true;
+        const float yaw = float(turn) * 0.0174533f, pos[2] = {2048, 2048};
+        v.aim(pos, yaw, 0);
+        int whole = 0;
+        for (int y = -6; y <= 6; ++y)
+            for (int x = -6; x <= 6; ++x) {
+                const float r = std::hypot(float(x), float(y)), c = r ? (float(x) * v.dir[0] + float(y) * v.dir[1]) / r : 1;
+                const Want w = v.want(x, y, 0, 0);
+                whole += w == Want::kWhole;
+                if (r > 0 && r <= 4 && c > 0.8f) ahead = ahead && w == Want::kWhole;
+                if (r > 2.9f && c < -0.3f) behind = behind && w == Want::kNone;
+                if (std::max(std::abs(x), std::abs(y)) == 2 && c < -0.5f) behind = behind && w == Want::kKeep;
+                if (std::max(std::abs(x), std::abs(y)) <= 1) under = under && w == Want::kWhole;
+                if (std::max(std::abs(x), std::abs(y)) > 4) all = all && w == Want::kNone;
+                // A la misma distancia, antes lo de delante; y delante, antes lo cercano
+                if (r > 1.5f && c > 0.5f) order = order && v.cost(x, y, 1) < v.cost(-x, -y, 1);
+                if (r > 1.5f && r < 3 && c > 0.95f) order = order && v.cost(x, y, 1) < v.cost(2 * x, 2 * y, 1);
+                FlightView l = v;
+                l.high = false;
+                const int ring = std::max(std::abs(x), std::abs(y));
+                low = low && l.want(x, y, 0, 0) == (ring <= 2 ? Want::kWhole : ring == 3 ? Want::kKeep : Want::kNone);
+                if (r > 0 && r < 3) low = low && (c > 0.8f ? l.front(x, y) : c > -0.3f || !l.front(x, y));
+            }
+        all = all && whole <= 45;
+        FlightView t;
+        t.aim(pos, yaw - 0.5f, 0.5f);
+        same = same && std::fabs(t.dir[0] - v.dir[0]) + std::fabs(t.dir[1] - v.dir[1]) < 1e-3f;
+    }
+    check(ahead, "alto: lo de delante se pide entero hasta cuatro celdas");
+    check(behind, "alto: lo de detrás no se pide, y lo que ya está cerca se guarda");
+    check(under, "alto: las de al lado, siempre, que ahí se aterriza");
+    check(all, "alto: nada más allá, y no más de 45 celdas");
+    check(order, "primero lo de delante, y de cerca a lejos");
+    check(low, "bajo: las de siempre, y antes las de delante");
+    check(same, "girando, se pide para donde mirará");
+    bool grows = FlightView::shows(50, 20000, 9) == 0 && FlightView::shows(900, 9000, 9) == 1 && FlightView::shows(900, 9000, 0) == 0, steady = true;
+    for (float d = 20000, was = 0; d > 2000; d -= 20) {
+        const float s = FlightView::shows(150, d, 9);
+        steady = steady && s >= was && s - was < 0.05f, was = s;
+    }
+    check(grows && steady, "lo nuevo va apareciendo, sin saltos");
+    float far = FlightView::kStart;
+    for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.95f, 1000, 1 / 36.0f);
+    bool fits = far == FlightView::kCoarse;
+    for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.6f, 1000, 1 / 36.0f);
+    fits = fits && far == FlightView::kFine && FlightView::afford(far, 0.8f, 1000, 1) == far && FlightView::afford(far, 0, 1000, 1) == far;
+    for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.6f, 3000, 1 / 36.0f);
+    check(fits && far == FlightView::kCoarse, "lo lejano se ajusta a lo que aguanta la gráfica");
+    std::printf(bad ? "%d fallos\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}
+
+// Lo que aparece de golpe volando. Con la carga de verdad (ExteriorStreamer) frenada a lo que tarda en las gafas
+// carga <x> <y> <rumbo> <antes | ahora> [recto | vuelta]   (rumbo en grados, como playerYaw)
+int popping(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
+    std::string err;
+    Worldspace ws;
+    if (!ws.open(esm, "Wasteland", &err)) return std::puts(err.c_str()), 1;
+    const bool low = std::string(argv[7]) == "bajo", fan = std::string(argv[7]) == "ahora", back = argc > 8 && std::string(argv[8]) == "vuelta";
+    const auto tiny = [&](float d) { return fan || low ? FlightView::tiny(d) : 0.008f; };
+    float pos[3] = {float(std::atof(argv[4])), float(std::atof(argv[5])), 0}, yaw = float(std::atof(argv[6])) * 0.0174533f, turning = 0;
+    auto esmP = std::shared_ptr<const EsmFile>(&esm, [](const EsmFile*) {});
+    auto gdP = std::shared_ptr<const GameData>(&gd, [](const GameData*) {});
+    auto wsP = std::shared_ptr<const Worldspace>(&ws, [](const Worldspace*) {});
+    using Clock = std::chrono::steady_clock;
+    // Las gafas tardan unas cuatro veces más que este PC: una celda entera, unos 320 ms; su suelo, 20; un bloque lejano, 10
+    auto last = Clock::now();
+    ExteriorStreamer st(esmP, gdP, wsP, 2, 4, [&](ExteriorCell& c) {
+        const int ms = c.kind == ExteriorKind::Objects ? 320 : c.kind == ExteriorKind::Terrain ? 20 : 10;
+        last = std::max(last + std::chrono::milliseconds(ms), Clock::now());
+        std::this_thread::sleep_until(last);
+        last = Clock::now();
+    }, 40, 12);
+    struct Thing { float at[3], radius, size; bool far, drawn; };
+    std::unordered_map<uint64_t, std::vector<Thing>> cells;
+    std::unordered_map<uint32_t, bool> farToo;  // las que también están en los edificios lejanos
+    int cx = 1 << 30, cy = 0, sector = -1;
+    bool arrived = true, started = false;
+    size_t most = 0, waits = 0, frames = 0, drawn = 0;
+    struct { int n = 0, big = 0, huge = 0; double away = 0; } pops[2];
+    float ground = 0;
+    for (int x = 0; x < 1; ++x) {
+        LandTextures tex(esm, gd);
+        TerrainChunk t;
+        if (buildTerrain(esm, ws, cellCoord(pos[0]), cellCoord(pos[1]), tex, t)) ground = t.heightAt(pos[0], pos[1]);
+    }
+    pos[2] = ground + (low ? 1000 : 3500);
+    Clock::time_point begin = Clock::now(), before = begin;
+    for (;;) {
+        const auto now = Clock::now();
+        const float dt = std::chrono::duration<float>(now - before).count(), t = started ? std::chrono::duration<float>(now - begin).count() : 0;
+        before = now;
+        if (started) {
+            if (t > (back ? 24 : 30)) break;
+            const bool spin = back && t > 11 && t < 11 + 3.14159f / Vertibird::kTurn;
+            turning = spin ? Vertibird::kTurn : 0, yaw += turning * dt;
+            const float speed = spin ? 300 : Vertibird::kSpeed;
+            pos[0] -= std::sin(yaw) * speed * dt, pos[1] += std::cos(yaw) * speed * dt;
+        }
+        FlightView v;
+        v.on = true, v.high = fan;
+        v.aim(pos, yaw, turning);
+        const float ahead = started ? kExteriorCellSize : 0;
+        const int nx = cellCoord(pos[0] - std::sin(yaw) * ahead), ny = cellCoord(pos[1] + std::cos(yaw) * ahead);
+        st.fly(v);
+        if (nx != cx || ny != cy || arrived || ((fan || low) && v.sector() != sector)) {
+            cx = nx, cy = ny, sector = v.sector(), arrived = false;
+            for (const auto& u : st.center(cx, cy)) if (u.kind == ExteriorKind::Objects) cells.erase(Worldspace::key(u.x, u.y));
+        }
+        for (const auto& c : st.takeReady()) {
+            arrived = true;
+            if (c->kind != ExteriorKind::Objects) continue;
+            auto& list = cells[Worldspace::key(c->x, c->y)];
+            list.clear();
+            for (size_t i = 0; i < c->scene.placements.size(); ++i) {
+                const Placement& p = c->scene.placements[i];
+                if (p.hidden || p.actor || int(i) == c->terrainPlacement || p.model < 0 || p.radius <= 0) continue;
+                auto it = farToo.find(p.refId);
+                if (it == farToo.end()) {
+                    const Record *r = esm.byFormId(p.refId), *b = esm.byFormId(p.baseId);
+                    it = farToo.emplace(p.refId, (r && (r->flags & 0x8000)) || (b && (b->flags & 0x8000))).first;
+                }
+                list.push_back({{p.center[0], p.center[1], p.center[2]}, p.radius, 0, it->second, false});
+            }
+        }
+        if (!started) {
+            if (st.pending() || arrived) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); continue; }
+            started = true, begin = before = Clock::now();
+        }
+        const float f[2] = {-std::sin(yaw), std::cos(yaw)};
+        ++frames, most = std::max(most, cells.size()), waits += st.pending() > 0;
+        for (auto& [k, list] : cells)
+            for (Thing& q : list) {
+                const float dx = q.at[0] - pos[0], dy = q.at[1] - pos[1], dz = q.at[2] - pos[2], d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                const bool on = !(q.radius < 64 && d > 6000) && q.radius >= tiny(d) * d;
+                const float along = dx * f[0] + dy * f[1];
+                // Delante, a menos de 50 grados y por encima del morro
+                const bool front = along > 0 && std::fabs(dx * f[1] - dy * f[0]) < along * 1.2f && -dz < along;
+                if (on && front) ++drawn;
+                if (on && !q.drawn && front && t > 0.5f) {
+                    const float deg = 2 * q.radius / d * 57.3f;
+                    auto& p = pops[q.far];
+                    ++p.n, p.big += deg > 2, p.huge += deg > 4, p.away += d / 70;
+                }
+                q.drawn = on;
+            }
+        std::this_thread::sleep_for(std::chrono::milliseconds(28));
+    }
+    std::printf("%s, %s: %zu celdas enteras como mucho; cargando el %.0f %% del rato; %zu cosas pintadas delante\n", argv[7], back ? "con media vuelta" : "recto", most, 100.0 * double(waits) / double(frames), drawn / frames);
+    for (int i : {0, 1})
+        std::printf("  aparecen %5d cosas %s, a %.0f m de media; %d de más de 2 grados y %d de más de 4\n", pops[i].n, i ? "que ya se veían simplificadas" : "de la nada", pops[i].away / std::max(1, pops[i].n), pops[i].big, pops[i].huge);
+    return 0;
+}
+
 int vertibirdCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     if (std::string(argv[3]) == "vuelo") return flight();
     if (std::string(argv[3]) == "radio") return radio();
+    if (std::string(argv[3]) == "prioridad") return priorities();
     EsmFile esm;
     GameData gd;
     std::string err;
@@ -1123,6 +1291,7 @@ int vertibirdCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "fichas") return records(esm, gd);
     if (what == "horizonte" && argc > 7) return horizon(esm, gd, argc, argv);
+    if (what == "carga" && argc > 7) return popping(esm, gd, argc, argv);
     if (what == "borde") return border(esm);
     if (what == "sitios" && argc > 4) return places(esm, gd, argc, argv);
     if (what == "aparcados") return parked(esm, gd, argc > 4 ? std::atoi(argv[4]) : 1, argc > 5 ? std::atoi(argv[5]) : 99);

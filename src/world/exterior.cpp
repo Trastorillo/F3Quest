@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -1018,6 +1019,37 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
 
 // ---------------------------------------------------------------- carga en segundo plano
 
+void FlightView::aim(const float pos[2], float yaw, float turning) {
+    yaw += turning;
+    at[0] = pos[0] / kExteriorCellSize, at[1] = pos[1] / kExteriorCellSize;
+    dir[0] = -std::sin(yaw), dir[1] = std::cos(yaw);
+}
+
+int FlightView::sector() const { return int(std::floor((std::atan2(dir[1], dir[0]) / 6.2831853f + 1) * kSectors)) % kSectors; }
+
+FlightView::Want FlightView::want(int x, int y, int cx, int cy) const {
+    const int ring = std::max(std::abs(x - cx), std::abs(y - cy));
+    if (!on || !high) return ring <= 2 ? Want::kWhole : ring <= 3 ? Want::kKeep : Want::kNone;
+    if (ring <= 1) return Want::kWhole;
+    if (ring > 4) return Want::kNone;
+    const float dx = float(x) + 0.5f - at[0], dy = float(y) + 0.5f - at[1];
+    const float ahead = dx * dir[0] + dy * dir[1], side = std::fabs(dx * dir[1] - dy * dir[0]);
+    if (ahead > 0 && side < ahead * 1.2f + 0.7f) return Want::kWhole;  // unos 50 grados a cada lado
+    return ring > 2 ? Want::kNone : ahead > -0.5f ? Want::kWhole : Want::kKeep;
+}
+
+bool FlightView::front(int x, int y) const {
+    const float dx = float(x) + 0.5f - at[0], dy = float(y) + 0.5f - at[1];
+    return dx * dx + dy * dy < 1 || dx * dir[0] + dy * dir[1] > std::fabs(dx * dir[1] - dy * dir[0]) * 0.6f - 0.3f;  // unos 60 grados a cada lado
+}
+
+float FlightView::cost(int x, int y, int n) const {
+    const auto gap = [n](float p, int from) { return std::max({0.0f, float(from) - p, p - float(from + n)}); };
+    const float away = std::hypot(gap(at[0], x), gap(at[1], y));
+    const float dx = float(x) + float(n) / 2 - at[0], dy = float(y) + float(n) / 2 - at[1], r = std::hypot(dx, dy);
+    return away * (r < 0.01f ? 1 : 2 - (dx * dir[0] + dy * dir[1]) / r);  // delante, 1; a los lados, 2; detrás, 3
+}
+
 ExteriorStreamer::ExteriorStreamer(std::shared_ptr<const EsmFile> esm, std::shared_ptr<const GameData> data,
                                    std::shared_ptr<const Worldspace> ws, int objectRadius, int terrainRadius,
                                    std::function<void(ExteriorCell&)> prepare, int lodCells, int lodObjectCells)
@@ -1040,11 +1072,19 @@ ExteriorStreamer::~ExteriorStreamer() {
 
 std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     std::vector<Unload> out;
+    using Want = FlightView::Want;
+    const bool fan = view_.on && view_.high && objectRadius_ == 2 && terrainRadius_ == 4;
+    auto want = [&](int x, int y) {
+        if (fan) return view_.want(x, y, cx, cy);
+        const int d = std::max(std::abs(x - cx), std::abs(y - cy));
+        return d <= objectRadius_ ? Want::kWhole : d <= objectRadius_ + 1 ? Want::kKeep : Want::kNone;
+    };
     // El LOD se elige fuera del cerrojo (solo mira qué ficheros hay)
-    if ((lodCells_ > 0 || lodObjectCells_ > 0) && (lodAt_[0] != cx || lodAt_[1] != cy || lodAt_[2] != int(flying_))) {
-        lod_ = selectLod(*data_, lodWorld_, cx, cy, flying_ ? std::max(lodCells_, kFlyLodCells) : lodCells_,
-                         flying_ ? std::max(lodObjectCells_, kFlyLodObjectCells) : lodObjectCells_, terrainRadius_, objectRadius_);
-        lodAt_[0] = cx, lodAt_[1] = cy, lodAt_[2] = flying_;
+    if ((lodCells_ > 0 || lodObjectCells_ > 0) && (lodAt_[0] != cx || lodAt_[1] != cy || lodAt_[2] != view_.on + view_.high)) {
+        // Yendo alto pueden faltar celdas enteras de las de detrás: sus edificios lejanos se quedan, y se recortan donde ya está la entera
+        lod_ = selectLod(*data_, lodWorld_, cx, cy, view_.on ? std::max(lodCells_, kFlyLodCells) : lodCells_,
+                         view_.on ? std::max(lodObjectCells_, kFlyLodObjectCells) : lodObjectCells_, terrainRadius_, fan ? -1 : objectRadius_);
+        lodAt_[0] = cx, lodAt_[1] = cy, lodAt_[2] = view_.on + view_.high;
     }
     std::lock_guard<std::mutex> lk(mu_);
     auto dist = [&](int x, int y) { return std::max(std::abs(x - cx), std::abs(y - cy)); };
@@ -1059,8 +1099,10 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     for (int dy = -terrainRadius_; dy <= terrainRadius_; ++dy)
         for (int dx = -terrainRadius_; dx <= terrainRadius_; ++dx) {
             int x = cx + dx, y = cy + dy;
-            bool objects = dist(x, y) <= objectRadius_;
-            if (scenery_ && objects && dist(x, y) > kNear && ws_->cell(x, y) && !whole.count(Worldspace::key(x, y))) {
+            const Want w = want(x, y);
+            bool objects = w == Want::kWhole;
+            if (view_.on && w == Want::kKeep && whole.count(Worldspace::key(x, y))) continue;  // ya trae su suelo
+            if ((scenery_ || fan) && objects && dist(x, y) > kNear && ws_->cell(x, y) && !whole.count(Worldspace::key(x, y))) {
                 Job ground{ExteriorKind::Terrain, 0, x, y};  // el suelo, mientras llega la celda entera
                 if (wanted_.insert(ground.key()).second) queue_.push_back(ground);
             }
@@ -1077,9 +1119,11 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
         wanted_.insert(j.key());
     }
     // Primero las celdas con objetos, de cerca a lejos; luego el anillo de terreno; luego el LOD
-    auto rank = [this](const Job& j) {
+    auto rank = [&](const Job& j) {
         switch (j.kind) {
-            case ExteriorKind::Objects: return (scenery_ || flying_) && !near(j) ? 4 : 0;
+            case ExteriorKind::Objects:
+                if (view_.on && !view_.high) return view_.front(j.x, j.y) ? 0 : 4;  // bajo, lo cercano de delante; luego, el horizonte
+                return (scenery_ || fan) && !near(j) ? 4 : 0;
             case ExteriorKind::Terrain: return 1;
             case ExteriorKind::LodTerrain: return 2;
             default: return 3;
@@ -1088,6 +1132,7 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     std::stable_sort(queue_.begin(), queue_.end(), [&](const Job& a, const Job& b) {
         if (rank(a) != rank(b)) return rank(a) < rank(b);
         int n = std::max(a.level, 1), m = std::max(b.level, 1);
+        if (view_.on) return view_.cost(a.x, a.y, n) < view_.cost(b.x, b.y, m);
         return blockDistance(cx, cy, a.x, a.y, n) < blockDistance(cx, cy, b.x, b.y, m);
     });
     // Descargas: las celdas con una celda de margen; el terreno medio, cuando ya está entregada su celda entera;
@@ -1099,7 +1144,7 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
         const Job& j = delivered_[i];
         bool drop;
         if (j.lod()) drop = !lodWanted.count(j.key());
-        else if (j.kind == ExteriorKind::Objects) drop = dist(j.x, j.y) > objectRadius_ + 1;
+        else if (j.kind == ExteriorKind::Objects) drop = want(j.x, j.y) == Want::kNone;
         else drop = dist(j.x, j.y) > terrainRadius_ + 1 || fullDelivered.count(Worldspace::key(j.x, j.y)) != 0;
         if (drop) {
             out.push_back({j.kind, j.level, j.x, j.y});
@@ -1169,6 +1214,12 @@ size_t ExteriorStreamer::pending() const {
     return queue_.size() + size_t(busy_) + ready_.size();
 }
 
+double ExteriorStreamer::wholeMs() {
+    std::lock_guard<std::mutex> lk(mu_);
+    const double ms = whole_ ? wholeSpent_ / whole_ : 0;
+    return whole_ = 0, wholeSpent_ = 0, ms;
+}
+
 size_t ExteriorStreamer::pendingLod() const {
     std::lock_guard<std::mutex> lk(mu_);
     size_t n = size_t(busyLod_);
@@ -1193,6 +1244,7 @@ void ExteriorStreamer::run() {
             if (job.lod()) ++busyLod_;
         }
         auto cell = std::make_unique<ExteriorCell>();
+        const auto began = std::chrono::steady_clock::now();
         bool ok;
         if (job.lod()) {
             ok = buildLodBlock(*data_, lodWorld_, {job.kind, job.level, job.x, job.y}, *cell, nullptr, &farWater);
@@ -1209,6 +1261,7 @@ void ExteriorStreamer::run() {
         }
         if (ok && prepare_) prepare_(*cell);
         std::lock_guard<std::mutex> lk(mu_);
+        if (job.kind == ExteriorKind::Objects) ++whole_, wholeSpent_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
         --busy_;
         if (job.lod()) --busyLod_;
         delivered_.push_back(job);  // también las vacías, para no pedirlas otra vez

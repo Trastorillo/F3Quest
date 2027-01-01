@@ -5,6 +5,7 @@
 // 128 unidades) dividida en 4 cuadrantes de 17x17, cada uno con una textura base y capas encima con su opacidad
 // por vértice.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -207,6 +208,43 @@ void exteriorDaylight(CellScene& scene);
 bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, int x, int y,
                        bool objects, ExteriorCell& out, std::string* error = nullptr);
 
+// Volando en el vertibird. Alto, lo que queda debajo y detrás no se ve desde la cabina: las celdas enteras se piden en abanico
+// hacia delante, hasta el doble de lejos, y las de detrás no se piden; las que ya están cerca se guardan para la vuelta. Bajo, las
+// mismas que a pie, pero primero lo cercano de delante, luego el horizonte y al final lo demás
+struct FlightView {
+    bool on = false, high = false;
+    float at[2] = {0, 0};   // dónde va, en celdas (con decimales)
+    float dir[2] = {0, 1};  // hacia dónde apunta, o apuntará enseguida si está girando
+    static constexpr float kHigh = 2000, kLow = 1500;  // sobre el suelo: desde kHigh va alto, y deja de ir por debajo de kLow
+    static constexpr int kSectors = 24;
+    // pos, en el mundo; yaw y turning, los del vertibird: se pide para donde estará mirando dentro de un segundo
+    void aim(const float pos[2], float yaw, float turning);
+    int sector() const;  // los rumbos que se distinguen al pedir
+    enum class Want : uint8_t { kNone, kKeep, kWhole };
+    // La celda (x, y), con la carga centrada en (cx, cy). kKeep: si ya está, se queda
+    Want want(int x, int y, int cx, int cy) const;
+    bool front(int x, int y) const;  // la tiene debajo o delante
+    // Desde qué tamaño se pinta algo de las celdas enteras (radio entre distancia): de lejos, solo lo que abulta
+    // far: lo que se pide a lo más lejano. La gráfica holgada lo baja hasta kFine; apurada, hasta kCoarse, que cuesta lo que el
+    // cuadrado de antes (medido sobre la ciudad con f3info vertibird horizonte: 1050 llamadas; con kStart, la mitad más)
+    static constexpr float kFine = 0.022f, kStart = 0.03f, kCoarse = 0.038f;
+    static float tiny(float away, float far = kStart) { return 0.008f + (far - 0.008f) * std::min(1.0f, std::max(0.0f, (away - 9000) / 7000)); }
+    // Lo acerca a lo que aguanta: load, la parte de su tiempo que gasta la gráfica (0: no se sabe); calls, las llamadas de pintado
+    static float afford(float far, float load, size_t calls, float dt) {
+        if (load > 0.86f || calls > 2200) return std::min(kCoarse, far + 0.004f * dt);
+        if (load > 0 && load < 0.74f && calls < 1700) return std::max(kFine, far - 0.002f * dt);
+        return far;
+    }
+    // Cuánto se ve, de 0 a 1: nada sale de golpe, ni por acercarse ni al llegar su celda (age, los segundos que lleva puesta)
+    static constexpr float kFade = 1.0f;
+    static float shows(float radius, float away, float age, float far = kStart) {
+        const float size = (radius / (away * tiny(away, far)) - 1) / 0.35f;
+        return std::min({1.0f, std::max(0.0f, size), age / kFade});
+    }
+    // Lo que urge: la distancia, más cuanto más de lado o detrás queda. n: celdas de lado
+    float cost(int x, int y, int n) const;
+};
+
 // Carga de celdas en un hilo aparte. Las cercanas (radio de objetos) se cargan enteras; las del anillo lejano
 // (hasta el radio de terreno), solo con el terreno.
 class ExteriorStreamer {
@@ -228,7 +266,7 @@ public:
     // Volando en el vertibird: se ve mucho más lejos, y por las ventanas lo primero es el horizonte. Los bloques lejanos pesan
     // poco (unos 2 ms; una celda entera, 80, en el PC): van antes que las celdas enteras, menos las de al lado, y llegan al borde
     // del mapa. Vale desde la siguiente center
-    void fly(bool on) { flying_ = on; }
+    void fly(const FlightView& v) { view_ = v; }
     static constexpr int kFlyLodCells = 128, kFlyLodObjectCells = 20;
     // Detrás de una pantalla de carga: las celdas de al lado, el suelo de las demás y el horizonte van antes que lo que queda
     // cerca. Andando no: el horizonte viejo sigue puesto hasta que llega el nuevo. Se apaga solo al llegar el horizonte
@@ -237,6 +275,7 @@ public:
     // Celdas terminadas desde la última llamada
     std::vector<std::unique_ptr<ExteriorCell>> takeReady();
     size_t pending() const;
+    double wholeMs();           // lo que tarda de media una celda entera, desde la última llamada (0: ninguna)
     size_t pendingLod() const;  // bloques de LOD en cola o cargándose
     // Megatón ha volado (setLodPostApocalypse): los bloques de edificios ya entregados que tienen la versión
     // destruida se vuelven a cargar (llegan otra vez por takeReady y sustituyen a los de antes). Cuántos.
@@ -258,7 +297,7 @@ private:
     };
     void run();
 
-    bool flying_ = false;
+    FlightView view_;
     std::vector<LodBlockId> lod_;  // los elegidos desde lodAt_
     int lodAt_[3] = {1 << 30, 0, 0};
     std::shared_ptr<const EsmFile> esm_;
@@ -274,7 +313,8 @@ private:
     std::set<uint64_t> wanted_;  // en cola, cargándose o entregadas
     std::vector<std::unique_ptr<ExteriorCell>> ready_;
     std::vector<Job> delivered_;
-    int busy_ = 0, busyLod_ = 0;
+    int busy_ = 0, busyLod_ = 0, whole_ = 0;
+    double wholeSpent_ = 0;
     static constexpr int kNear = 1;  // celdas de al lado, para sceneryFirst
     bool scenery_ = false;
     int cx_ = 0, cy_ = 0;

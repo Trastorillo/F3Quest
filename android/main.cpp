@@ -6164,7 +6164,7 @@ void renderFrame(App& app) {
     app.exterior.winterLight(app.snow.enabled);
     app.exterior.setWhale(app.game.active() && app.game.world() ? app.game.world()->whaleHere() : nullptr);
     if (app.exterior.active()) {
-        app.exterior.fly(app.vertibird.craft.aboard);
+        app.exterior.fly(app.vertibird.craft.aboard, app.vertibird.craft.yaw, app.vertibird.craft.turning);
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
         // Sonido del exterior: el de la celda del jugador y sus regiones (solo se monta al cambiar de celda)
         f3a::enterExteriorCell(app.esm, app.exterior.cellFormId(f3::cellCoord(app.player[0]), f3::cellCoord(app.player[1])));

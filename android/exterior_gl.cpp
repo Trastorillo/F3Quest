@@ -291,18 +291,20 @@ uniform vec3 uFogColor;
 uniform highp vec3 uFog;    // cerca, lejos, potencia
 //GRADE
 uniform highp vec4 uHole;  // LOD: no se pinta dentro de este rectángulo (xmin, ymin, xmax, ymax), que ya está con detalle
-// LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (bit y * HOLE_SIDE + x de las celdas
-// alrededor del jugador, empezando en la esquina suroeste uHoleCell0)
-uniform highp int uHoleBits;
+// LOD de edificios: no se pinta en las celdas que ya tienen sus objetos (fila y, bit x de las celdas alrededor del jugador,
+// empezando en la esquina suroeste uHoleCell0)
+uniform highp int uHoleOn, uHoleBits[HOLE_SIDE];
+uniform highp float uShow;  // lo que va apareciendo (FlightView::shows), a puntos sueltos; 1: entero
 uniform highp vec2 uHoleCell0;
 in highp vec2 vWorld;
 out vec4 oColor;
 void main() {
 //CUT
     if (vWorld.x > uHole.x && vWorld.y > uHole.y && vWorld.x < uHole.z && vWorld.y < uHole.w) discard;
-    if (uHoleBits != 0) {
+    if (uShow < 1.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) >= uShow) discard;
+    if (uHoleOn != 0) {
         highp ivec2 hc = ivec2(floor((vWorld - uHoleCell0) / 4096.0));
-        if (hc.x >= 0 && hc.y >= 0 && hc.x < HOLE_SIDE && hc.y < HOLE_SIDE && ((uHoleBits >> (hc.y * HOLE_SIDE + hc.x)) & 1) != 0)
+        if (hc.x >= 0 && hc.y >= 0 && hc.x < HOLE_SIDE && hc.y < HOLE_SIDE && ((uHoleBits[hc.y] >> hc.x) & 1) != 0)
             discard;
     }
 //END
@@ -814,7 +816,7 @@ bool ExteriorView::init() {
     BoneBuffer::link(prog);
     ou.lightCount = O("uLightCount"); ou.lightPos = O("uLightPos"); ou.lightColor = O("uLightColor");
     ou.lightRadius = O("uLightRadius");
-    ou.holeBits = O("uHoleBits");
+    ou.holeBits = O("uHoleBits"); ou.holeOn = O("uHoleOn"); ou.show = O("uShow");
     ou.holeCell0 = O("uHoleCell0");
     }
     fxu_.find(objectProg_);
@@ -1034,7 +1036,20 @@ void ExteriorView::update(const float player[3]) {
         if (ci && ci->cell) sky_.setRegionWeathers(f3::cellWeathers(*esm_, *ci->cell));
         else sky_.setRegionWeathers({});
     }
-    streamer_->fly(flying_);
+    f3::FlightView view;
+    view.on = flying_;
+    if (flying_) {
+        // Bajo urge lo cercano; alto, lo de delante, que lo de debajo no se ve
+        float ground = 0;
+        const float over = terrainHeight(player[0], player[1], ground) ? player[2] - ground : 0;
+        high_ = over > (high_ ? f3::FlightView::kLow : f3::FlightView::kHigh);
+        view.high = high_, view.aim(player, flyYaw_, flyTurn_);
+    } else {
+        high_ = false;
+    }
+    const int sector = flying_ ? view.sector() + (high_ ? f3::FlightView::kSectors : 0) : -1;
+    if (sector != sector_) sector_ = sector, arrived_ = true;  // mira a otro lado: urgen otras
+    streamer_->fly(view);
     if (flying_) {
         // Se carga alrededor de donde estará, hasta una celda por delante: así las enteras llegan antes y no sobran detrás
         const double dt = (t0 - wasAt_) / 1000, far = std::hypot(double(player[0] - was_[0]), double(player[1] - was_[1]));
@@ -1043,6 +1058,7 @@ void ExteriorView::update(const float player[3]) {
             const float k = float(1 - std::exp(-dt / 1.5));
             for (int i : {0, 1}) speed_[i] = jump ? 0 : speed_[i] + k * (float((player[i] - was_[i]) / dt) - speed_[i]);
         }
+        farTiny_ = f3::FlightView::afford(farTiny_, load_, nearCalls_, std::clamp(float(dt), 0.0f, 0.1f));
         wasAt_ = t0, was_[0] = player[0], was_[1] = player[1];
         const float ahead = f3::kExteriorCellSize / f3::Vertibird::kSpeed;
         cx = std::clamp(f3::cellCoord(player[0] + speed_[0] * ahead), cx - 1, cx + 1);
@@ -1050,7 +1066,7 @@ void ExteriorView::update(const float player[3]) {
     } else {
         speed_[0] = speed_[1] = 0;
     }
-    if (flying_ != flew_) arrived_ = true, flew_ = flying_;
+    if (flying_ != flew_) farTiny_ = f3::FlightView::kStart, arrived_ = true, flew_ = flying_;
     std::vector<f3::ExteriorStreamer::Unload> unloads;
     // Se vuelve a centrar al cambiar de celda y cuando llegan celdas nuevas (para soltar el terreno lejano que
     // ya tiene su celda entera)
@@ -1107,6 +1123,7 @@ void ExteriorView::update(const float player[3]) {
     if (++frames_ % 800 == 0)
         XLOGI("%s; jugador en (%.0f, %.0f, %.0f), celda %d,%d", stats().c_str(), double(player[0]), double(player[1]),
               double(player[2]), cx, cy);
+    if (frames_ % 800 == 0 && flying_) XLOGI("volando: %zu llamadas de objetos, y lo lejano se pinta desde %.3f (gráfica al %.0f %%)", nearCalls_, farTiny_, load_ * 100);
     if (frames_ % 800 == 0) {
         // Tiempos de CPU del exterior en el hilo de pintar (draw: por ojo) y llamadas de pintado por ojo
         XLOGI("exterior, ms de CPU (media/máx.): update %.2f/%.1f (subidas %.2f/%.1f), animate %.2f/%.1f, draw por ojo "
@@ -1162,12 +1179,12 @@ void ExteriorView::updateHoles() {
     rect(ring(kTerrainRadius, false), holeTerrain_);
     // Edificios lejanos: se quitan celda a celda, en cuanto los objetos de esa celda están en la GPU. (Con un
     // rectángulo, una sola celda que tardase dejaba el LOD encima de todo y la carretera se veía doble.)
-    holeBits_ = 0;
+    for (int& row : holeBits_) row = 0;
     for (int dy = 0; dy < kHoleSide; ++dy)
         for (int dx = 0; dx < kHoleSide; ++dx) {
-            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, centerX_ - kObjectRadius + dx,
-                                                               centerY_ - kObjectRadius + dy));
-            if (it != cells_.end() && it->second.uploaded) holeBits_ |= 1u << (dy * kHoleSide + dx);
+            auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, centerX_ - kTerrainRadius + dx,
+                                                               centerY_ - kTerrainRadius + dy));
+            if (it != cells_.end() && it->second.uploaded && age(it->second) >= f3::FlightView::kFade) holeBits_[dy] |= 1 << dx;
         }
 }
 
@@ -1195,6 +1212,8 @@ void ExteriorView::releaseTex(const std::string& path) {
     std::lock_guard<std::mutex> lk(claimMu_);
     claimed_.erase(path);
 }
+
+float ExteriorView::age(const Cell& c) { return c.shownAt > 0 ? float(nowMs() - c.shownAt) / 1000 : 1e6f; }
 
 bool ExteriorView::uploadTimeLeft() const { return !uploadedAny_ || nowMs() < uploadDeadline_; }
 
@@ -1368,6 +1387,7 @@ bool ExteriorView::uploadCell(Cell& c) {
     }
     uploadWater(c);
     c.uploaded = true;
+    c.shownAt = flying_ && !hurry_ ? nowMs() : 0;
     bankStale_ = true;
     if (d.kind == f3::ExteriorKind::Objects) {
         shown_.push_back({d.x, d.y});
@@ -1709,6 +1729,7 @@ void ExteriorView::castMirror() {
 
 // Las sombras del sol: un trozo del mapa por fotograma, y al acabar se cambia por el anterior
 void ExteriorView::castSun(const float player[3], float load) {
+    load_ = load;
     if (!fxgl::relief || !active_ || !sunMap_.ok()) return;
     const double t0 = nowMs();
     sunTight_ = load > (sunTight_ ? kEase : kTight);
@@ -2006,8 +2027,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
             (ou == &os_ ? sunS_ : sunC_).set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         }
-        glUniform2f(ou->holeCell0, float(centerX_ - kObjectRadius) * f3::kExteriorCellSize,
-                    float(centerY_ - kObjectRadius) * f3::kExteriorCellSize);
+        glUniform1iv(ou->holeBits, kHoleSide, holeBits_);
+        glUniform1f(ou->show, 1);
+        glUniform2f(ou->holeCell0, float(centerX_ - kTerrainRadius) * f3::kExteriorCellSize,
+                    float(centerY_ - kTerrainRadius) * f3::kExteriorCellSize);
     };
     auto put = [](GLint at, int& last, int v) {
         if (last != v) glUniform1i(at, last = v);
@@ -2020,7 +2043,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
         if (sent->hole == int(kind)) return;
         sent->hole = int(kind);
         glUniform4fv(ou->hole, 1, kind == f3::ExteriorKind::LodTerrain ? holeTerrain_ : noHole);
-        glUniform1i(ou->holeBits, kind == f3::ExteriorKind::LodObjects ? int(holeBits_) : 0);
+        glUniform1i(ou->holeOn, kind == f3::ExteriorKind::LodObjects);
     };
     // deltas: puerta animada (una transformación por forma, encima de la de la colocación)
     // pals: paletas de huesos de la colocación (personajes), por forma
@@ -2138,6 +2161,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     for (const auto& [k, c] : cells_) {
         if (!c.uploaded || c.data->kind == f3::ExteriorKind::Terrain) continue;
         const f3::CellScene& sc = c.data->scene;
+        const float old = age(c);
+        const bool things = c.data->kind == f3::ExteriorKind::Objects;
         for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
             const f3::Placement& p = sc.placements[pi];
             if (p.hidden || int(pi) == c.data->terrainPlacement) continue;
@@ -2146,12 +2171,19 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1], dz = p.center[2] - eye[2];
             float d2 = dx * dx + dy * dy + dz * dz;
             if (p.radius < kSmallObjectRadius && d2 > kSmallObjectDistance * kSmallObjectDistance) continue;
-            if (walls_ && !p.actor && c.data->kind == f3::ExteriorKind::Objects && p.radius > 0 && p.radius * p.radius < kFlyTiny * kFlyTiny * d2) continue;
+            // El suelo lejano que llega sustituye a otro: ese no se funde
+            float show = 1;
+            if (walls_ && p.radius > 0 && c.data->kind != f3::ExteriorKind::LodTerrain) {
+                const float away = std::sqrt(d2);
+                show = things && !(p.actor && away < kSmallObjectDistance) ? f3::FlightView::shows(p.radius, away, old, farTiny_) : std::min(1.0f, old / f3::FlightView::kFade);
+                if (p.radius < kSmallObjectRadius) show = std::min(show, (kSmallObjectDistance - away) / 1000);  // lo menudo, hasta donde se corta
+                if (show <= 0) continue;
+            }
             if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
-            if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
-            if (m->hasHair) hairy_.push_back({d2, &c, pi, m});
+            if (m->hasBlend) blended_.push_back({d2, &c, pi, m, show});
+            if (m->hasHair) hairy_.push_back({d2, &c, pi, m, show});
             if (m->hasSolid || m->hasCut)
-                (c.data->kind == f3::ExteriorKind::Objects ? near_ : lod_).push_back({std::max(0.0f, std::sqrt(d2) - p.radius), &c, pi, m});
+                (things ? near_ : lod_).push_back({std::max(0.0f, std::sqrt(d2) - p.radius), &c, pi, m, show});
         }
     }
     if (cover && fxgl::relief) {
@@ -2159,6 +2191,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
         for (const Blended& b : near_) calls += b.model->shapes.size();
         if (walls_ || calls >= kCoverFrom) hideCovered(vp, eye), coverOn_ = true;
     }
+    nearCalls_ = 0;
+    for (const Blended& b : near_) nearCalls_ += b.model->shapes.size();
     auto closer = [](const Blended& a, const Blended& b) { return a.dist2 < b.dist2; };
     std::sort(near_.begin(), near_.end(), closer);
     std::sort(lod_.begin(), lod_.end(), closer);
@@ -2184,10 +2218,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             if (kind == f3::ExteriorKind::Objects && !spots_.empty()) lamps.at(bp.center, bp.radius);
             else lamps.none();
         }
-        holes = false;
+        holes = b.show < 1 || (!distant && melting(b));
+        if (holes && pass == kSolid) return;
+        putf(ou->show, sent->show, b.show);
         if (!distant) {
-            holes = melting(b);
-            if (holes && pass == kSolid) return;
             (ou == &os_ ? magicS_ : magicC_).set(kind == f3::ExteriorKind::Objects ? bp.refId : 0);
         }
         track.scene = nullptr;
@@ -2217,10 +2251,10 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     drawTerrain();
     start(false, false);
     for (auto b = near_.begin(); b != plainFrom; ++b)
-        if (b->model->hasCut || melting(*b)) drawOne(*b, kCut);
+        if (b->model->hasCut || b->show < 1 || melting(*b)) drawOne(*b, kCut);
     if (farTerrain_) start(false, true);
     for (auto b = plainFrom; b != near_.end(); ++b)
-        if (b->model->hasCut) drawOne(*b, kCut);
+        if (b->model->hasCut || b->show < 1) drawOne(*b, kCut);
     for (const Blended& b : lod_) drawOne(b, kLod);
     nudge.decal(false);
     drawSky(vp, eye);
@@ -2237,6 +2271,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     forget();
     for (const Blended& b : blended_) drawOne(b, kBlend);
     fxu_.reset(), magicC_.none();
+    putf(ou->show, sent->show, 1);
     glDisable(GL_BLEND);
     glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
@@ -2289,7 +2324,8 @@ void ExteriorView::drawPointed() {
     glUseProgram(objectProg_);
     const float noHole[4] = {1, 1, 0, 0};
     glUniform4fv(ou_.hole, 1, noHole);
-    glUniform1i(ou_.holeBits, 0);
+    glUniform1i(ou_.holeOn, 0);
+    glUniform1f(ou_.show, 1);
     glUniform1i(ou_.hasTex, 0);
     glUniform1i(ou_.unlit, 1);
     glUniform1f(ou_.alphaRef, -1);
@@ -2685,11 +2721,11 @@ std::string ExteriorView::stats() const {
         if (std::fscanf(f, "%ld %ld", &total, &rssPages) != 2) rssPages = 0;
         std::fclose(f);
     }
-    char b[300];
-    std::snprintf(b, sizeof(b), "exterior: %zu celdas enteras, %zu solo terreno, %zu bloques LOD de terreno, %zu de edificios, "
-                  "%zu modelos, %zu texturas (%zu MB), %zu pendientes, memoria del proceso %ld MB",
-                  n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_ >> 20,
-                  streamer_ ? streamer_->pending() : size_t(0), rssPages * 4096 / (1024 * 1024));
+    char b[400];
+    std::snprintf(b, sizeof(b), "exterior%s: %zu celdas enteras, %zu solo terreno, %zu bloques LOD de terreno, %zu de edificios, "
+                  "%zu modelos, %zu texturas (%zu MB), %zu pendientes, memoria del proceso %ld MB, %.0f ms cada celda entera",
+                  !flying_ ? "" : high_ ? " (volando alto)" : " (volando bajo)", n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_ >> 20,
+                  streamer_ ? streamer_->pending() : size_t(0), rssPages * 4096 / (1024 * 1024), streamer_ ? streamer_->wholeMs() : 0.0);
     return b;
 }
 
