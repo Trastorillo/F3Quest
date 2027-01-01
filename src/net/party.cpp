@@ -43,7 +43,7 @@ bool unpackParty(const std::vector<uint8_t>& bytes, Party& out) {
     if (bytes.empty() || bytes[0] != kPartyTag) return false;
     Reader r{bytes.data() + 1, bytes.size() - 1};
     const uint32_t what = r.u8();
-    if (what < uint32_t(W::kPick) || what > uint32_t(W::kNo)) return false;
+    if (what < uint32_t(W::kPick) || what > uint32_t(W::kRaise)) return false;
     out = {};
     out.what = W(what), out.a = r.u32(), out.b = r.u32(), out.c = r.u32();
     if (!r.ok || r.left > kPartyPiece) return false;
@@ -54,6 +54,8 @@ bool unpackParty(const std::vector<uint8_t>& bytes, Party& out) {
         case W::kXp: return out.a <= 100000 && int32_t(out.b) > -100000 && int32_t(out.b) < 100000;
         case W::kReload: return true;
         case W::kNo: return out.a <= 1;
+        case W::kDown: return (out.a == 1 || out.a == 2) && out.b <= 2;
+        case W::kRaise: return out.a == 1 || out.a == 2;
         default: return out.a != 0;
     }
 }

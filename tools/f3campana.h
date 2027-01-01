@@ -124,6 +124,81 @@ int campaign(const std::string& dir) {
     const auto all = [&](const std::function<bool(Friend&)>& f) { for (Friend* q : t.all()) if (!f(*q)) return false; return true; };
     const auto guests = [&](const std::function<bool(Friend&)>& f) { return f(b) && f(c) && f(d); };
 
+    std::puts("Amigos en la brújula, y levantar al que cae");
+    {
+        struct Fall : CombatHooks {
+            bool down = false;
+            bool visitorFell() const override { return down; }
+            void visitorUp() override { down = false; }
+        } fall[4];
+        for (int i = 0; i < 4; ++i) {
+            GameHooks h;
+            h.actors = &r.p(i).cs, h.character = &r.p(i).cs, h.combat = &fall[i];
+            r.p(i).w->setHooks(h);
+        }
+        const auto marks = [&](Friend& q, bool down) {
+            Compass comp;
+            int n = 0;
+            for (const CompassMark& m : comp.update(0.1f, *q.w, &q.cs, nullptr).marks) n += m.kind == CompassMark::kFriend && (!down || m.hostile);
+            return n;
+        };
+        for (Friend* q : t.all()) CHECK(marks(*q, false) == 3 && marks(*q, true) == 0, q->name + " ve a los otros tres en la brújula: " + std::to_string(marks(*q, false)));
+        const auto chest = [](const Friend& q, float* at) { at[0] = q.pose.eye[0], at[1] = q.pose.eye[1], at[2] = q.pose.feetZ + 80; };
+        const double whole = b.cs.getPermanentAV(P, 16);
+        const auto drop = [&](int i) {
+            Friend& q = r.p(i);
+            for (Friend* x : t.all()) x->told.clear();
+            q.cs.damageAV(P, 16, q.cs.getAV(P, 16) - 1), fall[i].down = true;
+        };
+        float at[3], from[3], now[3];
+        // Lo levanta el anfitrión
+        chest(b, at);
+        CHECK(!a.help.raise(at, 28), "a quien está en pie no se le gasta un estimulante");
+        drop(1);
+        CHECK(t.until(2, [&] { return guests([&](Friend& q) { return &q == &b ? q.said(help_text::kDowned) : q.said(help_text::friendDown("Butch")); }) && a.said(help_text::friendDown("Butch")); }), "cae Bob, y lo saben todos: " + a.last());
+        CHECK(marks(a, true) == 1 && marks(c, true) == 1 && marks(d, true) == 1 && marks(a, false) == 3, "sale en rojo en la brújula de los tres");
+        b.w->playerSpace(from);
+        t.run(9);
+        CHECK(fall[1].down && b.help.visit().fallen(), "a los 9 segundos sigue esperando ayuda");
+        at[0] += 60;
+        CHECK(!a.help.raise(at, 28), "lejos de él no vale");
+        chest(b, at);
+        CHECK(!b.help.raise(at, 28) && a.help.raise(at, 28), "Alice se lo clava");
+        CHECK(t.until(2, [&] { return !fall[1].down && b.said(help_text::kRaised); }) && b.cs.getAV(P, 16) >= whole / 2 - 1, "en pie, con media salud: " + std::to_string(int(b.cs.getAV(P, 16))) + " de " + std::to_string(int(whole)));
+        b.w->playerSpace(now);
+        CHECK(std::hypot(now[0] - from[0], now[1] - from[1]) < 1, "donde estaba");
+        CHECK(t.until(2, [&] { return a.said(help_text::friendUp("Butch")) && c.said(help_text::friendUp("Butch")) && d.said(help_text::friendUp("Butch")) && marks(d, true) == 0; }), "y lo saben todos");
+        // Un invitado a otro: los seis casos, que cada uno cuenta a los demás a su manera
+        for (int i = 1; i < 4; ++i)
+            for (int j = 1; j < 4; ++j) {
+                if (i == j) continue;
+                drop(i);
+                const int other = i == 1 ? (j == 2 ? 3 : 2) : i == 2 ? (j == 1 ? 3 : 1) : (j == 1 ? 2 : 1);
+                const bool knows = t.until(2, [&] { chest(r.p(i), at); return r.p(j).help.raise(at, 28); });
+                CHECK(knows && t.until(2, [&] { return !fall[i].down && r.p(i).said(help_text::kRaised); }) && !fall[j].down && !fall[other].down, r.p(j).name + " levanta a " + r.p(i).name);
+                t.run(0.5);
+            }
+        // Nadie va: al rato, al lado del anfitrión
+        drop(3);
+        t.run(18);
+        CHECK(fall[3].down, "sin ayuda, a los 18 segundos sigue en el suelo");
+        CHECK(t.until(4, [&] { return !fall[3].down; }) && !d.said(help_text::kRaised), "y a los 20 se levanta solo");
+        // Dos a la vez, y uno se va
+        drop(1), fall[2].down = true;
+        CHECK(t.until(2, [&] { return marks(a, true) == 2 && marks(d, true) == 2; }), "caen dos a la vez");
+        chest(c, at);
+        CHECK(!b.help.raise(at, 28), "un caído no levanta a otro");
+        CHECK(d.help.raise(at, 28) && t.until(2, [&] { return !fall[2].down; }) && fall[1].down, "se levanta al que es");
+        CHECK(t.until(22, [&] { return !fall[1].down; }), "y el otro, a su tiempo");
+        for (int i = 0; i < 4; ++i) {
+            GameHooks h;
+            h.actors = &r.p(i).cs, h.character = &r.p(i).cs;
+            r.p(i).w->setHooks(h);
+        }
+        t.run(3);
+        r.shift(b, 100, 0), r.shift(c, 0, 100), r.shift(d, -100, 0), t.run(1.5);
+    }
+
     std::puts("La historia, entre todos");
     for (Friend* q : t.all()) q->picks = false;
     uint32_t moira = 0;
@@ -199,6 +274,27 @@ int campaign(const std::string& dir) {
     t.run(12), a.campaign = false;
     a.go(shop), b.traveler = false;
     CHECK(r.raise(1) && enter(b, 0, true) && b.heroes.empty() && b.w->playerName() == "Bob" && !b.w->together && b.w->campaign.all.empty(), "y una visita normal sigue siendo como siempre, con el suyo");
+    b.pause(help_text::kBack), t.run(12);
+
+    std::puts("En el suelo, y se pierde al anfitrión");
+    {
+        struct Fall : CombatHooks {
+            bool down = false;
+            bool visitorFell() const override { return down; }
+            void visitorUp() override { down = false; }
+        } fall;
+        a.campaign = true;
+        CHECK(r.raise(1) && enter(b, 0) && b.w->playerName() == "Butch", "Bob entra otra vez en la campaña: " + b.last());
+        GameHooks h;
+        h.actors = &b.cs, h.character = &b.cs, h.combat = &fall;
+        b.w->setHooks(h);
+        fall.down = true, t.run(2);
+        CHECK(b.help.visit().fallen() && a.help.friendDown(0), "cae");
+        a.on = false;
+        CHECK(t.until(16, [&] { return !b.help.visit().busy(); }) && b.w->playerName() == "Bob" && b.last() == help_text::cut("Alice"), "no se queda esperando: vuelve a su partida: " + b.last());
+        a.on = true;
+        h.combat = nullptr, b.w->setHooks(h);
+    }
     for (int i = 0; i < 4; ++i) r.p(i).help.close(), std::filesystem::remove(std::filesystem::temp_directory_path() / ("f3quest_campana_" + std::to_string(i) + ".txt"));
     return 0;
 }

@@ -23,6 +23,7 @@ public:
     static constexpr double kPatience = 60; // s esperando a que el otro pueda dejar entrar, o a que cargue un sitio
     static constexpr double kFallen = 1.5;  // s desde que cae hasta que se vuelve
     static constexpr double kDown = 5;      // s en el suelo, en una campaña, hasta que lo levantan
+    static constexpr double kDownHelp = 20; // y si algún amigo puede levantarlo antes con un estimulante
     static constexpr double kChoosing = 300;  // s para elegir personaje
     static constexpr float kLeash = 8000;   // unidades (unos 115 m): más lejos no se va del anfitrión
 
@@ -55,6 +56,15 @@ public:
     bool friendIsDev() const { return dev_ && together(); }
                  // lo ha dicho el servidor: lleva la insignia
     bool own() const { return own_; }
+    // En una campaña, al caído lo levanta cualquiera con un estimulante (HelpSignal::raise)
+    bool fallen() const { return party_ && role_ == kThere && fellAt_ >= 0; }      // uno mismo
+    bool guestDown() const { return party_ && met_ && guestDown_; }                // el anfitrión: este invitado
+    void raise();                                                                  // el anfitrión, a este
+    void askRaise(int other);                                                      // un invitado, a otro
+    void tellDown(int other, bool down);                                           // el anfitrión a este: cómo está otro
+    std::function<void(bool down)> guestFalls;                                     // el anfitrión
+    std::function<void(int other)> wantsRaise;
+    std::function<void(int other, bool down)> otherFalls;                          // el invitado
     void goBack() { if (role_ == kThere) back_ = true; }
 
     bool calling() const { return role_ == kCalling; }
@@ -103,7 +113,7 @@ public:
         kBadMoment,                         // why dice por qué
         kArrived, kBack, kEnded, kLostHost, // invitado: ha llegado, ha vuelto, el otro ha terminado, o se ha perdido
         kFell,                              // invitado: lo han tumbado, y ha vuelto
-        kNobody, kTaken, kDowned, kAgain,   // en una campaña: no ha elegido a nadie, ese ya lo lleva otro, lo han tumbado, y el anfitrión ha cargado
+        kNobody, kTaken, kDowned, kRaised, kAgain,   // en una campaña: no ha elegido a nadie, ese ya lo lleva otro, lo han tumbado, lo ha levantado un amigo, y el anfitrión ha cargado
         kGuestHere, kGuestLeft, kGuestLost, kGuestFell
     };
     std::function<void(News, const std::string& why)> tell;
@@ -152,6 +162,8 @@ private:
     void mail(double now, GameWorld* w);
     std::string alias_;                     // cómo se llama el personaje del otro: callFriend
     bool guestFell_ = false;
+    bool guestDown_ = false, mayHelp_ = false, raised_ = false;  // mayHelp_: el anfitrión sabe que ha caído
+    void standUp(GameWorld& w);
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
     f3net::Pose pose_, last_, other_[kOthers];
     bool otherSeen_[kOthers] = {}, leads_ = true;

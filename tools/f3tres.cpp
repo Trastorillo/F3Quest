@@ -22,6 +22,7 @@
 #include "script/opcodes.h"
 #include "world/collision.h"
 #include "world/combat.h"
+#include "world/compass.h"
 #include "world/friend_body.h"
 
 namespace {

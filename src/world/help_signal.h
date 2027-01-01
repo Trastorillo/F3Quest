@@ -154,7 +154,10 @@ constexpr const char* kNoName = "Lone Wanderer";   // hasta que se ponga el suyo
 inline std::string campaignCode(const std::string& c) { return "Your campaign is open. Its code is\n\n" + c + "\n\nFriends enter it from the pause menu, and your voice chat starts as they arrive. Everyone creates a character at the same time, and appears at the door of Vault 101 when it is ready."; }
 constexpr const char* kTaken = "Someone is already playing that character. Choose another one.";
 constexpr const char* kMakeParty = "Create the character you will play in this campaign.";
-constexpr const char* kDowned = "You are down. You will be back on your feet next to your friends.";
+constexpr const char* kDowned = "You are down. A friend can touch you with a stimpak to get you up. If nobody comes, you will be back on your feet next to your friends.";
+constexpr const char* kRaised = "A friend got you back on your feet.";
+inline std::string friendDown(const std::string& name) { return name + " is down. Touch them with a stimpak to get them up."; }
+inline std::string friendUp(const std::string& name) { return name + " is back on their feet."; }
 constexpr const char* kAgain = "The campaign continues from another saved game.";
 constexpr const char* kDoorAsked = "Your friend will decide whether you all go through this door.";
 constexpr const char* kDoorNo = "Your friend does not want to go there yet.";
@@ -287,6 +290,9 @@ public:
     std::string friendName(int i) const;                      // vacío: no hay nadie
     bool friendPose(int i, f3net::Pose& out) const;           // si está a la vista
     bool friendPlace(int i, f3net::Pose& out) const;          // aunque no lo esté
+    bool friendDown(int i) const { return i && visit_.away() ? others_[i - 1].here && others_[i - 1].down : at(i).guestDown(); }  // en la campaña
+    // Un estimulante en la mano, en ese punto: si hay un amigo caído al alcance, se levanta. true: se ha gastado
+    bool raise(const float hand[3], float reach);
     bool friendIsDev(int i) const { return at(i).friendIsDev(); }
     void allowItems(bool yes);
     void block(int i = 0);                       // echa a ese visitante, y no vuelve
@@ -394,7 +400,7 @@ private:
     int guests_ = 1;                              // para cuántos es la baliza propia
     std::string seatOf_[kFriends];                // el código de la sala en la que está abierta cada plaza de más
     std::vector<std::string> kicked_;             // han ocupado un sitio sin venir
-    struct Third { bool here = false; std::string name; int voice = 0; } others_[kOthers];  // el invitado: los otros que hay
+    struct Third { bool here = false; std::string name; int voice = 0; bool down = false; } others_[kOthers];  // el invitado: los otros que hay
 
     void updateOnline(double now);
     void goToBeacon(double now);

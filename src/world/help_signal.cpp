@@ -138,6 +138,15 @@ void HelpSignal::attach(CharacterSystem& cs) {
     for (int i = 0; i < kFriends; ++i) {
         at(i).tell = [this, i](FriendVisit::News n, const std::string& why) { news(i, n, why); };
         at(i).items().tell = [this](const std::string& s) { say(s); };
+        at(i).guestFalls = [this, i](bool down) {
+            say(down ? help_text::friendDown(friendName(i)) : help_text::friendUp(friendName(i)));
+            for (int j = 0; j < kFriends; ++j) if (j != i) at(j).tellDown(among(i, j), down);
+        };
+        at(i).wantsRaise = [this, i](int other) { if (const int j = other < i ? other : other + 1; j < kFriends) at(j).raise(); };
+        at(i).otherFalls = [this](int who, bool down) {
+            if (who >= kOthers || !others_[who].here || std::exchange(others_[who].down, down) == down) return;
+            say(down ? help_text::friendDown(others_[who].name) : help_text::friendUp(others_[who].name));
+        };
         at(i).items().wants = [this, i] {
             if (now_ - seats_[i].wantedAt < 60) return;
             seats_[i].wantedAt = now_;
@@ -174,6 +183,19 @@ std::string HelpSignal::friendName(int i) const {
 
 bool HelpSignal::friendPose(int i, f3net::Pose& out) const { return i && visit_.away() ? others_[i - 1].here && visit_.otherPose(out, i - 1) : at(i).friendPose(out); }
 bool HelpSignal::friendPlace(int i, f3net::Pose& out) const { return i && visit_.away() ? others_[i - 1].here && visit_.otherPlace(out, i - 1) : at(i).friendPlace(out); }
+
+bool HelpSignal::raise(const float hand[3], float reach) {
+    if (visit_.fallen()) return false;
+    for (int i = 0; i < kFriends; ++i) {
+        f3net::Pose p;
+        if (!friendDown(i) || !friendPose(i, p)) continue;
+        if (hand[2] < p.feetZ || hand[2] > p.eye[2] + reach || std::hypot(hand[0] - p.eye[0], hand[1] - p.eye[1]) > reach) continue;
+        if (visit_.away()) visit_.askRaise(i - 1);
+        else at(i).raise();
+        return true;
+    }
+    return false;
+}
 
 void HelpSignal::updateCabin(double now, bool aboard) {
     const bool guest = visit_.away();
@@ -238,10 +260,10 @@ void HelpSignal::hearOther() {
         if (o.what == O::Here) {
             const std::string name = f3net::cleanName({o.bytes.begin(), o.bytes.end()});
             if (name.empty()) continue;
-            him = {true, name, 0}, s.look = {}, s.lookNumber = 0;
+            him = {true, name, 0, false}, s.look = {}, s.lookNumber = 0;
             say(help_text::alsoHere(name));
         } else if (o.what == O::Gone && him.here) {
-            him.here = false, him.voice = 0, s.look = {}, s.lookNumber = 0;
+            him.here = him.down = false, him.voice = 0, s.look = {}, s.lookNumber = 0;
             say(help_text::otherLeft(him.name));
         } else if (o.what == O::Look && him.here && f3net::unpackLook(o.bytes, l)) {
             s.look = std::move(l), s.lookNumber = ++looks_;
@@ -1030,6 +1052,7 @@ void HelpSignal::news(int i, FriendVisit::News n, const std::string& why) {
             return;
         case N::kTaken: return say(help_text::kTaken);
         case N::kDowned: return say(help_text::kDowned);
+        case N::kRaised: return say(help_text::kRaised);
         case N::kAgain: return say(help_text::kAgain);
         case N::kGuestFell: return say(help_text::fell(who));  // la baliza sigue: puede volver
     }
@@ -1165,6 +1188,7 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
         if (!with[i]) continue;
         GameWorld::Friend g;
         g.id = uint32_t(1 + i), g.name = friendName(i), g.space = there[i].place, g.here = true;
+        g.down = friendDown(i);
         g.pos[0] = there[i].eye[0], g.pos[1] = there[i].eye[1], g.pos[2] = there[i].feetZ;
         shown.push_back(std::move(g));
     }
