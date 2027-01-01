@@ -1486,7 +1486,7 @@ void GameWorld::itemNotice(const char* verb, uint32_t item, int n) {
         std::vector<uint8_t> scratch;
         if (esm_.subRecords(*r, subs, scratch))
             for (const SubRecord& s : subs)
-                if (s.type == fourcc("FULL")) what.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                if (s.type == fourcc("FULL")) what = gameTextToUtf8(s.data, s.size);
     }
     if (what.empty()) return;  // objetos sin nombre (de guion): no se avisa
     MessageBox m;

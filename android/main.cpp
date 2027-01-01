@@ -434,6 +434,7 @@ struct App {
     // Clics de los sticks: el izquierdo agacha (como en la consola), el derecho corre o anda (src/world/stick_clicks.h)
     XrAction crouchAction = XR_NULL_HANDLE, runAction = XR_NULL_HANDLE;
     f3::StickClicks clicks;
+    float holsterWait = 0;  // lo que lleva el arma en la mano sin que se haya dicho cómo se guarda
     XrAction vatsAction = XR_NULL_HANDLE;    // V.A.T.S.: gatillo izquierdo
     bool vatsHeld = false;
     bool fireSpent = false, vatsSpent = false;  // apretados desde un menú
@@ -2885,6 +2886,8 @@ void readClicks(App& app, float dt) {
     if (e.run) {
         haptic(app, 0.4f, 50);
         LOGI("correr: %s", app.clicks.run ? "sí" : "no");
+        app.options.running = app.clicks.run;
+        if (!app.options.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
         if (app.clicks.run && (app.tooHeavy = overEncumbered(app))) {
             app.game.notify("You are overencumbered and cannot run!");
             app.heavySaid = true;
@@ -5280,6 +5283,16 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
         if (out.equip) c.useItem(out.equip);
         else if (in.weapon) c.useItem(in.weapon);
     }
+    // Una sola vez, con el arma ya un rato en la mano; a quien lo haga antes por su cuenta, nunca. Sin mandos hay otras pistas
+    if (!app.options.holsterTold && in.holsters) {
+        const bool ready = in.weapon && app.weaponShown && !in.locked && !HandInput::get().on() && !menuInFront(app);
+        app.holsterWait = ready ? app.holsterWait + in.dt : 0;
+        if (app.holsterWait > 8) app.game.notify("Move your right hand to your hip or over your shoulder and squeeze the grip to holster or draw your weapon");
+        if (out.change || app.holsterWait > 8) {
+            app.options.holsterTold = true;
+            if (!app.options.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
+        }
+    }
     if (out.inject) c.useItem(out.inject);
     for (int h = 0; h < 2; ++h)
         if (out.buzz[h] > 0) haptic(app, out.buzz[h], out.buzz[h] > 0.7f ? 160 : 40, h);
@@ -5786,10 +5799,10 @@ void connectGame(App& app) {
         app.toddler = toddler;
         LOGI("partida: jugador a escala %.2f%s", scale, toddler ? ", de bebé" : "");
     };
-    // Una partida, nueva o cargada, empieza andando
-    app.game.onLoaded = [&app] { app.clicks.walk(), app.heavySaid = false; };
+    // Una partida, nueva o cargada, empieza andando o corriendo, como se dejó
+    app.game.onLoaded = [&app] { app.clicks.start(app.options.running), app.heavySaid = false; };
     app.game.onWorldCreated = [&app](f3::GameWorld& w) {
-        app.clicks.walk(), app.heavySaid = false;
+        app.clicks.start(app.options.running), app.heavySaid = false;
         if (app.character) app.character->attachQuests(&w.questDb(), &w.objectivesShown(), &w.objectivesDone());
     };
     app.game.onPlayerAge = [&app](bool child) {

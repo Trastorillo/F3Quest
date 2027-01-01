@@ -4,6 +4,7 @@
 #include "world/inventory.h"
 #include "world/leveled.h"
 
+#include "data/charset.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -180,12 +181,12 @@ void CombatWorld::loadStats(Combatant& c, const Record& base) {
     c.edid = esm_.editorId(base);
     Subs sb;
     if (esm_.subRecords(base, sb.s, sb.scratch))
-        if (const SubRecord* f = sb.get(fourcc("FULL"))) c.name.assign(reinterpret_cast<const char*>(f->data), strnlen(reinterpret_cast<const char*>(f->data), f->size));
+        if (const SubRecord* f = sb.get(fourcc("FULL"))) c.name = gameTextToUtf8(f->data, f->size);
     // Datos de base (ACBS): esencial, velocidad, nivel
     const Record* rb = fromTemplate(esm_, &base, 0x80);
     if (c.name.empty())  // los de lista por niveles se llaman como el que les ha tocado
         if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))
-            if (const SubRecord* f = s.get(fourcc("FULL"))) c.name.assign(reinterpret_cast<const char*>(f->data), strnlen(reinterpret_cast<const char*>(f->data), f->size));
+            if (const SubRecord* f = s.get(fourcc("FULL"))) c.name = gameTextToUtf8(f->data, f->size);
     int level = 1;
     if (c.creature) creatureFolder(c, *fromTemplate(esm_, &base, 0x40), esm_);
     if (Subs s; esm_.subRecords(*rb, s.s, s.scratch))

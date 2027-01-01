@@ -39,8 +39,8 @@ struct StickClicks {
         left_ = left, right_ = right;
         return e;
     }
-    // Partida nueva o cargada: se empieza andando
-    void walk() { run = rightChanged_ = false; }
+    // Partida nueva o cargada: se empieza como se dejó la última vez (GameOptions::running)
+    void start(bool running) { run = running, rightChanged_ = false; }
 
 private:
     bool left_ = false, right_ = false;

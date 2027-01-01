@@ -1,5 +1,6 @@
 #include "cell.h"
 
+#include "data/nif_layers.h"
 #include "world/settle.h"
 #include "world/leveled.h"
 #include "world/script_edits.h"
@@ -552,6 +553,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         return mi;
     };
     ActorBuilder actors(esm, data);
+    std::unordered_map<int, std::array<float, 3>> posters;  // los modelos que son carteles, y hacia dónde miran
     std::set<int> spotted;                        // modelos con sus etapas ya leídas
     std::unordered_map<int, float> thrownTo;      // hasta dónde llegan las piezas que suelta
     auto stageSpots = [&](int model, const std::string& key) {
@@ -572,6 +574,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 }), nif.shapes.end());
                 auto fx = std::make_shared<NifFx>();
                 if (loadNifFx(file.data(), file.size(), nif, *fx)) nif.fx = std::move(fx);
+                separateLayers(nif);
                 mi = addModel(std::move(nif), key);
             } else {
                 ++out.modelsFailed;
@@ -841,8 +844,12 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
             nif.looseMass = nifLooseMass(bytes.data(), bytes.size());
             nifFooting(bytes.data(), bytes.size(), nif, barrierModel(key));
+            separateLayers(nif);
+            float front[3];
+            const bool poster = posterFront(key, nif, front);
             mi = addModel(std::move(nif), key);
             modelIndex[key] = mi;
+            if (poster) posters[mi] = {front[0], front[1], front[2]};
             if (!weapon) {
                 // Puertas: sus animaciones de abrir y cerrar. Lo demás: las que pone PlayGroup, sea del tipo que sea. En Zeta los
                 // guiones mueven también MSTT, STAT y LIGH (la compuerta del hangar, la vagoneta, la nave enemiga, el núcleo del
@@ -869,6 +876,8 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         if (place && place->scale > 0) scale = place->scale;
         p.ghost = place && place->ghost;
         refMatrix(pos, rot, scale, p.m);
+        if (const auto it = posters.find(mi); it != posters.end())  // fuera de la pared (nif_layers.h)
+            for (int k = 0; k < 3; ++k) p.m[12 + k] += kPosterLift / std::max(scale, 0.01f) * (p.m[k] * it->second[0] + p.m[4 + k] * it->second[1] + p.m[8 + k] * it->second[2]);
         if (const Record* er = emit ? esm.byFormId(emit) : nullptr) {
             PointLight L{};
             p.emits = true;

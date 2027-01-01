@@ -1,5 +1,6 @@
 #include "face_editor.h"
 
+#include "data/charset.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -174,7 +175,7 @@ std::string FaceEditor::nameOf(uint32_t form) const {
     if (esm_.subRecords(*r, subs, scratch))
         for (const SubRecord& s : subs)
             if (s.type == fourcc("FULL") && s.size > 1)
-                return std::string(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                return gameTextToUtf8(s.data, s.size);
     return esm_.editorId(*r);
 }
 

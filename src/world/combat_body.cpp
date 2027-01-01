@@ -2,6 +2,7 @@
 #include "world/combat_body.h"
 #include "world/actor.h"
 
+#include "data/charset.h"
 #include <cstring>
 
 namespace f3 {
@@ -42,7 +43,7 @@ std::shared_ptr<const BodyPartData> readBodyParts(const EsmFile& esm, uint32_t i
         if (s.type == fcc("BPTN")) {
             out->parts.emplace_back();
             cur = &out->parts.back();
-            cur->name = zs(s);
+            cur->name = gameTextToUtf8(s.data, s.size);
         } else if (!cur) {
             continue;
         } else if (s.type == fcc("BPNN")) {

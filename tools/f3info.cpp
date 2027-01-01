@@ -1776,6 +1776,7 @@ int vertibirdCommand(int argc, char** argv);  // tools/f3vertibird.cpp
 int aguasCommand(int argc, char** argv);  // tools/f3aguas.cpp
 int ropaCommand(int argc, char** argv);  // tools/f3ropa.cpp
 int calcasCommand(int argc, char** argv);  // tools/f3calcas.cpp
+int parpadeoCommand(int argc, char** argv);  // tools/f3parpadeo.cpp
 int casquillosCommand(int argc, char** argv);  // tools/f3casquillos.cpp
 int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
@@ -1891,6 +1892,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "cajas") { const int r = cajasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "aguas") { const int r = aguasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ropa") { const int r = ropaCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "parpadeo") { const int r = parpadeoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "calcas") { const int r = calcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "casquillos") { const int r = casquillosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "gestos") { const int r = gestosCommand(argc, argv); return r == 2 ? usage() : r; }
