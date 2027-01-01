@@ -1793,6 +1793,7 @@ int manosCommand(int argc, char** argv);  // tools/f3manos.cpp
 int radioCommand(int argc, char** argv);  // tools/f3radio.cpp
 int minasCommand(int argc, char** argv);  // tools/f3minas.cpp
 int importaCommand(int argc, char** argv);  // tools/f3importa.cpp
+int exportaCommand(int argc, char** argv);  // tools/f3exporta.cpp
 int peleasCommand(int argc, char** argv);  // tools/f3peleas.cpp
 int animacionesCommand(int argc, char** argv);  // f3anima.cpp
 int sondaCommand(int argc, char** argv);  // tools/f3sonda.cpp
@@ -1842,6 +1843,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "marcas") { const int r = marcasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "manos") { const int r = manosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "emisora") { const int r = radioCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "exporta") { const int r = exportaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "importa") { const int r = importaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "minas") { const int r = minasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "animaciones") { const int r = animacionesCommand(argc, argv); return r == 2 ? usage() : r; }

@@ -534,6 +534,7 @@ void readActor(const FosFile& f, const FosForm& x, const FosTypeOf& type, FosPla
     if (!out.hasValues) r.seek(0);
     size_t from = r.at();
     if (out.hasValues) {
+        ref.at.process = r.at();
         r.get<int8_t>();
         readBody(r, x, ref);
         out.extra = ref.extra, out.at = ref.at;

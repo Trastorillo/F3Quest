@@ -149,7 +149,7 @@ struct FosRef {
     FosBody at;
     size_t lifeAt = 0, mateAt = 0;  // 0: no se han encontrado. lifeAt: donde va el estado, lo diga o no
     bool moved = false, hasFlags = false, hasInventory = false, hasScale = false;
-    uint32_t place[2] = {0, 0};  // CELL o WRLD: donde estaba y donde está (0: no lo dice)
+    uint32_t place[2] = {0, 0};  // CELL o WRLD: donde está y su casa (0: no lo dice)
     uint32_t base = 0;           // solo en las creadas en la partida
     float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale = 1;
     uint32_t flags = 0;          // las del registro: 0x20 borrada, 0x800 desactivada

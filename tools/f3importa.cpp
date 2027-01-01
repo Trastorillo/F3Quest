@@ -13,6 +13,7 @@
 
 #include "data/dds.h"
 #include "data/fos.h"
+#include "world/export_pc.h"
 #include "world/facegen.h"
 #include "world/import_pc.h"
 #include "world/script_edits.h"
@@ -141,6 +142,8 @@ void play(Player& p, float secs) {
 }
 
 }  // namespace
+
+int exportChecks(const EsmFile& esm, const QuestDb& db, const Bytes& fos, int broken, const std::string& out, bool easy);  // tools/f3exporta.cpp
 
 int importaCommand(int argc, char** argv) {
     if (argc < 3) return 2;
@@ -294,15 +297,18 @@ int importaCommand(int argc, char** argv) {
         for (int v : {41, 36, 40, 43}) o.put(int32_t(v));
         pc.add(0x57E6A, FosForm::kClas, 2, o.b);
     }
-    for (int odd = 0; odd < 1; ++odd) {
+    size_t oddFrom = 0, oddTo = 0;
+    Bytes plain;  // el mismo jugador sin lo que no se sabe leer, para poder devolverlo
+    for (const bool odd : {true, false}) {
         Out o(pc.ids);
-        o.rawRef(G(F("MegatonPlayerHouse"))).where(1, 2, 3, 0).rawRef(shop).raw(int16_t(0)).put(int16_t(0));
+        o.rawRef(shop).where(spot[0], spot[1], spot[2], 0).rawRef(G(F("MegatonPlayerHouse"))).raw(int16_t(0)).put(int16_t(0));
         for (int l = 0; l < 3; ++l)
             for (int a = 0; a < 73; ++a) o.f(l == 1 && a == av::XP ? 6400.f : l == 1 && a == av::RadiationRads ? 120.f : l == 1 && a == av::Strength ? 1.f : l == 2 && a == av::LeftAttackCondition ? -40.f : l == 0 && a == av::DamageResist ? 12.f : 0.f);
         o.f(-55);
         o.put(int8_t(0));
         o.f(1.0f);
-        o.count(2).u8(0x70).junk(3);  // un paquete: no se sabe leer
+        if (odd) o.count(2).u8(0x70).junk(3);  // un paquete: no se sabe leer
+        else o.count(0);
         items(o, {{stim, 7, -1, false, 7}, {caps, 1234, -1, false, 0}, {rifle, 1, 100, true, 0}, {suit, 1, 50, true, 0}, {G(dlcItem), 1, 0, false, 0}, {0x02001234, 3, -1, false, 0}, {0xFF000999, 1, -1, false, 0}, {pip, 0, -1, true, 0}});
         o.junk(400);
         o.ref(0).ref(0);
@@ -315,7 +321,10 @@ int importaCommand(int argc, char** argv) {
         o.count(2).ref(atom).u8(int(stage)).u8(0).ref(follow).u8(1).u8(0);
         o.count(1).ref(atom).u32(10);
         o.junk(6);
+        const size_t from = pc.changed.size();
         pc.add(P, FosForm::kAchr, 1u << 3 | 1u << 4 | 1u << 5 | 1u << 11, o.b);
+        if (odd) oddFrom = from, oddTo = pc.changed.size();
+        else plain.assign(pc.changed.begin() + long(from), pc.changed.end()), pc.changed.resize(from), --pc.forms;
     }
     // ---- misiones, listas, lo dicho, notas leídas y globales
     auto quest = [&](uint32_t id, int flags, std::vector<int> stages, int objective, int state, double value) {
@@ -368,6 +377,10 @@ int importaCommand(int argc, char** argv) {
     const Bytes fos = pc.file("Mar\xED" "a", 9, "Craterside Supply", stats.b, where.b, globals.b, false);
     const Bytes fos2 = pc.file("Mar\xED" "a", 9, "Craterside Supply", stats.b, where.b, globals.b, true);
 
+    Pc clear = pc;
+    clear.changed.erase(clear.changed.begin() + long(oddFrom), clear.changed.begin() + long(oddTo));
+    clear.changed.insert(clear.changed.begin() + long(oddFrom), plain.begin(), plain.end());
+    const Bytes fos3 = clear.file("Mar\xED" "a", 9, "Craterside Supply", stats.b, where.b, globals.b, true);
     std::puts("== el fichero");
     const Bytes save = packPcSave(esm, fos, &err);
     if (!check(!save.empty(), "se entiende " + err)) return 1;
@@ -481,6 +494,12 @@ int importaCommand(int argc, char** argv) {
     Player q(esm, db, "Alice");
     q.start();
     if (check(q.w->loadGame(again, &err), "y se vuelve a cargar " + err)) looks(q, "guardada aquí y vuelta a cargar");
+    std::puts("== y devolverla al PC");
+    const int others = failures;
+    const int bad = exportChecks(esm, db, fos3, 2, "", false);
+    failures = others + bad;
+    const PcExport no = exportPcSave(esm, db, fos, again);
+    check(no.fos.empty() && !no.error.empty(), "con un jugador que no se entiende entero no se toca: " + no.error);
     std::puts("== una partida larga");
     {
         // Miles de referencias de todo el Yermo, movidas y con cosas dentro: lo que tarda en convertirse

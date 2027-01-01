@@ -29,6 +29,8 @@
 #include <string>
 #include <vector>
 
+#include "world/export_pc.h"
+
 namespace f3net { struct Actors; struct Pose; struct Fight; }
 
 namespace f3net { struct SceneNews; struct Use; }
@@ -383,6 +385,10 @@ public:
     virtual void importItems(uint32_t ref, uint32_t base, const std::vector<FosItem>& items) { (void)ref; (void)base; (void)items; }
     virtual void importPc(const FosPlayer& me, int level, const std::vector<uint32_t>& stats, const std::set<uint32_t>& read) { (void)me; (void)level; (void)stats; (void)read; }
     virtual void playerBody(bool female, bool toddler, bool young) { (void)female; (void)toddler; (void)young; }
+    // Y para devolverla (src/world/export_pc.cpp)
+    virtual void exportPc(PcPlayer& out) { (void)out; }
+    virtual bool exportItems(uint32_t ref, PcItems& out) { (void)ref; (void)out; return false; }  // false: nadie ha mirado lo que lleva
+    virtual void exportItemRefs(std::set<uint32_t>& out) { (void)out; }
     virtual float pcCondition(uint32_t form, float health) { (void)form; (void)health; return 1; }
     // De visita: los demás, como en theirs (la partida del amigo); el jugador, como en mine (la suya)
     virtual bool loadVisit(SaveReader& theirs, SaveReader& mine) { return load(theirs) && load(mine); }
@@ -448,6 +454,7 @@ public:
     // ¿Está atacando a alguien que tiene a ref como objetivo? (IsCombatTarget)
     virtual bool isCombatTarget(uint32_t ref);
     virtual bool isDead(uint32_t ref);
+    const std::set<uint32_t>& deadRefs() const { return dead_; }
     void markDead(uint32_t ref) { dead_.insert(ref); }  // ya lo estaba en una partida de PC: sin que pase nada
     // Cadáver colocado en los datos: muerto, salvo que un guion lo haya resucitado (los protectrones de RobCo, MS03). risen se guarda
     void markBornDead(uint32_t ref) { if (!risen.count(ref)) dead_.insert(ref); }

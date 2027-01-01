@@ -825,6 +825,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(fourcc("RADI"), [&](SaveWriter& w) { io(w, x_.onAir); });
     add(fourcc("PAUS"), [&](SaveWriter& w) { persistPaused(w); });
     if (!hooks_.combat->risen.empty()) add(fourcc("RISN"), [&](SaveWriter& w) { io(w, hooks_.combat->risen); });  // cadáveres que un guion ha resucitado
+    if (pcBase) add(fourcc("PCFO"), [&](SaveWriter& w) { io(w, pcBase); });  // el .fos del que salió (export_pc.h)
     add(fourcc("ORIG"), [&](SaveWriter& w) { io(w, origamiFound_); });
     add(fourcc("KITS"), [&](SaveWriter& w) { io(w, kitsGiven_); });
     add(fourcc("ACTQ"), [&](SaveWriter& w) {  // la misión que sigue la brújula
@@ -933,6 +934,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     looking_.clear();
     origamiFound_.clear();
     kitsGiven_ = -1;
+    pcBase = 0;
     vertibird = {};
     whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
     whaleGuess_ = -1, whaleWait_ = 0, friendDrunk_[0] = friendDrunk_[1] = toast_ = false, saidDrunk_ = 0;
@@ -997,6 +999,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
         else if (s.tag == fourcc("PAUS")) persistPaused(r);
         else if (s.tag == fourcc("RISN")) io(r, hooks_.combat->risen);
+        else if (s.tag == fourcc("PCFO")) io(r, pcBase);
         else if (s.tag == fourcc("ORIG")) io(r, origamiFound_);
         else if (s.tag == fourcc("KITS")) io(r, kitsGiven_);
         else if (s.tag == fourcc("ACTQ")) io(r, followed);

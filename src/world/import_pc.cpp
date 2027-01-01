@@ -10,6 +10,7 @@
 #include "data/dds.h"
 #include "data/fos.h"
 #include "world/character.h"
+#include "world/export_pc.h"
 #include "world/facegen.h"
 #include "world/game_world.h"
 #include "world/leveled.h"
@@ -21,6 +22,11 @@ namespace {
 
 constexpr uint32_t kFos3 = fourcc("FOS3");
 constexpr uint32_t kDeleted = 0x20, kDisabled = 0x800;
+bool carried(uint32_t type) {  // lo que se coge
+    for (uint32_t t : {fourcc("WEAP"), fourcc("ARMO"), fourcc("ALCH"), fourcc("AMMO"), fourcc("MISC"), fourcc("KEYM"), fourcc("BOOK"), fourcc("NOTE")})
+        if (t == type) return true;
+    return false;
+}
 
 FosTypeOf typesOf(const EsmFile& esm) {
     return [&esm](uint32_t id) { const Record* r = esm.byFormId(id); return r ? r->type : 0u; };
@@ -218,6 +224,7 @@ void CharacterSystem::importPc(const FosPlayer& me, int level, const std::vector
 bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) {
     FosFile f;
     FosPlayer me;
+    pcBase = pcHash(bytes);
     if (!f.open(bytes, error) || !f.read(esm_, error)) return false;
     if (!readFosPlayer(f, typesOf(esm_), me)) {
         if (error) *error = "no se entiende el personaje de la partida";
@@ -286,14 +293,11 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
         }
     }
 
-    // El jugador, y en cuál de los dos sitios de una referencia que ha cambiado de celda está ahora: el suyo se sabe
-    int now = 1;
+    // El jugador. De los dos sitios de una referencia que ha cambiado de celda, el primero es donde está y el otro, su casa
     RefState& p = player();
     for (const FosForm& x : f.forms) {
         if (x.id != QuestRuntime::kPlayerRef) continue;
         const FosRef r = readFosRef(f, x, 0);
-        const uint32_t at = f.world ? f.world : f.cell;
-        if (r.moved && x.has(3) && r.place[1] != at && r.place[0] == at) now = 0;
         if (r.moved) std::copy(std::begin(r.rot), std::end(r.rot), p.rot);
     }
     std::copy(std::begin(f.pos), std::end(f.pos), p.pos);
@@ -341,6 +345,7 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
     // Las referencias
     int refs = 0, unread = 0, dead = 0, made = 0, lost = 0;
     nextPlaced_ = 0xFF000800;
+    std::vector<uint32_t> gone;  // con padre de activación y quitadas
     for (const FosForm& x : f.forms) {
         if (x.type > FosForm::kAcre || x.id == QuestRuntime::kPlayerRef) continue;
         if (x.created()) nextPlaced_ = std::max(nextPlaced_, x.id + 1);
@@ -364,7 +369,7 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
         ++refs;
         if (!r.extra.whole) ++unread;
         if (r.moved) {
-            const uint32_t place = r.place[r.place[now] ? now : 0];
+            const uint32_t place = r.place[0];
             const Record* at = place ? esm_.byFormId(place) : nullptr;
             const uint32_t c = !at ? 0 : at->type == fourcc("WRLD") ? cellAt(place, r.pos[0], r.pos[1]) : at->type == fourcc("CELL") ? place : 0;
             if (c) {
@@ -379,6 +384,7 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
         // Las que tienen padre de activación van con él; en el PC, el padre les pone la marca a cada una
         if (r.hasFlags && (r.flags & kDeleted)) x_.deleted.insert(x.id), s->selfEnabled = false;
         else if (r.hasFlags && !s->enableParent) s->selfEnabled = !(r.flags & kDisabled);
+        else if (r.hasFlags && (r.flags & kDisabled) && (s->baseType == fourcc("ACTI") || carried(s->baseType))) gone.push_back(x.id);
         if (s->baseType == fourcc("DOOR") && !s->teleport && x.type == FosForm::kRefr && (x.has(22) || x.has(23))) s->open = x.has(23);
         if (r.extra.hasLock) s->lockable = true, s->locked = (r.extra.lockFlags & 1) != 0, s->lockDiff = uint8_t(r.extra.lockLevel), s->lockKey = r.extra.lockKey;
         else if (x.type == FosForm::kRefr && x.has(12) && r.extra.whole) s->locked = false;
@@ -394,6 +400,23 @@ bool GameWorld::importPc(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (r.life == 3) x_.unconscious.insert(x.id);
         else if (r.life == 5) hooks_.combat->setRestrained(x.id, true);
         if (r.teammate == 1 && r.life != 1 && r.life != 2) x_.teammates.insert(x.id);
+    }
+    // Lo recogido, y los disparadores ya gastados, no están aunque su padre diga que sí. El resto se deja al padre: el juego no
+    // se lo pone a todas a la vez, y en una partida hay decorados a medias
+    std::vector<uint32_t> ids;
+    for (const auto& [id, s] : refs_) ids.push_back(id);
+    bool again = true;
+    for (int pass = 0; again && pass < 16; ++pass) {
+        again = false;
+        for (uint32_t id : ids) {
+            RefState* s = ref(id);
+            const bool was = s->enabled;
+            if (computeEnabled(*s) != was) again = true;
+        }
+        if (again) continue;
+        for (uint32_t id : gone)
+            if (RefState* s = ref(id); s && s->enabled) s->selfEnabled = false, again = true;
+        gone.clear();
     }
     hooks_.actors->importPc(me, f.level, f.stats, read);
     // El permiso para la servoarmadura va con su ventaja: al darla corre la etapa que lo concede
