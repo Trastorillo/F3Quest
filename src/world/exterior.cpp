@@ -1027,12 +1027,17 @@ void FlightView::aim(const float pos[2], float yaw, float turning) {
 
 int FlightView::sector() const { return int(std::floor((std::atan2(dir[1], dir[0]) / 6.2831853f + 1) * kSectors)) % kSectors; }
 
-void markFar(const EsmFile& esm, ExteriorCell& c) {
+bool showsFar(const EsmFile& esm, const Placement& p) {
     constexpr uint32_t kFarFlag = 0x8000;  // «Visible when distant»
+    for (const uint32_t id : {p.refId, p.baseId})
+        if (const Record* r = id ? esm.byFormId(id) : nullptr; r && (r->flags & kFarFlag)) return true;
+    return false;
+}
+
+void markFar(const EsmFile& esm, ExteriorCell& c) {
     c.alsoFar.assign(c.scene.placements.size(), 0);
     for (size_t i = 0; i < c.alsoFar.size(); ++i)
-        for (const uint32_t id : {c.scene.placements[i].refId, c.scene.placements[i].baseId})
-            if (const Record* r = id ? esm.byFormId(id) : nullptr; r && (r->flags & kFarFlag)) c.alsoFar[i] = 1;
+        c.alsoFar[i] = showsFar(esm, c.scene.placements[i]);
 }
 
 FlightView::Want FlightView::want(int x, int y, int cx, int cy) const {

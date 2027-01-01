@@ -3044,6 +3044,15 @@ void updateRadio(App& app, float dt) {
     if (aboard && v.ready() && (r.desk.draw(r.canvas, r.hits, r.hovered ? &r.over : nullptr) || !r.painted)) app.vertibird.paint(r.canvas), r.painted = true;
 }
 
+// La luz de un Vertibird, según el sol que le dé a él: en el morro, en medio y en la cola
+const f3::CellScene& craftLight(App& app, const f3::Vertibird& c) {
+    constexpr float kLook[3][3] = {{0, 420, 260}, {0, 0, 320}, {0, -420, 320}};
+    float at[3][3];
+    for (int i = 0; i < 3; ++i) c.toWorld(kLook[i], at[i]);
+    const uint32_t key = &c == &app.vertibird.craft ? 100 : 0x80000000u | (uint32_t(int(c.pos[0]) >> 6) * 73856093u ^ uint32_t(int(c.pos[1]) >> 6) * 19349663u);  // los parados, por su sitio
+    return app.exterior.lighting(key, at, 3);
+}
+
 void boardVertibird(App& app) {
     VertibirdView& v = app.vertibird;
     v.seat = visiting(app) ? 1 : 0;
@@ -3215,7 +3224,7 @@ void updateVertibird(App& app, float dt) {
     float at[3];
     c.toWorld(hub, at);
     if (app.esm) f3a::engine(*app.esm, "OBJVertibirdBladesALP", at, c.here ? c.power * (c.aboard ? 0.55f : 1.0f) : 0, v.voice, v.voiceGain);
-    if (app.exterior.active()) v.pose(app.eyeWorld, app.exterior.lighting());
+    if (app.exterior.active()) v.pose(app.eyeWorld, craftLight(app, c));
 }
 
 void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos) {
@@ -4294,7 +4303,7 @@ void drawBodyMesh(App& app, const Mat4& vp, const float eye[3], const std::vecto
                   int friendAt, const f3::NifXform* weapon) {
     if (palette.empty()) return;
     const f3::CellScene* light = nullptr;
-    if (app.exterior.active()) light = &app.exterior.lighting();
+    if (app.exterior.active()) light = friendAt < 0 ? &app.exterior.lighting() : &app.exterior.lighting(uint32_t(friendAt) + 1, reinterpret_cast<const float(*)[3]>(chest), 1);
     else if (app.ready && app.loaded) light = &app.loaded->scene;
     if (!light) return;
     const Mat4 id = Mat4::identity();  // la paleta ya lleva al mundo del juego
@@ -5974,7 +5983,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
 
 void drawVertibird(App& app, const Mat4& vp, const float eye[3], bool inner, bool outer) {
     if (!app.exterior.active() || (app.exterior.worldId() != app.vertibird.world && app.vertibird.others.empty())) return;
-    app.vertibird.draw(app.exterior.lighting(), inner, outer, [&](const f3::CellScene& scene, const f3::CellScene& light, const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures) {
+    app.vertibird.draw([&](const f3::Vertibird& c) -> const f3::CellScene& { return craftLight(app, c); }, inner, outer, [&](const f3::CellScene& scene, const f3::CellScene& light, const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures) {
         drawScene(app, scene, light, models, textures, {}, kStillDoors, kNoFx, vp, eye);
     });
 }

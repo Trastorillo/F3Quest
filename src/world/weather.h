@@ -53,7 +53,6 @@ struct WeatherDef {
     float tint[kSkyTimes][4] = {};
     bool hasImage[kSkyTimes] = {};
     uint8_t windSpeed = 0;
-    float transDelta = 0;    // velocidad de la transición a este tiempo (DATA[3] / 1000 por segundo, aprox.)
     uint8_t classification = 0;  // 0x01 agradable, 0x02 nublado, 0x04 lluvioso, 0x08 nieve
     struct Sound {
         uint32_t sound = 0;
@@ -255,7 +254,8 @@ public:
     // ella, el valor inicial
     std::function<float(uint32_t)> globalOf;
     // Tiempos posibles aquí (de la región del jugador). Vacío: los del clima.
-    void setRegionWeathers(const std::vector<ClimateDef::Entry>& list);
+    // instant: se acaba de llegar de otro sitio (viaje rápido, una puerta), sin transición
+    void setRegionWeathers(const std::vector<ClimateDef::Entry>& list, bool instant = false);
     // Cambia ya (con transición) a otro tiempo; 0: vuelve a elegir al azar
     void forceWeather(uint32_t id, bool instant = false);
     void update(float realSeconds);
@@ -272,7 +272,9 @@ public:
     void timeWeights(float h, float w[kSkyTimes]) const;
 
 private:
+    static constexpr float kChange = 40;  // segundos del cambio, como poco
     void pickWeather(bool instant);
+    void head(uint32_t id);
     int chanceOf(const ClimateDef::Entry& e) const;
     void moon();
     void compute();
@@ -284,7 +286,7 @@ private:
     std::vector<ClimateDef::Entry> region_;
     float hour_ = 12, shift_ = 0;
     double days_ = 0;
-    uint32_t cur_ = 0, prev_ = 0;
+    uint32_t cur_ = 0, prev_ = 0, next_ = 0;  // next_: el que espera a que acabe el cambio que hay en marcha
     float trans_ = 1;          // 0..1
     float nextChange_ = 0;     // horas de juego hasta el próximo cambio
     float scroll_[4] = {};

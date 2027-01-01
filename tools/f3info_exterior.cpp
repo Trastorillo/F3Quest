@@ -338,6 +338,39 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         if (!wr || wr->type != fourcc("WRLD")) { std::fprintf(stderr, "error: no hay un mundo %s\n", argv[3]); return 1; }
         SkySystem sky;
         if (!sky.open(esm, wr->formId, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        // f3info clima <Data> <mundo> vuelo: un vuelo que cruza regiones deprisa (el del registro del 1-1-2027). Ni la luz ni la
+        // niebla pueden dar un salto entre dos fotogramas
+        if (argc > 4 && std::string(argv[4]) == "vuelo") {
+            auto only = [&](const char* name) {
+                const Record* r = esm.byEditorId(name);
+                return std::vector<ClimateDef::Entry>{{r ? r->formId : 0, 100, 0}};
+            };
+            const struct { float at; const char* to; } steps[] = {{0, "WastelandClear"}, {49, "SuburbanCloudy"}, {98, "UrbanDeepInner"}, {141, "SuburbanCloudy"}, {144.5f, "UrbanDeepInner"},
+                                                                  {148.7f, "SuburbanCloudy"}, {174, "WastelandClear"}, {180, "UrbanDeepInner"}};
+            sky.setHour(7), sky.timeScale = 0;
+            size_t next = 0;
+            float was[3] = {}, top[3] = {}, when[3] = {};
+            const float up[3] = {0, 0, 1};
+            const float dt = 1 / 36.0f;
+            for (int f = 0; f < int(300 / dt); ++f) {
+                const float now = float(f) * dt;
+                if (next < std::size(steps) && now >= steps[next].at) sky.setRegionWeathers(only(steps[next++].to));
+                sky.update(dt);
+                float lit[3];
+                skyVertexLight(sky.state(), up, lit);
+                const float is[3] = {skyToGamma(lit[1]), std::log2(sky.state().fogFar), skyToGamma(sky.state().fogColor[1])};
+                for (int k = 0; k < 3; ++k) {
+                    if (const float d = std::fabs(is[k] - was[k]); f > 72 && d > top[k]) top[k] = d, when[k] = now;
+                    was[k] = is[k];
+                }
+                if (f % 180 == 0) std::printf("%5.0f s  luz %.3f, niebla hasta %6.0f m, su color %.3f\n", now, is[0], sky.state().fogFar / 70, is[2]);
+            }
+            std::printf("mayor salto en un fotograma: luz %.4f (a los %.1f s), niebla por %.3f (%.1f s), su color %.4f (%.1f s)\n", top[0], when[0], std::exp2(top[1]), when[1], top[2], when[2]);
+            const uint32_t last = only("UrbanDeepInner")[0].weather;
+            const bool ok = top[0] < 0.004f && top[1] < 0.02f && top[2] < 0.004f && sky.state().weather == last && sky.state().transition >= 1;
+            std::puts(ok ? "bien: sin saltos, y acaba en el que toca" : "MAL");
+            return ok ? 0 : 1;
+        }
         const ClimateDef& c = sky.climate();
         std::printf("clima %08X %s: sol %s, brillo %s, amanecer %.2f-%.2f h, atardecer %.2f-%.2f h, volatilidad %d\n",
                     c.id, c.editorId.c_str(), c.sunTex.c_str(), c.glareTex.c_str(), c.sunriseBegin, c.sunriseEnd,
@@ -1784,6 +1817,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                     else mergeScene(all, std::move(c.scene));
                 }
             }
+        std::vector<std::pair<size_t, size_t>> sunOnly;  // los edificios lejanos enteros, para el mapa ancho del sol: sin pintarlos
         // F3_LEJOS=1: con los bloques lejanos, como en las gafas, menos lo que cae en las celdas de verdad
         if (std::getenv("F3_LEJOS") && cmd == "extrender" && !firstScene) {
             const float in[4] = {float(cx - radius) * kExteriorCellSize, float(cy - radius) * kExteriorCellSize, float(cx + radius + 1) * kExteriorCellSize, float(cy + radius + 1) * kExteriorCellSize};
@@ -1800,6 +1834,15 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             for (const LodBlockId& id : selectLod(gd, ws.editorId(), cx, cy, flying ? ExteriorStreamer::kFlyLodCells : 40, flying ? ExteriorStreamer::kFlyLodObjectCells : 12, radius, radius)) {
                 ExteriorCell c;
                 if (!buildLodBlock(gd, ws.editorId(), id, c, &err, &waterLook(esm, ws.farWaterType()))) continue;
+                if (id.kind == ExteriorKind::LodObjects && std::getenv("F3_RELIEVE")) {
+                    ExteriorCell whole;
+                    if (buildLodBlock(gd, ws.editorId(), id, whole, &err, nullptr)) {
+                        const size_t from = all.placements.size();
+                        for (Placement& p : whole.scene.placements) p.hidden = true;
+                        mergeScene(all, std::move(whole.scene));
+                        sunOnly.push_back({from, all.placements.size()});
+                    }
+                }
                 for (NifModel& m : c.scene.models)
                     for (NifShape& s : m.shapes) {
                         std::vector<uint16_t> keep;
@@ -1942,13 +1985,36 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
             PreviewFx pfx{&fx, &fxFrame};
             FxFrame marks;
             const size_t own = imgs.size();
-            SunDepth sunMap;
+            SunDepth sunMap, sunWide;
             if (nifRelief && !std::getenv("F3_SIN_SOL")) {
                 SunShadow at;
                 at.aim(cam.pos, sky.state().sunDir);
                 const double t = secs();
                 sunMap.build(at, all, imgs);
-                setPreviewSun(&sunMap);
+                if (!std::getenv("F3_SIN_LEJANAS")) {  // como ExteriorView::wideShadows
+                    SunShadow wide;
+                    wide.aim(cam.pos, sky.state().sunDir, SunShadow::kWide);
+                    std::vector<uint8_t> far(all.placements.size(), 0);
+                    for (const auto& [a, b] : sunOnly) std::fill(far.begin() + long(a), far.begin() + long(b), uint8_t(1));
+                    long split[2] = {};
+                    std::map<std::string, long> most;
+                    sunWide.build(wide, all, imgs, [&](size_t i) {
+                        Placement p = all.placements[i];
+                        if (!far[i] && !sunOnly.empty() && (showsFar(esm, p) || SunShadow::fussy(all.modelKeys[size_t(std::max(0, p.model))]) || (size_t(p.model) < all.modelKeys.size() && all.modelKeys[size_t(p.model)].find("\\lod\\") != std::string::npos))) return false;
+                        if (far[i]) p.hidden = false;
+                        if (!wide.takes(p) || !SunShadow::casts(all.modelKeys[size_t(p.model)])) return false;
+                        for (const NifShape& s : all.models[size_t(p.model)].shapes)
+                            if (SunShadow::casts(s)) split[far[i]] += long(s.indices.size() / 3), most[all.modelKeys[size_t(p.model)]] += long(s.indices.size() / 3);
+                        return true;
+                    });
+                    sunMap.beyond = &sunWide;
+                    std::printf("sol, mapa ancho: %d objetos, %ld triángulos (el de cerca, %ld): de lo lejano %ld y de verdad %ld\n", sunWide.drawn, sunWide.triangles, sunMap.triangles, split[1], split[0]);
+                    std::vector<std::pair<long, std::string>> top;
+                    for (const auto& [k, n] : most) top.push_back({n, k});
+                    std::sort(top.rbegin(), top.rend());
+                    for (size_t i = 0; i < std::min<size_t>(top.size(), 8); ++i) std::printf("  %ld %s\n", top[i].first, top[i].second.c_str());
+                }
+                setPreviewSun(std::getenv("F3_SOLO_ANCHO") ? &sunWide : &sunMap);
                 std::printf("sol: hacia %.2f %.2f %.2f, %d objetos dan sombra (%.1f s)\n", sky.state().sunDir[0], sky.state().sunDir[1], sky.state().sunDir[2], sunMap.drawn, secs() - t);
             }
             // F3_REPARTO=1: triángulos de los objetos y del suelo a cada lado de los 64 m, mirando en ocho rumbos (90 grados de ancho)

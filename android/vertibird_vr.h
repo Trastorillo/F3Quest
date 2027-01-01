@@ -110,18 +110,19 @@ struct VertibirdView {
     f3::Occluders& walls() { return model_->model.walls; }
     // first, second: la cabina con lo de dentro, y lo demás. Desde dentro la cabina va antes que el mundo, que así no se
     // sombrea donde no se ve
-    template <class Draw> void draw(const f3::CellScene& outside, bool first, bool second, const Draw& drawIt) {
+    // light: la de fuera, según el sol que le dé a cada uno (lightOn)
+    template <class Light, class Draw> void draw(const Light& light, bool first, bool second, const Draw& drawIt) {
         if (!ready()) return;
         if (second && !others.empty()) {
             for (const f3::ParkedVertibird& p : others) {
                 f3::Vertibird still;
                 still.park(p);
                 place(still);
-                part(outside, false, true, drawIt);
+                part(light(still), false, true, drawIt);
             }
             place(craft);
         }
-        if (craft.here) part(outside, first, second, drawIt);
+        if (craft.here) part(light(craft), first, second, drawIt);
     }
 
 private:

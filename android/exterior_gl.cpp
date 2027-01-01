@@ -66,7 +66,7 @@ uniform float uLightRadius[8];
 //SUNVS
 out highp vec2 vUv;
 out vec3 vLit;
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
 out vec3 vPoint;       // lo que dan las luces cercanas
 #endif
 out vec3 vCol;
@@ -78,7 +78,7 @@ void main() {
     vec3 n = normalize(aNrm);
     // De noche el papel se ve pálido: es cosa de la bebida, y la cifra se tiene que leer igual
     vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
     vPoint = lit;
 #endif
     for (int i = 0; i < 8; ++i) {
@@ -93,7 +93,7 @@ void main() {
     vLit = lit;
     vCol = aCol.rgb;
     lampAt(aPos, n);
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
     vPoint = lit - vPoint;
     sunAt(aPos, n);
 #endif
@@ -107,7 +107,7 @@ const char* kTerrainFs = R"(#version 300 es
 precision mediump float;
 in highp vec2 vUv;
 in vec3 vLit;
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
 in vec3 vPoint;
 #endif
 in vec3 vCol;
@@ -137,9 +137,13 @@ void main() {
     if (uLayers > 5) c = mix(c, texture(uL5, vUv).rgb, vW1.y);
 #ifdef RELIEF
     vec3 more = uSpotCount > 0 ? lampSpots(normalize(vNrm)) : vec3(0.0);
+#else
+    vec3 more = vec3(0.0);
+#endif
+#if defined(RELIEF) || defined(SUNFAR)
     vec3 lit = sunlit(vLit, vPoint);
 #else
-    vec3 more = vec3(0.0), lit = vLit;
+    vec3 lit = vLit;
 #endif
     c *= withLamp(lit, -1.0, more) * vCol;
     oColor = vec4(grade(mix(c, uFogColor, fogAmount(vDist)), 1.0), 1.0);
@@ -170,8 +174,10 @@ uniform vec3 uSunDir;
 //RELIEFVS
 //LAMPVS
 //SUNVS
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
 out vec3 vPoint;       // lo que dan las luces cercanas (lineal) y por dónde les da
+#endif
+#ifdef RELIEF
 out vec3 vPointDir;
 #endif
 out vec4 vCol;
@@ -206,8 +212,11 @@ void main() {
     vWorld = w.xy;
     vec3 n = normalize(mat3(uModel) * nrm);
     vec3 lit = pow(min(uAmbient + uSun * max(dot(n, uSunDir), 0.0), vec3(1.0)), vec3(2.2));
+#if defined(RELIEF) || defined(SUNFAR)
+    vec3 sunOnly = lit;
+#endif
 #ifdef RELIEF
-    vec3 sunOnly = lit, from = vec3(0.0);
+    vec3 from = vec3(0.0);
 #endif
     for (int i = 0; i < 8; ++i) {
         if (i >= uLightCount) break;
@@ -223,9 +232,11 @@ void main() {
     }
     vLit = lit;
     lampAt(w.xyz, n);
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
     sunAt(w.xyz, n);
     vPoint = lit - sunOnly;
+#endif
+#ifdef RELIEF
     vPointDir = from;
     vTan = vec4(mat3(uModel) * tangent, aTan.w);
     vToEye = EYE_OF(uEye) - w.xyz;
@@ -256,8 +267,10 @@ uniform int uHasGlow;
 //RELIEFFS
 //LAMPFS
 //SUNFS
-#ifdef RELIEF
+#if defined(RELIEF) || defined(SUNFAR)
 in vec3 vPoint;
+#endif
+#ifdef RELIEF
 in vec3 vPointDir;
 uniform highp vec3 uAmbient;  // highp: como en el otro shader, o no se dejan juntar
 uniform highp vec3 uSun;
@@ -331,6 +344,8 @@ void main() {
         vec3 more = vec3(0.0), lit = vLit;
 #ifdef RELIEF
         if (uSpotCount > 0) more = lampSpots(normalize(vNrm));
+#endif
+#if defined(RELIEF) || defined(SUNFAR)
         lit = sunlit(vLit, vPoint);
 #endif
         rgb = c.rgb * (withLamp(lit, -1.0, more) + emissive);
@@ -829,6 +844,7 @@ bool ExteriorView::init() {
     mirrorC_.find(objectProg_), mirrorS_.find(solidProg_);
     spotT_.find(terrainProg_), spotC_.find(objectProg_), spotS_.find(solidProg_);
     if (fxgl::relief) sunT_.find(terrainProg_), sunC_.find(objectProg_), sunS_.find(solidProg_);
+    if (farTerrain_) sunTF_.find(farTerrain_), sunF_[0].find(farProg_[0]), sunF_[1].find(farProg_[1]);
 
     // Textura de reserva (tierra parda) para el suelo sin textura
     const uint8_t px[4] = {120, 104, 84, 255};
@@ -958,6 +974,8 @@ void ExteriorView::stop() {
         lastEsm_ = esm_;
     }
     sunMap_.forget(), sunList_.clear();
+    wideMap_.forget(), wideList_.clear(), wideOn_ = 0;
+    spotsLit_.clear();
     mirror_.forget(), mirrorList_.clear(), mirrorSeen_ = false;
     sunOn_ = 0, sunSeen_ = sunGoal_ = 1;
     world_.reset();
@@ -1024,11 +1042,12 @@ void ExteriorView::update(const float player[3]) {
     int cx = f3::cellCoord(player[0]), cy = f3::cellCoord(player[1]);
     if (cx != skyCellX_ || cy != skyCellY_) {
         // Tiempo atmosférico de la región de la celda (al pasar de una región a otra cambia, con transición)
+        const bool jump = skyCellX_ == 1 << 30 || std::max(std::abs(cx - skyCellX_), std::abs(cy - skyCellY_)) > 2;  // un viaje rápido, o recién llegado
         skyCellX_ = cx;
         skyCellY_ = cy;
         const f3::Worldspace::CellInfo* ci = world_->cell(cx, cy);
-        if (ci && ci->cell) sky_.setRegionWeathers(f3::cellWeathers(*esm_, *ci->cell));
-        else sky_.setRegionWeathers({});
+        if (ci && ci->cell) sky_.setRegionWeathers(f3::cellWeathers(*esm_, *ci->cell), jump);
+        else sky_.setRegionWeathers({}, jump);
     }
     f3::FlightView view;
     view.on = flying_;
@@ -1137,6 +1156,8 @@ void ExteriorView::update(const float player[3]) {
                                 perfCover_.avg(), perfCover_.max, perfCover_.n, drawPasses_, covered_ / perfCover_.n, cover_[0].triangles(), cover_[1].triangles());
         perfCover_ = Perf(), covered_ = 0;
         if (sunMap_.ready()) XLOGI("sombras del sol: %zu objetos en %d trozos, %.2f ms de media y %.1f como mucho; al jugador le da el %.0f %%; aligeradas el %d %% del rato", sunList_.size(), sunMap_.pieces, perfSun_.avg(), perfSun_.max, 100 * double(sunSeen_), 100 * sunLight_ / std::max(1, sunFrames_));
+        if (wideMap_.ready()) XLOGI("sombras lejanas del sol: %zu objetos y %ld triángulos en %d trozos, hasta %.0f m; %d mapas hechos", wideList_.size(), wideTris_, wideMap_.pieces, double(f3::SunShadow::kWide / 70), wideMade_);
+        wideMade_ = 0;
         perfSun_ = Perf(), sunFrames_ = sunLight_ = 0;
         perfUpdate_ = perfUpload_ = perfAnimate_ = perfDraw_ = Perf();
         drawCalls_ = drawPasses_ = mostCalls_ = 0;
@@ -1755,6 +1776,7 @@ void ExteriorView::castSun(const float player[3], float load) {
     const f3::SkyState& sky = sky_.state();
     if (sky.sunlightG[0] + sky.sunlightG[1] + sky.sunlightG[2] < 0.03f) {  // al cambiar el sol por la luna no alumbra ninguno
         sunMap_.forget(), sunOn_ = 0;
+        wideMap_.forget(), wideOn_ = 0;
         return;
     }
     if (sunMap_.ready()) {
@@ -1776,7 +1798,10 @@ void ExteriorView::castSun(const float player[3], float load) {
         }
         std::sort(sunList_.begin(), sunList_.end(), [](const SunCaster& a, const SunCaster& b) { return a.model < b.model; });
     }
-    if (sunMap_.working()) {
+    wideShadows(player, sky.sunDir);
+    // Cada mapa es una pasada aparte: si los dos están a medias, un fotograma cada uno
+    wideTurn_ = !wideTurn_ && sunMap_.ready();
+    if (sunMap_.working() && !(wideTurn_ && wideMap_.working())) {
         sunMap_.begin();
         const long most = !sunMap_.ready() ? kSunFirst : sunTight_ ? kSunTight : kSunTriangles;
         long drawn = 0;
@@ -1788,7 +1813,10 @@ void ExteriorView::castSun(const float player[3], float load) {
                 if (g.shadow) sunMap_.draw(g.vao, g.count, g.tex, g.alphaRef), drawn += g.count / 3;
         }
         sunMap_.end(sunNext_ >= sunList_.size());
+    } else if (wideMap_.working()) {
+        drawWide();
     }
+    if (wideMap_.ready()) wideOn_ = std::min(1.0f, wideOn_ + 0.03f);
     if (sunMap_.ready()) sunOn_ = std::min(1.0f, sunOn_ + 0.05f);
     // Lo que da en el jugador: sus manos y sus armas se pintan con otro programa, sin el mapa
     if (++sunFrame_ % 9 == 0) {
@@ -1797,6 +1825,76 @@ void ExteriorView::castSun(const float player[3], float load) {
     }
     sunSeen_ += std::clamp(sunGoal_ - sunSeen_, -0.06f, 0.06f);
     perfSun_.add(nowMs() - t0);
+}
+
+// El mapa ancho: lo grande que hay hasta 514 m, con los edificios lejanos. Los de verdad solo si no están también entre aquellos
+void ExteriorView::wideShadows(const float player[3], const float sun[3]) {
+    if (!farTerrain_ || !wideMap_.ok()) return;
+    if (wideMap_.ready()) {
+        const float* c = wideMap_.now().center;
+        if (std::hypot(player[0] - c[0], player[1] - c[1]) > f3::SunShadow::kWide * 0.5f) wideMap_.forget(), wideOn_ = 0;
+    }
+    if (wideMap_.working() || (wideMap_.ready() && !wideMap_.now().stale(player, sun))) return;
+    wideMap_.start(player, sun);
+    wideList_.clear(), wideNext_ = 0;
+    const f3::SunShadow& at = wideMap_.next();
+    const auto blockOver = [&](const f3::ExteriorCell& c) {
+        for (const auto& [k, b] : cells_)
+            if (b.uploaded && b.data->kind == f3::ExteriorKind::LodObjects && c.x >= b.data->x && c.y >= b.data->y && c.x < b.data->x + b.data->lodLevel && c.y < b.data->y + b.data->lodLevel) return true;
+        return false;
+    };
+    for (const auto& [k, c] : cells_) {
+        if (!c.uploaded || (c.data->kind != f3::ExteriorKind::Objects && c.data->kind != f3::ExteriorKind::LodObjects)) continue;
+        const bool real = c.data->kind == f3::ExteriorKind::Objects, twice = real && blockOver(*c.data);
+        const auto& places = c.data->scene.placements;
+        for (size_t pi = 0; pi < places.size(); ++pi) {
+            const f3::Placement& p = places[pi];
+            if (!at.takes(p) || (twice && ((pi < c.data->alsoFar.size() && c.data->alsoFar[pi]) || f3::SunShadow::fussy(c.data->scene.modelKeys[size_t(p.model)]))) || size_t(p.model) >= c.models.size() || !c.models[size_t(p.model)] || !c.models[size_t(p.model)]->hasShadow) continue;
+            wideList_.push_back({c.models[size_t(p.model)], &c, pi});
+        }
+    }
+    std::sort(wideList_.begin(), wideList_.end(), [](const SunCaster& a, const SunCaster& b) { return a.model < b.model; });
+}
+
+void ExteriorView::drawWide() {
+    wideMap_.begin();
+    const long most = sunTight_ ? kSunTight : kSunTriangles;
+    long drawn = 0;
+    for (size_t end = std::min(wideList_.size(), wideNext_ + kSunObjects); wideNext_ < end && drawn < most; ++wideNext_) {
+        const SunCaster& s = wideList_[wideNext_];
+        if (s.cell->doors.shapeDeltas(int(s.placement))) continue;
+        wideMap_.place(s.cell->data->scene.placements[s.placement].m);
+        for (const Shape& g : s.model->shapes)
+            if (g.shadow) wideMap_.draw(g.vao, g.count, g.tex, g.alphaRef), drawn += g.count / 3;
+    }
+    wideTris_ = wideMap_.pieces > 1 ? wideTris_ + drawn : drawn;
+    const bool whole = wideNext_ >= wideList_.size();
+    wideMap_.end(whole), wideMade_ += whole;
+}
+
+// La luz de una cosa suelta que no está en las celdas (el Vertibird, otro jugador, lo que ha puesto la partida), según le dé el
+// sol a ella y no al jugador. key: cuál es. Vale hasta la siguiente llamada
+const f3::CellScene& ExteriorView::lighting(uint32_t key, const float (*at)[3], int count) {
+    const auto [it, fresh] = spotsLit_.try_emplace(key);
+    Lit& l = it->second;
+    if (fresh || frames_ - l.asked >= 20) {
+        l.goal = 1, l.asked = frames_;
+        if (fxgl::relief && sunMap_.ready()) {
+            l.goal = 0;
+            for (int i = 0; i < count; ++i) l.goal += sunAt(at[i]) / float(count);
+        }
+        if (fresh || frames_ - l.frame > 60) l.seen = l.goal;
+    }
+    const float step = 0.06f * float(std::min(frames_ - l.frame, 20u));
+    l.seen += std::clamp(l.goal - l.seen, -step, step);
+    l.frame = frames_;
+    const float seen = l.seen;
+    if (spotsLit_.size() > 64) {
+        for (auto i = spotsLit_.begin(); i != spotsLit_.end();) i = frames_ - i->second.frame > 600 ? spotsLit_.erase(i) : std::next(i);
+    }
+    litAt_ = light_;
+    for (int k = 0; k < 3; ++k) litAt_.directional[k] = fullSun_[k] * seen, litAt_.directionalG[k] = fullSun_[3 + k] * seen;
+    return litAt_;
 }
 
 float ExteriorView::sunAt(const float at[3]) const {
@@ -1808,7 +1906,9 @@ float ExteriorView::sunAt(const float at[3]) const {
 void ExteriorView::freeCell(Cell& c) {
     mirror_.abandon(), mirrorList_.clear();
     bankStale_ = true;
-    sunMap_.abandon();
+    // Lo que le faltaba por pintar de ella en los mapas del sol; lo demás sigue, que volando se sueltan celdas a cada momento
+    for (auto [list, next] : {std::pair{&sunList_, sunNext_}, {&wideList_, wideNext_}})
+        list->erase(std::remove_if(list->begin() + long(std::min(next, list->size())), list->end(), [&](const SunCaster& s) { return s.cell == &c; }), list->end());
     if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, false);
     if (c.tVao) glDeleteVertexArrays(1, &c.tVao);
     if (c.tVbo) glDeleteBuffers(1, &c.tVbo);
@@ -1910,7 +2010,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     glCullFace(GL_BACK);
     glEnable(GL_CULL_FACE);
     const f3::SkyState& sky = sky_.state();
-    sunMap_.bind();
+    sunMap_.bind(), wideMap_.bind();
     const float dark[3] = {0, 0, 0};
     float sunShade[3];
     f3::skyVertexLight(sky, dark, sunShade);
@@ -1964,6 +2064,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             spotT_.begin(groundSpots_, eye, kSpotFar);
             sunT_.set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         }
+        if (farTerrain_) (distant ? sunTF_ : sunT_).setWide(wideMap_.now().m, wideOn_, sunShade);
         for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
         for (const auto& [far, cell] : ground_) {
             const Cell& c = *cell;
@@ -2045,6 +2146,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
             (ou == &os_ ? sunS_ : sunC_).set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         }
+        if (farTerrain_) (far ? sunF_[solid] : ou == &os_ ? sunS_ : sunC_).setWide(wideMap_.now().m, wideOn_, sunShade);
         glUniform1iv(ou->holeBits, kHoleSide, holeBits_);
         glUniform1f(ou->show, 1);
         glUniform2f(ou->holeCell0, float(centerX_ - kTerrainRadius) * f3::kExteriorCellSize,
@@ -2773,6 +2875,7 @@ void ExteriorView::updateSky(float dt) {
     uint32_t before = sky_.state().weather;
     sky_.update(dt);
     sky_.apply(light_);
+    for (int k = 0; k < 3; ++k) fullSun_[k] = light_.directional[k], fullSun_[3 + k] = light_.directionalG[k];
     for (int k = 0; k < 3; ++k) light_.directional[k] *= sunSeen_, light_.directionalG[k] *= sunSeen_;
     const f3::SkyState& st = sky_.state();
     if (st.weather != before) {

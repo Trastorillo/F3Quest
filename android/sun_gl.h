@@ -11,36 +11,60 @@
 namespace fxgl {
 
 constexpr GLint kSunUnit = 10;  // la 9 es la del grano (mirror_gl.h)
+constexpr GLint kSunWideUnit = 13;  // y las 11 y 12, las de magic_gl.h
 
+// Lo de lejos (SUNFAR, los programas de más allá de ExteriorView::kPlain) solo lee el ancho; lo de cerca (RELIEF), los dos
 inline const char* sunVertexCode() {
     return R"(
+#if defined(RELIEF) || defined(SUNFAR)
+uniform highp mat4 uSunWideMat;
+out highp vec3 vWideAt;
 #ifdef RELIEF
 uniform highp mat4 uSunMat;
 out highp vec3 vSunAt;
-void sunAt(highp vec3 world, highp vec3 n) { vSunAt = (uSunMat * vec4(world + n * SUN_LIFT, 1.0)).xyz; }
+#endif
+void sunAt(highp vec3 world, highp vec3 n) {
+    vWideAt = (uSunWideMat * vec4(world + n * SUN_WIDE_LIFT, 1.0)).xyz;
+#ifdef RELIEF
+    vSunAt = (uSunMat * vec4(world + n * SUN_LIFT, 1.0)).xyz;
+#endif
+}
 #endif
 )";
 }
 inline const char* sunFragmentCode() {
     return R"(
+#if defined(RELIEF) || defined(SUNFAR)
+in highp vec3 vWideAt;
+uniform highp sampler2DShadow uSunWide;
+uniform float uSunWideOn;   // 0: sin mapa todavía
+uniform vec3 uSunShade;     // la luz de lo que está en sombra: solo la del cielo (lineal)
+float sunFarSeen() {
+    highp vec2 far = abs(vWideAt.xy - 0.5);
+    float edge = clamp(float((1.0 - 2.0 * max(far.x, far.y)) / SUN_FADE), 0.0, 1.0) * uSunWideOn;
+    return edge <= 0.0 ? 1.0 : 1.0 - edge * (1.0 - textureLod(uSunWide, vec3(vWideAt.xy, min(vWideAt.z, 1.0)), 0.0));
+}
 #ifdef RELIEF
 in highp vec3 vSunAt;
 uniform highp sampler2DShadow uSunMap;
-uniform float uSunOn;       // 0: sin mapa todavía
+uniform float uSunOn;
 uniform highp float uSunSoft;  // hasta dónde se suavizan los bordes; 0 si la gráfica va justa
-uniform vec3 uSunShade;     // la luz de lo que está en sombra: solo la del cielo (lineal)
 // Cuánto sol llega: 0 en sombra, 1 al sol
 float sunSeen() {
     highp vec2 far = abs(vSunAt.xy - 0.5);
     float edge = clamp(float(min(1.0 - 2.0 * max(far.x, far.y), 1.0 - vDist / SUN_REACH) / SUN_FADE), 0.0, 1.0) * uSunOn;
-    if (edge <= 0.0) return 1.0;
+    float past = edge < 1.0 ? sunFarSeen() : 1.0;
+    if (edge <= 0.0) return past;
     highp float z = min(vSunAt.z, 1.0), s = clamp((uSunSoft - vDist) / SUN_BLEND, 0.0, 1.0);
-    if (s <= 0.0) return 1.0 - edge * (1.0 - textureLod(uSunMap, vec3(vSunAt.xy, z), 0.0));  // casi gratis; cuatro, 0,4 ms por ojo
+    if (s <= 0.0) return mix(past, textureLod(uSunMap, vec3(vSunAt.xy, z), 0.0), edge);  // casi gratis; cuatro, 0,4 ms por ojo
     s *= SUN_SOFT;
     float sum = textureLod(uSunMap, vec3(vSunAt.xy + vec2(-s, -s), z), 0.0) + textureLod(uSunMap, vec3(vSunAt.xy + vec2(s, -s), z), 0.0) +
                 textureLod(uSunMap, vec3(vSunAt.xy + vec2(-s, s), z), 0.0) + textureLod(uSunMap, vec3(vSunAt.xy + vec2(s, s), z), 0.0);
-    return 1.0 - edge * (1.0 - sum * 0.25);
+    return mix(past, sum * 0.25, edge);
 }
+#else
+float sunSeen() { return sunFarSeen(); }
+#endif
 // lit: con todo el sol. other: la parte de otras luces, que no se pierde. Donde el sol no da de frente no hay nada que mirar
 vec3 sunlit(vec3 lit, vec3 other) {
     vec3 shade = uSunShade + other, sun = lit - shade;
@@ -52,7 +76,7 @@ vec3 sunlit(vec3 lit, vec3 other) { return lit; }
 )";
 }
 inline std::string sunDefines() {
-    return "#define SUN_LIFT " + std::to_string(f3::SunShadow::kLift) + "\n#define SUN_FADE " + std::to_string(f3::SunShadow::kFade) + "\n#define SUN_SOFT " +
+    return "#define SUN_WIDE_LIFT " + std::to_string(f3::SunShadow::kWideLift) + "\n#define SUN_LIFT " + std::to_string(f3::SunShadow::kLift) + "\n#define SUN_FADE " + std::to_string(f3::SunShadow::kFade) + "\n#define SUN_SOFT " +
            std::to_string(f3::SunShadow::kSoft / float(f3::SunShadow::kSide)) + "\n#define SUN_REACH " + std::to_string(f3::SunShadow::kReach) + "\n#define SUN_BLEND " + std::to_string(f3::SunShadow::kBlend) + "\n";
 }
 
@@ -63,6 +87,8 @@ public:
         // Siempre en su unidad: dos texturas de distinto tipo en la misma no dejan pintar
         glUseProgram(program);
         glUniform1i(glGetUniformLocation(program, "uSunMap"), kSunUnit);
+        glUniform1i(glGetUniformLocation(program, "uSunWide"), kSunWideUnit);
+        wideMat_ = glGetUniformLocation(program, "uSunWideMat"), wideOn_ = glGetUniformLocation(program, "uSunWideOn");
     }
     void set(const float m[16], float on, float soft, const float shade[3]) const {
         if (on_ < 0) return;
@@ -71,14 +97,21 @@ public:
         glUniform1f(soft_, soft);
         glUniform3fv(shade_, 1, shade);
     }
+    void setWide(const float m[16], float on, const float shade[3]) const {
+        if (wideOn_ < 0) return;
+        glUniformMatrix4fv(wideMat_, 1, GL_FALSE, m);
+        glUniform1f(wideOn_, on);
+        glUniform3fv(shade_, 1, shade);
+    }
 
 private:
-    GLint mat_ = -1, on_ = -1, shade_ = -1, soft_ = -1;
+    GLint mat_ = -1, on_ = -1, shade_ = -1, soft_ = -1, wideMat_ = -1, wideOn_ = -1;
 };
 
 // Dos mapas: el que se lee y el que se está haciendo
 class SunMap {
 public:
+    explicit SunMap(float reach = f3::SunShadow::kReach, GLint unit = kSunUnit) : reach_(reach), unit_(unit) {}
     bool ok() const { return !bad_; }
     bool ready() const { return shown_ >= 0; }
     bool working() const { return working_; }
@@ -96,6 +129,8 @@ public:
     int pieces = 0;        // trozos del que se está haciendo
 
 private:
+    float reach_;
+    GLint unit_;
     bool init();
     f3::SunShadow at_[2];
     GLuint tex_[2] = {}, fbo_[2] = {}, prog_ = 0;

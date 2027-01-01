@@ -83,7 +83,6 @@ bool readWeather(const EsmFile& esm, uint32_t id, WeatherDef& out, std::string* 
             }
         } else if (t == fourcc("DATA") && s.size >= 12) {
             out.windSpeed = s.data[0];
-            out.transDelta = s.data[3] / 1000.0f;
             out.classification = s.data[11];
         } else if (t == fourcc("SNAM") && s.size >= 8) {
             out.sounds.push_back({rd32(s.data), rd32(s.data + 4)});
@@ -238,7 +237,7 @@ bool SkySystem::open(const EsmFile& esm, uint32_t worldId, std::string* error) {
     esm_ = &esm;
     weathers_.clear();
     region_.clear();
-    cur_ = prev_ = 0;
+    cur_ = prev_ = next_ = 0;
     trans_ = 1;
     nextChange_ = 0;
     loadImageSpace(esm, worldImageSpace(esm, worldId), base_);
@@ -278,7 +277,7 @@ void SkySystem::setShift(float h) {
     setHour(hour_ + shift_ - was);
 }
 
-void SkySystem::setRegionWeathers(const std::vector<ClimateDef::Entry>& list) {
+void SkySystem::setRegionWeathers(const std::vector<ClimateDef::Entry>& list, bool instant) {
     bool same = list.size() == region_.size();
     for (size_t i = 0; same && i < list.size(); ++i)
         same = list[i].weather == region_[i].weather && list[i].chance == region_[i].chance &&
@@ -287,17 +286,28 @@ void SkySystem::setRegionWeathers(const std::vector<ClimateDef::Entry>& list) {
     region_ = list;
     // Si el tiempo actual no está en la lista nueva, se cambia (con transición)
     const auto& l = region_.empty() ? climate_.weathers : region_;
-    bool found = false;
-    for (const auto& e : l) found |= e.weather == cur_ && chanceOf(e) > 0;
-    if (!found) pickWeather(false);
+    const auto fits = [&](uint32_t id) { return id && std::any_of(l.begin(), l.end(), [&](const ClimateDef::Entry& e) { return e.weather == id && chanceOf(e) > 0; }); };
+    if (fits(cur_)) next_ = 0;
+    else if (trans_ < 1 && !instant && fits(prev_)) head(prev_);  // se ha vuelto atrás a medio camino
+    else if (instant || !fits(next_)) pickWeather(instant);
+    if (instant) trans_ = 1, next_ = 0;
+}
+
+// Hacia otro tiempo, sin saltos: lo que se ve en medio de un cambio no es ninguno de los dos, así que ese se acaba, o se
+// deshace si se vuelve al de antes
+void SkySystem::head(uint32_t id) {
+    next_ = 0;
+    if (id == cur_) return;
+    if (trans_ >= 1) prev_ = cur_, cur_ = id, trans_ = 0;
+    else if (id == prev_) std::swap(prev_, cur_), trans_ = 1 - trans_;
+    else next_ = id;
 }
 
 void SkySystem::forceWeather(uint32_t id, bool instant) {
     if (!id) { pickWeather(instant); return; }
     if (!weather(id)) return;
-    prev_ = instant ? id : cur_;
-    cur_ = id;
-    trans_ = instant ? 1 : 0;
+    if (instant) prev_ = cur_ = id, next_ = 0, trans_ = 1;
+    else head(id);
     nextChange_ = 6;
     compute();
 }
@@ -328,12 +338,10 @@ void SkySystem::pickWeather(bool instant) {
     nextChange_ = 1.0f + (255 - climate_.volatility) * 22 / 255.0f;
     if (!weather(pick)) return;
     if (instant || !cur_) {
-        prev_ = cur_ = pick;
+        prev_ = cur_ = pick, next_ = 0;
         trans_ = 1;
-    } else if (pick != cur_) {
-        prev_ = cur_;
-        cur_ = pick;
-        trans_ = 0;
+    } else {
+        head(pick);
     }
 }
 
@@ -346,10 +354,8 @@ void SkySystem::update(float realSeconds) {
     nextChange_ -= gameHours;
     if (nextChange_ <= 0) pickWeather(false);
     if (trans_ < 1) {
-        // Transición de unos 20 s reales (más rápida si el WTHR lo pide)
-        const WeatherDef* w = weather(cur_);
-        float speed = std::max(1.0f / 20.0f, w ? w->transDelta * 0.25f : 0.0f);
-        trans_ = std::min(1.0f, trans_ + realSeconds * speed);
+        trans_ = std::min(1.0f, trans_ + realSeconds / kChange);
+        if (trans_ >= 1 && next_) head(next_);
     }
     for (int i = 0; i < 4; ++i) {
         const WeatherDef* w = weather(cur_);
@@ -501,7 +507,8 @@ void SkySystem::compute() {
         float n, f, p;
         fog(wp, n, f, p);
         s.fogNear = n + (s.fogNear - n) * t;
-        s.fogFar = f + (s.fogFar - f) * t;
+        // Por proporción: de 3 km a 300 m, en línea recta, casi todo se cerraría en los últimos segundos
+        s.fogFar = f > 1 && s.fogFar > 1 ? f * std::pow(s.fogFar / f, t) : f + (s.fogFar - f) * t;
         s.fogPower = p + (s.fogPower - p) * t;
     }
     if (s.fogPower <= 0) s.fogPower = 1;

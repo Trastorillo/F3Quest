@@ -52,7 +52,7 @@ bool SunMap::init() {
     glGenTextures(2, tex_), glGenFramebuffers(2, fbo_);
     const GLenum none = GL_NONE;
     for (int i = 0; i < 2; ++i) {
-        glActiveTexture(GL_TEXTURE0 + kSunUnit);
+        glActiveTexture(GLenum(GL_TEXTURE0 + unit_));
         glBindTexture(GL_TEXTURE_2D, tex_[i]);
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT16, f3::SunShadow::kSide, f3::SunShadow::kSide);
         for (GLenum p : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, p, GL_LINEAR);
@@ -71,14 +71,14 @@ bool SunMap::init() {
         }
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    F3LOG(ANDROID_LOG_INFO, "sombras del sol: mapa de %d, %.0f m alrededor", f3::SunShadow::kSide, double(f3::SunShadow::kReach / 70));
+    F3LOG(ANDROID_LOG_INFO, "sombras del sol: mapa de %d, %.0f m alrededor", f3::SunShadow::kSide, double(reach_ / 70));
     bad_ = false;
     return true;
 }
 
 void SunMap::start(const float center[3], const float sun[3]) {
     if (!init()) return;
-    at_[1 - (shown_ < 0 ? 0 : shown_)].aim(center, sun);
+    at_[1 - (shown_ < 0 ? 0 : shown_)].aim(center, sun, reach_);
     working_ = true, pieces = 0;
 }
 
@@ -127,7 +127,7 @@ void SunMap::end(bool whole) {
 
 void SunMap::bind() const {
     if (!tex_[0]) return;
-    glActiveTexture(GL_TEXTURE0 + kSunUnit);
+    glActiveTexture(GLenum(GL_TEXTURE0 + unit_));
     glBindTexture(GL_TEXTURE_2D, tex_[shown_ < 0 ? 0 : shown_]);
     glActiveTexture(GL_TEXTURE0);
 }

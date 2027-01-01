@@ -211,6 +211,7 @@ void exteriorDaylight(CellScene& scene);
 bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, int x, int y,
                        bool objects, ExteriorCell& out, std::string* error = nullptr);
 
+bool showsFar(const EsmFile& esm, const Placement& p);  // también está entre los edificios lejanos (LOD)
 void markFar(const EsmFile& esm, ExteriorCell& c);  // rellena alsoFar
 
 // Volando en el vertibird. Alto, lo que queda debajo y detrás no se ve desde la cabina: las celdas enteras se piden en abanico

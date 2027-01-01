@@ -112,7 +112,9 @@ public:
     std::function<void(const f3::CellScene&, int placement, const f3::NifModel& skeleton, const std::vector<f3::NifXform>& world)> onPose;  // la postura de un personaje, cuando cambia
     std::function<void(const f3::CellScene&)> onDrop;  // antes de soltar una celda
     // Luz y niebla del exterior (para pintar con ellas lo que no es del mundo: el cuerpo del jugador)
-    const f3::CellScene& lighting() const { return light_; }
+    const f3::CellScene& lighting() const { return light_; }  // con el sol que le da al jugador
+    // Con el que le da a otra cosa. key: cuál es; at: dónde se mira, y se hace la media. Vale hasta la siguiente llamada
+    const f3::CellScene& lighting(uint32_t key, const float (*at)[3], int count);
 
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
     bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
@@ -299,6 +301,20 @@ private:
     struct SunCaster { const Model* model; const Cell* cell; size_t placement; };
     std::vector<SunCaster> sunList_;  // lo que falta por pintar del mapa que se está haciendo
     size_t sunNext_ = 0;
+    fxgl::SunMap wideMap_{f3::SunShadow::kWide, fxgl::kSunWideUnit};  // el ancho, para lo de lejos
+    fxgl::SunUniforms sunTF_, sunF_[2];  // de farTerrain_ y farProg_
+    std::vector<SunCaster> wideList_;
+    size_t wideNext_ = 0;
+    long wideTris_ = 0;
+    int wideMade_ = 0;
+    float wideOn_ = 0;
+    bool wideTurn_ = false;
+    void wideShadows(const float player[3], const float sun[3]);
+    void drawWide();
+    struct Lit { float seen = 1, goal = 1; unsigned asked = 0, frame = 0; };
+    std::unordered_map<uint32_t, Lit> spotsLit_;
+    f3::CellScene litAt_;
+    float fullSun_[6] = {};  // la luz del sol sin lo que le tape al jugador: lineal y en gamma
     // Lo que se pinta del mapa por fotograma: poco y siempre igual, sin golpes. Con la gráfica justa (kTight de su tiempo), aún
     // menos, y sin suavizar los bordes; se le pasa cuando baja de kEase
     static constexpr long kSunTriangles = 20000, kSunTight = 8000, kSunFirst = 60000;  // first: aún no hay ninguno que enseñar
