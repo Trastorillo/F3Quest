@@ -112,6 +112,30 @@ bool ParkedVertibird::sane() const {
     for (float x : pos) ok = ok && std::isfinite(x) && std::fabs(x) < 1e6f;
     return ok;
 }
+ParkedVertibird VertibirdFleet::at(int i) const {
+    if (i < 0 || i >= kCount) return {};
+    if (i == 0 || moved[i].world) return moved[i];
+    ParkedVertibird p;
+    p.world = kWasteland, p.yaw = kVertibirdSpots[i - 1].yaw;
+    std::memcpy(p.pos, kVertibirdSpots[i - 1].pos, sizeof p.pos);
+    return p;
+}
+void VertibirdFleet::leave(int i, uint32_t world, const float pos[3], float yaw) {
+    if (i < 0 || i >= kCount) return;
+    if (const ParkedVertibird p = at(i); p.world == world && p.yaw == yaw && !std::memcmp(p.pos, pos, sizeof p.pos)) return;
+    moved[i].world = world, moved[i].yaw = yaw;
+    std::memcpy(moved[i].pos, pos, sizeof moved[i].pos);
+}
+int VertibirdFleet::nearest(uint32_t world, const float from[3], float reach, int except) const {
+    int best = -1;
+    for (int i = 0; i < kCount; ++i) {
+        const ParkedVertibird p = at(i);
+        const float far = std::hypot(p.pos[0] - from[0], p.pos[1] - from[1]);
+        if (i != except && p.world && p.world == world && far < reach) best = i, reach = far;
+    }
+    return best;
+}
+
 void Vertibird::park(const ParkedVertibird& p) {
     *this = Vertibird();
     here = true, yaw = p.yaw;

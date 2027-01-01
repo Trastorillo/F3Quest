@@ -172,7 +172,7 @@ public:
     // ---- Partidas guardadas (src/world/savegame.cpp)
     bool canSave() const;  // no hay menús abiertos ni un guion a medias
     bool aboard = false;   // pilotando el Vertibird: al cargar no estaría, y se caería desde donde fuera. Espera a que baje
-    ParkedVertibird vertibird;  // el que ha dejado posado. Lo apunta android/main.cpp y se guarda con la partida
+    VertibirdFleet vertibirds;  // dónde está posado cada uno. Lo apunta android/main.cpp y se guarda con la partida
     std::vector<uint8_t> saveGame();
     // En vez de newGame, o en marcha: sustituye toda la partida y pide a la vista que monte la celda (loadCell)
     bool loadGame(const std::vector<uint8_t>& bytes, std::string* error = nullptr);

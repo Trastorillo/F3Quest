@@ -45,6 +45,34 @@ struct ParkedVertibird {
     bool sane() const;                          // lo leído de una partida
 };
 
+// Los que hay aparcados por el Yermo desde el principio. Sitios buscados con f3info vertibird sitios: suelo llano al que se
+// llega andando, todos en el mismo mapa abierto, y de los que se sale volando
+struct VertibirdSpot { const char* place; float pos[3], yaw; };
+constexpr VertibirdSpot kVertibirdSpots[] = {
+    {"Super-Duper Mart", {17579, -15201, 11001}, 0.000f},
+    {"Fort Independence", {-25702, -47070, 12299}, 1.571f},
+    {"Fort Bannister", {-72382, -7380, 14529}, 2.356f},
+    {"Fort Constantine", {-67437, 111241, 15603}, 0.000f},
+    {"National Guard Depot", {74566, -8969, 12739}, 3.142f},
+    {"Rivet City", {74395, -68219, 11051}, 1.571f},
+    {"Tenpenny Tower", {-62212, -72444, 14307}, 0.000f},
+    {"Canterbury Commons", {74586, 43718, 13924}, -1.571f},
+    {"Moonbeam Outdoor Cinema", {-22296, 25293, 12636}, 0.000f},
+    {"Dunwich Building", {-102954, -69614, 17182}, 0.000f},
+};
+
+// Todos los de una partida: el 0 es el que se pide en los ajustes; los demás, los de kVertibirdSpots. Cada uno está donde se dejó
+struct VertibirdFleet {
+    static constexpr int kCount = 1 + int(sizeof kVertibirdSpots / sizeof *kVertibirdSpots);
+    static constexpr uint32_t kWasteland = 0x3C;
+    static constexpr float kSeen = 30000;       // desde aquí se pinta, aunque aún no se pueda subir
+    ParkedVertibird moved[kCount];              // world = 0: sin tocar (el 0, sin pedir)
+    ParkedVertibird at(int i) const;            // world = 0: no hay
+    void leave(int i, uint32_t world, const float pos[3], float yaw);
+    // El más cercano a menos de reach, o -1
+    int nearest(uint32_t world, const float from[3], float reach, int except = -1) const;
+};
+
 class Vertibird {
 public:
     static constexpr float kSpeed = 1200, kBack = 450, kSide = 450, kLift = 420;  // unidades/s
@@ -86,12 +114,14 @@ public:
     void toWorld(const float local[3], float out[3]) const;
     void matrix(float m[16]) const;
 
+    // Si cabe posado ahí, y a qué altura queda
+    bool landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const;
+
 private:
     // Hasta dónde puede bajar en (x, y): lo que tiene debajo el casco, las alas y la cola. ceiling: y subir
     bool floorAt(float x, float y, float z, const VertibirdWorld& w, float& floor, float* ceiling = nullptr) const;
     bool comeBack(VertibirdInput& in, const VertibirdWorld& w);
     void lean(float turn, float ahead, float across, float dt);
-    bool landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const;
 };
 
 // Las piezas, en este orden, en CellScene::placements. Las que falten no están (parts[i] < 0)

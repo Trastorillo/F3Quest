@@ -831,7 +831,9 @@ std::vector<uint8_t> GameWorld::saveGame() {
         std::vector<uint32_t> all = hooks_.actors->questsFollowed();
         io(w, all);
     });
-    if (vertibird.world) add(fourcc("VBRD"), [&](SaveWriter& w) { io(w, vertibird.world, vertibird.pos[0], vertibird.pos[1], vertibird.pos[2], vertibird.yaw); });
+    if (ParkedVertibird& v = vertibirds.moved[0]; v.world) add(fourcc("VBRD"), [&](SaveWriter& w) { io(w, v.world, v.pos[0], v.pos[1], v.pos[2], v.yaw); });
+    for (int32_t i = 1; i < VertibirdFleet::kCount; ++i)  // los del mapa que ya no están en su sitio, uno por sección
+        if (ParkedVertibird& v = vertibirds.moved[i]; v.world) add(fourcc("VBRM"), [&](SaveWriter& w) { io(w, i, v.world, v.pos[0], v.pos[1], v.pos[2], v.yaw); });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
@@ -933,7 +935,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     looking_.clear();
     origamiFound_.clear();
     kitsGiven_ = -1;
-    vertibird = {};
+    vertibirds = {};
     whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
     whaleGuess_ = -1, whaleWait_ = 0, friendDrunk_[0] = friendDrunk_[1] = toast_ = false, saidDrunk_ = 0;
     wandererWait_ = 0, clueAt_ = 0;
@@ -1006,8 +1008,15 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         }
         else if (s.tag == fourcc("RADI")) io(r, x_.onAir);
         else if (s.tag == fourcc("VBRD")) {
-            io(r, vertibird.world, vertibird.pos[0], vertibird.pos[1], vertibird.pos[2], vertibird.yaw);
-            if (!r.ok() || !vertibird.sane()) vertibird = {};
+            ParkedVertibird& v = vertibirds.moved[0];
+            io(r, v.world, v.pos[0], v.pos[1], v.pos[2], v.yaw);
+            if (!r.ok() || !v.sane()) v = {};
+        }
+        else if (s.tag == fourcc("VBRM")) {
+            int32_t i = 0;
+            ParkedVertibird v;
+            io(r, i, v.world, v.pos[0], v.pos[1], v.pos[2], v.yaw);
+            if (r.ok() && v.sane() && i > 0 && i < VertibirdFleet::kCount) vertibirds.moved[i] = v;
         }
         else if (s.tag == kBody) for (uint32_t& slot : bodySlots) io(r, slot);
         else if (s.tag == kChar) {

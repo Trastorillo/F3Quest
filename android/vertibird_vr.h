@@ -17,6 +17,8 @@
 struct VertibirdView {
     f3::Vertibird craft;
     uint32_t world = 0;                   // en qué mundo está
+    int which = 0;                        // cuál es, de los de la partida (f3::VertibirdFleet)
+    std::vector<f3::ParkedVertibird> others;  // los demás que se ven desde aquí, parados
     float ask = 0;                        // s hasta volver a buscarle sitio
     uint32_t loads = 0;                   // la partida que se está jugando (GameWorld::loads)
     bool refused = false;                 // ya se ha dicho que aquí no cabe
@@ -92,9 +94,9 @@ struct VertibirdView {
     bool cabin() const { return model_ && model_->model.cabin(); }
     // Una vez por fotograma. eye: entre los dos ojos
     void pose(const float eye[3], const f3::CellScene& outside) {
-        if (!ready() || !craft.here) return;
-        f3::poseVertibird(model_->model, craft, eye);
-        for (size_t i = 0; i < model_->model.scene.placements.size(); ++i) shown_[i] = !model_->model.scene.placements[i].hidden;
+        if (!ready() || (!craft.here && others.empty())) return;
+        std::memcpy(eye_, eye, sizeof eye_);
+        place(craft);
         // Dentro el sol da flojo: es sobre todo la luz que entra por el cristal. Las lámparas las pone el modelo (kGlows)
         for (int k = 0; k < 3; ++k) {
             shade_.ambientG[k] = std::min(1.0f, 0.12f + 0.7f * outside.ambientG[k] + 0.1f * outside.directionalG[k]);
@@ -109,7 +111,25 @@ struct VertibirdView {
     // first, second: la cabina con lo de dentro, y lo demás. Desde dentro la cabina va antes que el mundo, que así no se
     // sombrea donde no se ve
     template <class Draw> void draw(const f3::CellScene& outside, bool first, bool second, const Draw& drawIt) {
-        if (!ready() || !craft.here) return;
+        if (!ready()) return;
+        if (second && !others.empty()) {
+            for (const f3::ParkedVertibird& p : others) {
+                f3::Vertibird still;
+                still.park(p);
+                place(still);
+                part(outside, false, true, drawIt);
+            }
+            place(craft);
+        }
+        if (craft.here) part(outside, first, second, drawIt);
+    }
+
+private:
+    void place(const f3::Vertibird& c) {
+        f3::poseVertibird(model_->model, c, eye_);
+        for (size_t i = 0; i < model_->model.scene.placements.size(); ++i) shown_[i] = !model_->model.scene.placements[i].hidden;
+    }
+    template <class Draw> void part(const f3::CellScene& outside, bool first, bool second, const Draw& drawIt) {
         using M = f3::VertibirdModel;
         auto& ps = model_->model.scene.placements;
         const auto inner = [&](size_t i) { return int(i) == model_->model.part[M::kCabin] || int(i) == model_->model.part[M::kSeats] || int(i) == model_->model.part[M::kThings] || int(i) == model_->model.part[M::kScreen]; };
@@ -121,7 +141,6 @@ struct VertibirdView {
         for (size_t i = 0; i < ps.size(); ++i) ps[i].hidden = !shown_[i];
     }
 
-private:
     struct Loaded {
         f3::VertibirdModel model;
         std::vector<f3::Image> images;
@@ -129,6 +148,7 @@ private:
     std::future<std::unique_ptr<Loaded>> job_;
     std::unique_ptr<Loaded> model_;
     bool failed_ = false;
+    float eye_[3] = {0, 0, 0};
     bool shown_[f3::VertibirdModel::kParts] = {};
     std::vector<std::vector<GpuShape>> models_;
     std::vector<GLuint> textures_;

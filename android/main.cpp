@@ -3118,51 +3118,71 @@ void updateVertibird(App& app, float dt) {
     VertibirdView& v = app.vertibird;
     f3::Vertibird& c = v.craft;
     const bool guest = visiting(app);
-    // Dónde se quedó va con la partida: al cargar una que lo tenga, sigue pedido
+    // Dónde está cada uno va con la partida: al cargar una que tenga el pedido, sigue pedido
     f3::GameWorld* gw = guest || app.coop.active() || !app.game.active() ? nullptr : app.game.world();
     if (gw && v.loads != gw->loads()) {
         v.loads = gw->loads();
         if (c.aboard) leaveSeat(app);
         c.leave();
-        if (gw->vertibird.world) app.options.vertibird = true;
+        if (gw->vertibirds.moved[0].world) app.options.vertibird = true;
     }
-    if (gw && !c.aboard && !app.options.vertibird) gw->vertibird = {};
-    const bool can = gw && app.options.vertibird && app.exterior.active();
+    if (guest) v.which = -1;  // el del anfitrión no es ninguno de los suyos, y al volver no se apunta
+    else if (v.which < 0) {
+        if (c.aboard) leaveSeat(app);
+        c.leave(), v.which = 0;
+    }
+    const uint32_t place = app.exterior.active() ? app.exterior.worldId() : 0;
+    if (gw && !app.options.vertibird && !(c.aboard && v.which == 0)) {
+        if (c.here && !c.aboard && v.which == 0) c.leave();
+        gw->vertibirds.moved[0] = {};
+    }
+    const bool can = gw && place;
     if (guest && !c.aboard && (!app.game.active() || !followHost(app, dt)) && c.here) c.leave();
+    if (!can) v.others.clear();
     if (!can && !c.here && !v.voice) return;  // con el ruido aún puesto, sigue hasta callarlo
     if (c.here && !c.aboard && !guest) {
         const float far = std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]);
-        if (!can || app.exterior.worldId() != v.world || far > 14000) c.leave();  // vuelve a estar al acercarse a donde se quedó
+        // Vuelve a estar al acercarse a donde se quedó. Con otro más cerca, el que cuenta es ese, cuando a este se le paran las hélices
+        if (!can || place != v.world || far > 14000) c.leave();
+        else if (c.power <= 0 && gw->vertibirds.nearest(place, app.player, far - 300, v.which) >= 0) c.leave();
     }
     if (!c.aboard) v.ask = std::max(0.0f, v.ask - dt);
-    if (can || (guest && c.here)) {
+    const bool close = can && gw->vertibirds.nearest(place, app.player, f3::VertibirdFleet::kSeen) >= 0;
+    if (close || (can && app.options.vertibird) || (guest && c.here)) {
         v.load(app.gameData);
         v.upload([](const f3::Image& im) { return makeTexture(im); }, [](const f3::CellScene& sc, size_t mi, size_t si) {
             return makeGpuShape(sc.models[mi].shapes[si], int(si), false, sc.shapeTexture[mi][si], sc.textures);
         });
-        const bool parked = can && gw->vertibird.world;
-        if (parked && v.ready() && !c.here && gw->vertibird.near(app.exterior.worldId(), app.player)) {
-            c.park(gw->vertibird), v.world = gw->vertibird.world;
-            LOGI("vertibird: donde se dejó, en (%.0f %.0f %.0f)", c.pos[0], c.pos[1], c.pos[2]);
-        }
-        if (can && !parked && v.ready() && !c.here && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
+        // El de los ajustes: se posa cerca, si no hay ya otro a mano
+        if (can && app.options.vertibird && !gw->vertibirds.moved[0].world && v.ready() && !c.aboard && v.ask <= 0 && !app.loading.active() && app.exterior.ready(app.player) && app.onGround) {
             v.ask = 3;
-            if (c.call(app.player, app.playerYaw, vertibirdWorld(app))) {
-                v.world = app.exterior.worldId(), v.refused = false;
+            f3::Vertibird called;
+            if (gw->vertibirds.nearest(place, app.player, 3500) >= 0) {
+                if (!v.refused) app.game.notify("A Vertibird is waiting nearby.");
+                v.refused = true;
+            } else if (called.call(app.player, app.playerYaw, vertibirdWorld(app))) {
+                gw->vertibirds.leave(0, place, called.pos, called.yaw), v.refused = false;
+                if (c.power <= 0) c.leave();
                 app.game.notify("A Vertibird is waiting nearby.");
-                LOGI("vertibird: posado en (%.0f %.0f %.0f), a %.0f del jugador", c.pos[0], c.pos[1], c.pos[2], std::hypot(c.pos[0] - app.player[0], c.pos[1] - app.player[1]));
+                LOGI("vertibird: posado en (%.0f %.0f %.0f), a %.0f del jugador", called.pos[0], called.pos[1], called.pos[2], std::hypot(called.pos[0] - app.player[0], called.pos[1] - app.player[1]));
             } else if (!v.refused) {
                 v.refused = true;
                 app.game.notify("There is no flat ground for a Vertibird here.");
             }
         }
+        if (can && v.ready() && !c.here)
+            if (const int i = gw->vertibirds.nearest(place, app.player, f3::ParkedVertibird::kNear); i >= 0) {
+                c.park(gw->vertibirds.at(i)), v.world = place, v.which = i;
+                LOGI("vertibird: el %d (%s), en (%.0f %.0f %.0f)", i, i ? f3::kVertibirdSpots[i - 1].place : "pedido", c.pos[0], c.pos[1], c.pos[2]);
+            }
     }
-    if (!app.options.vertibird) v.refused = false, v.ask = 0;
+    if (!app.options.vertibird) v.refused = false;
     if (c.here && !c.aboard && !guest && !menuInFront(app)) c.update({}, dt, {});  // se le paran las hélices
-    if (gw && c.here && !c.flying && app.options.vertibird) {
-        gw->vertibird.world = v.world, gw->vertibird.yaw = c.yaw;
-        std::memcpy(gw->vertibird.pos, c.pos, sizeof c.pos);
-    }
+    if (gw && c.here && !c.flying) gw->vertibirds.leave(v.which, v.world, c.pos, c.yaw);
+    v.others.clear();
+    if (can && v.ready())
+        for (int i = 0; i < f3::VertibirdFleet::kCount; ++i)
+            if (const f3::ParkedVertibird p = gw->vertibirds.at(i); !(c.here && i == v.which) && p.world == place && std::hypot(p.pos[0] - app.player[0], p.pos[1] - app.player[1]) < f3::VertibirdFleet::kSeen) v.others.push_back(p);
     const float hub[3] = {0, -149, 440};
     float at[3];
     c.toWorld(hub, at);
@@ -3436,6 +3456,10 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.extras.collide(body, app.velZ, app.onGround);
             app.vertibird.craft.collide(body);
+            for (const f3::ParkedVertibird& p : app.vertibird.others) {
+                f3::Vertibird still;
+                still.park(p), still.collide(body);
+            }
             if (const f3::Worldspace* ws = app.exterior.world(); ws && ws->border().hold(was, body)) atBorder(app);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
@@ -5911,7 +5935,7 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
 }
 
 void drawVertibird(App& app, const Mat4& vp, const float eye[3], bool inner, bool outer) {
-    if (!app.exterior.active() || app.exterior.worldId() != app.vertibird.world) return;
+    if (!app.exterior.active() || (app.exterior.worldId() != app.vertibird.world && app.vertibird.others.empty())) return;
     app.vertibird.draw(app.exterior.lighting(), inner, outer, [&](const f3::CellScene& scene, const f3::CellScene& light, const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures) {
         drawScene(app, scene, light, models, textures, {}, kStillDoors, kNoFx, vp, eye);
     });
