@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "world/cell.h"
+#include "world/occlusion.h"
 
 namespace f3 {
 
@@ -94,6 +95,7 @@ struct VertibirdModel {
     CellScene scene;
     int part[kParts] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     bool cabin() const { return part[kCabin] >= 0; }
+    Occluders walls;        // lo que tapa de lo de fuera, visto desde dentro: la cabina y lo que lleva (Occlusion::window)
     float room[2][3] = {};  // entre qué dos esquinas cabe la cabina con lo que lleva dentro
 };
 bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* error = nullptr);

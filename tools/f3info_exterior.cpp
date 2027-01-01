@@ -1787,11 +1787,17 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         // F3_LEJOS=1: con los bloques lejanos, como en las gafas, menos lo que cae en las celdas de verdad
         if (std::getenv("F3_LEJOS") && cmd == "extrender" && !firstScene) {
             const float in[4] = {float(cx - radius) * kExteriorCellSize, float(cy - radius) * kExteriorCellSize, float(cx + radius + 1) * kExteriorCellSize, float(cy + radius + 1) * kExteriorCellSize};
+            float eyeAt[2] = {0, 0};
+            if (argc > 7 && argv[7][0] == '@') std::sscanf(argv[7] + 1, "%f,%f", &eyeAt[0], &eyeAt[1]);
+            const float cutAt = std::getenv("F3_CORTE") ? float(std::atof(std::getenv("F3_CORTE"))) * 70 : 1e9f;
             auto near = [&](const float* a, const float* b, const float* d) {
                 const float x = (a[0] + b[0] + d[0]) / 3, y = (a[1] + b[1] + d[1]) / 3;
+                if (std::hypot(x - eyeAt[0], y - eyeAt[1]) > cutAt) return true;
                 return x > in[0] && x < in[2] && y > in[1] && y < in[3];
             };
-            for (const LodBlockId& id : selectLod(gd, ws.editorId(), cx, cy, 40, 12, radius, radius)) {
+            // F3_LEJOS=2: como volando (ExteriorStreamer::fly). Y F3_CORTE=<m>: nada más allá, como el plano lejano de las gafas
+            const bool flying = std::atoi(std::getenv("F3_LEJOS")) == 2;
+            for (const LodBlockId& id : selectLod(gd, ws.editorId(), cx, cy, flying ? ExteriorStreamer::kFlyLodCells : 40, flying ? ExteriorStreamer::kFlyLodObjectCells : 12, radius, radius)) {
                 ExteriorCell c;
                 if (!buildLodBlock(gd, ws.editorId(), id, c, &err, &waterLook(esm, ws.farWaterType()))) continue;
                 for (NifModel& m : c.scene.models)

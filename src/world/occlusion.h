@@ -60,6 +60,11 @@ public:
     void start(const float vp[16], const float eye[3], int maxTriangles = kMaxTriangles, Pick pick = Pick::Nearest);
     void add(Occluders& s, const CellScene& scene);
     void finish(const Solid& solid);
+    // Desde dentro de un vehículo cerrado (la cabina del vertibird): todo lo de fuera está detrás de ella, a la distancia que
+    // sea, y solo se ve por las ventanas. s y scene, lo que se ve desde el asiento; luego, hides con lo de fuera
+    void window(Occluders& s, const CellScene& scene, const float vp[16], const float eye[3]);
+    const std::vector<float>& map() const { return near_; }  // 0: por ahí se ve
+    float opened() const;  // qué parte de la vista dejan libre, de 0 a 1
     bool hides(Occluders& s, const CellScene& scene, int i, bool moves);
     bool hidesBox(uint32_t& seen, const float lo[3], const float hi[3]);  // seen: lo guarda quien llama, empieza en 0
     bool on() const { return on_; }
@@ -91,7 +96,7 @@ private:
     std::vector<Near> order_;
     float eye_[3] = {0, 0, 0};
     float vp_[16] = {};
-    bool on_ = false;
+    bool on_ = false, shell_ = false;  // shell: window()
     int used_ = 0, most_ = kMaxTriangles;
     Pick pick_ = Pick::Nearest;
     uint32_t call_ = kKeep + 1;               // cuántas veces se ha llamado a begin

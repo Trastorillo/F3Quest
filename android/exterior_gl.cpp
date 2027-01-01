@@ -9,6 +9,7 @@
 #include "stereo.h"
 #include "texture_gl.h"
 #include "world/origami.h"
+#include "world/vertibird.h"
 #include "world/light_flicker.h"
 
 #include <algorithm>
@@ -1033,6 +1034,23 @@ void ExteriorView::update(const float player[3]) {
         if (ci && ci->cell) sky_.setRegionWeathers(f3::cellWeathers(*esm_, *ci->cell));
         else sky_.setRegionWeathers({});
     }
+    streamer_->fly(flying_);
+    if (flying_) {
+        // Se carga alrededor de donde estará, hasta una celda por delante: así las enteras llegan antes y no sobran detrás
+        const double dt = (t0 - wasAt_) / 1000, far = std::hypot(double(player[0] - was_[0]), double(player[1] - was_[1]));
+        if (dt > 0) {
+            const bool jump = dt > 1 || far > 3 * f3::Vertibird::kSpeed * dt + 50;
+            const float k = float(1 - std::exp(-dt / 1.5));
+            for (int i : {0, 1}) speed_[i] = jump ? 0 : speed_[i] + k * (float((player[i] - was_[i]) / dt) - speed_[i]);
+        }
+        wasAt_ = t0, was_[0] = player[0], was_[1] = player[1];
+        const float ahead = f3::kExteriorCellSize / f3::Vertibird::kSpeed;
+        cx = std::clamp(f3::cellCoord(player[0] + speed_[0] * ahead), cx - 1, cx + 1);
+        cy = std::clamp(f3::cellCoord(player[1] + speed_[1] * ahead), cy - 1, cy + 1);
+    } else {
+        speed_[0] = speed_[1] = 0;
+    }
+    if (flying_ != flew_) arrived_ = true, flew_ = flying_;
     std::vector<f3::ExteriorStreamer::Unload> unloads;
     // Se vuelve a centrar al cambiar de celda y cuando llegan celdas nuevas (para soltar el terreno lejano que
     // ya tiene su celda entera)
@@ -1097,7 +1115,7 @@ void ExteriorView::update(const float player[3]) {
               perfDraw_.avg(), perfDraw_.max, drawPasses_ ? drawCalls_ / drawPasses_ : size_t(0), mostCalls_, triangles_ / std::max<size_t>(1, drawPasses_) / 1000,
               plainTriangles_ / std::max<size_t>(1, drawPasses_) / 1000);
         triangles_ = plainTriangles_ = 0;
-        if (perfCover_.n) XLOGI("lo que tapan los edificios: %.2f ms de media y %.1f como mucho, en %u de %zu veces; %zu llamadas de pintado menos por ojo, con %d y %d triángulos",
+        if (perfCover_.n) XLOGI("lo que tapan los edificios o la cabina: %.2f ms de media y %.1f como mucho, en %u de %zu veces; %zu llamadas de pintado menos por ojo, con %d y %d triángulos",
                                 perfCover_.avg(), perfCover_.max, perfCover_.n, drawPasses_, covered_ / perfCover_.n, cover_[0].triangles(), cover_[1].triangles());
         perfCover_ = Perf(), covered_ = 0;
         if (sunMap_.ready()) XLOGI("sombras del sol: %zu objetos en %d trozos, %.2f ms de media y %.1f como mucho; al jugador le da el %.0f %%; aligeradas el %d %% del rato", sunList_.size(), sunMap_.pieces, perfSun_.avg(), perfSun_.max, 100 * double(sunSeen_), 100 * sunLight_ / std::max(1, sunFrames_));
@@ -1790,13 +1808,16 @@ void ExteriorView::hideCovered(const float vp[16], const float eye[3]) {
     if (two) Stereo::get().right(vp, right);
     std::vector<Cell*> cells;
     for (auto& [k, c] : cells_) {
-        if (!c.uploaded || (c.data->cover.models.empty() && c.data->cover.land.empty())) continue;
+        for (bool& q : c.quadGone) q = false;
+        if (!c.uploaded || (!walls_ && c.data->cover.models.empty() && c.data->cover.land.empty())) continue;
         c.data->cover.owner = &c;
         c.data->cover.seen.resize(c.data->scene.placements.size(), 0);  // aquí y no en los dos hilos
         cells.push_back(&c);
     }
+    if (walls_) walls_->seen.resize(cabin_->placements.size(), 0);
     auto still = [](const Cell& c, int i) { return !c.doors.shapeDeltas(i) && !c.fx.shapes(i); };
     auto look = [&](f3::Occlusion& o, const float m[16]) {
+        if (walls_) return o.window(*walls_, *cabin_, m, eye);  // desde la cabina, los edificios no tapan casi nada
         o.start(m, eye, kCoverTriangles, f3::Occlusion::Pick::Cheapest);
         for (Cell* c : cells) o.add(c->data->cover, c->data->scene);
         o.finish([&](const f3::Occluders& s, int i) { return still(*static_cast<const Cell*>(s.owner), i); });
@@ -2125,6 +2146,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             float dx = p.center[0] - eye[0], dy = p.center[1] - eye[1], dz = p.center[2] - eye[2];
             float d2 = dx * dx + dy * dy + dz * dz;
             if (p.radius < kSmallObjectRadius && d2 > kSmallObjectDistance * kSmallObjectDistance) continue;
+            if (walls_ && !p.actor && c.data->kind == f3::ExteriorKind::Objects && p.radius > 0 && p.radius * p.radius < kFlyTiny * kFlyTiny * d2) continue;
             if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
             if (m->hasBlend) blended_.push_back({d2, &c, pi, m});
             if (m->hasHair) hairy_.push_back({d2, &c, pi, m});
@@ -2135,7 +2157,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
     if (cover && fxgl::relief) {
         size_t calls = 0;
         for (const Blended& b : near_) calls += b.model->shapes.size();
-        if (calls >= kCoverFrom) hideCovered(vp, eye), coverOn_ = true;
+        if (walls_ || calls >= kCoverFrom) hideCovered(vp, eye), coverOn_ = true;
     }
     auto closer = [](const Blended& a, const Blended& b) { return a.dist2 < b.dist2; };
     std::sort(near_.begin(), near_.end(), closer);

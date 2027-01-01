@@ -102,16 +102,23 @@ struct VertibirdView {
         }
         shade_.fogNear = 1e6f, shade_.fogFar = 2e6f, shade_.fogPower = 1;
     }
-    template <class Draw> void draw(const f3::CellScene& outside, const Draw& drawIt) {
+    // Con los ojos dentro: el casco no se pinta, y de lo de fuera solo se ve lo que dejan las ventanas
+    bool inside() const { return ready() && craft.here && cabin() && shown_[model_->model.part[f3::VertibirdModel::kCabin]] && !shown_[model_->model.part[f3::VertibirdModel::kHull]]; }
+    const f3::CellScene& scene() const { return model_->model.scene; }
+    f3::Occluders& walls() { return model_->model.walls; }
+    // first, second: la cabina con lo de dentro, y lo demás. Desde dentro la cabina va antes que el mundo, que así no se
+    // sombrea donde no se ve
+    template <class Draw> void draw(const f3::CellScene& outside, bool first, bool second, const Draw& drawIt) {
         if (!ready() || !craft.here) return;
         using M = f3::VertibirdModel;
         auto& ps = model_->model.scene.placements;
         const auto inner = [&](size_t i) { return int(i) == model_->model.part[M::kCabin] || int(i) == model_->model.part[M::kSeats] || int(i) == model_->model.part[M::kThings] || int(i) == model_->model.part[M::kScreen]; };
-        for (int turn = 0; turn < 2; ++turn) {
+        for (int turn = first ? 0 : 1; turn < (second ? 2 : 1); ++turn) {
             bool any = false;
             for (size_t i = 0; i < ps.size(); ++i) ps[i].hidden = !shown_[i] || inner(i) != (turn == 0), any = any || !ps[i].hidden;
             if (any) drawIt(model_->model.scene, turn == 0 ? shade_ : outside, models_, textures_);
         }
+        for (size_t i = 0; i < ps.size(); ++i) ps[i].hidden = !shown_[i];
     }
 
 private:

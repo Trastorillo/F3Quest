@@ -52,6 +52,12 @@ public:
     static constexpr int kLodObjectCells = 12;  // ~700 m (los bloques de edificios pesan mucho: ~6.500 triángulos de media)
     // Plano lejano de la proyección en el exterior (metros): tiene que llegar hasta el LOD
     static constexpr float kFarMeters = 2500.0f;
+    // En el vertibird, hasta el borde del mapa (ExteriorStreamer::fly)
+    static constexpr float kFlyMeters = 7500.0f;
+    float farMeters() const { return flying_ ? kFlyMeters : kFarMeters; }
+    void fly(bool on) { flying_ = on; }
+    // Para el próximo draw: la cabina en la que van los ojos. De lo de fuera se pinta lo que se ve por sus ventanas. nullptr: nada
+    void windows(const f3::CellScene* cabin, f3::Occluders* walls) { cabin_ = cabin, walls_ = walls; }
 
     ExteriorView() = default;
     ~ExteriorView();
@@ -348,6 +354,13 @@ private:
     f3::Occlusion cover_[2];
     SideTask coverTask_;
     bool coverOn_ = false;
+    const f3::CellScene* cabin_ = nullptr;  // windows()
+    f3::Occluders* walls_ = nullptr;
+    bool flying_ = false, flew_ = false;  // fly()
+    float speed_[2] = {0, 0}, was_[2] = {0, 0};  // del aparato, para pedir antes las celdas hacia las que va
+    double wasAt_ = 0;
+    // Volando, lo que de tan lejos no llega a unos píxeles no se pinta: radio entre distancia
+    static constexpr float kFlyTiny = 0.008f;
     size_t covered_ = 0;  // para el registro: llamadas que se han quitado
     void hideCovered(const float vp[16], const float eye[3]);
     std::vector<std::pair<float, const Cell*>> ground_;  // terreno, de cerca a lejos

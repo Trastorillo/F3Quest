@@ -5893,9 +5893,9 @@ void drawScene(App& app, const f3::CellScene& scene, const f3::CellScene& light,
     glBindVertexArray(0);
 }
 
-void drawVertibird(App& app, const Mat4& vp, const float eye[3]) {
+void drawVertibird(App& app, const Mat4& vp, const float eye[3], bool inner, bool outer) {
     if (!app.exterior.active() || app.exterior.worldId() != app.vertibird.world) return;
-    app.vertibird.draw(app.exterior.lighting(), [&](const f3::CellScene& scene, const f3::CellScene& light, const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures) {
+    app.vertibird.draw(app.exterior.lighting(), inner, outer, [&](const f3::CellScene& scene, const f3::CellScene& light, const std::vector<std::vector<GpuShape>>& models, const std::vector<GLuint>& textures) {
         drawScene(app, scene, light, models, textures, {}, kStillDoors, kNoFx, vp, eye);
     });
 }
@@ -6074,7 +6074,7 @@ bool renderScope(App& app, const float eyes[2][3], bool outside, float lens[3], 
         const f3::CellScene& light = ext ? app.exterior.lighting() : app.loaded->scene;
         for (auto& x : app.extras.batches()) drawScene(app, x->scene, light, x->models, x->textures, x->palettes, x->anim, x->fx, vp, at);
     }
-    drawVertibird(app, vp, at);
+    drawVertibird(app, vp, at, true, true);
     drawFriends(app, vp, at);
     drawHeld(app, vp, at);
     drawParticles(app, vp, at);
@@ -6101,6 +6101,7 @@ void renderFrame(App& app) {
     app.exterior.winterLight(app.snow.enabled);
     app.exterior.setWhale(app.game.active() && app.game.world() ? app.game.world()->whaleHere() : nullptr);
     if (app.exterior.active()) {
+        app.exterior.fly(app.vertibird.craft.aboard);
         app.exterior.update(app.player);  // pide celdas alrededor del jugador y sube un poco a la GPU
         // Sonido del exterior: el de la celda del jugador y sus regiones (solo se monta al cambiar de celda)
         f3a::enterExteriorCell(app.esm, app.exterior.cellFormId(f3::cellCoord(app.player[0]), f3::cellCoord(app.player[1])));
@@ -6328,7 +6329,7 @@ void renderFrame(App& app) {
         setFoveation(app, !warp.on());
         // Los planos, los del mundo que se pinta (todo comparte el búfer de profundidad)
         const bool ext = app.exterior.active();
-        const float nearZ = ext ? 0.1f : 0.05f, farZ = ext ? f3x::ExteriorView::kFarMeters : 400.0f;
+        const float nearZ = ext ? 0.1f : 0.05f, farZ = ext ? app.exterior.farMeters() : 400.0f;
         Mat4 proj[2], view[2];
         float eyes[2][3], p[2][16], v[2][16];
         for (int e = 0; e < 2; ++e) {
@@ -6388,7 +6389,11 @@ void renderFrame(App& app) {
             } else {
                 warp.begin(e, both);
                 app.exterior.highlight(app.markPhotos.empty());
+                const bool riding = ext && app.exterior.worldId() == app.vertibird.world && app.vertibird.craft.aboard && app.vertibird.inside();
+                if (riding) drawVertibird(app, vp, eye, true, false);
+                app.exterior.windows(riding ? &app.vertibird.scene() : nullptr, riding ? &app.vertibird.walls() : nullptr);
                 if (ext) app.exterior.draw(vp.m, eye, true);
+                app.exterior.windows(nullptr, nullptr);
                 if (app.ready) {
                     const auto coverStart = std::chrono::steady_clock::now();
                     auto cover = [&](const float m[16], const float at[3]) {
@@ -6414,7 +6419,7 @@ void renderFrame(App& app) {
                         drawScene(app, b->scene, light, b->models, b->textures, b->palettes, b->anim, b->fx, vp, eye);
                 }
                 if (app.loaded) app.loaded->occlusion.end();
-                drawVertibird(app, vp, eye);
+                drawVertibird(app, vp, eye, !riding, true);
                 if (!app.bulletOn) drawBody(app, vp, eye);
                 drawFriends(app, vp, eye);
                 drawHeld(app, vp, eye);

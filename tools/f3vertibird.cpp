@@ -4,6 +4,7 @@
 //                         vuelo                  despega, frena ante un muro, pasa una montaña, se posa y baja el piloto
 //                         yermo <celda>...       lo mismo en el Yermo de verdad, a la puerta de esas celdas interiores
 //                         puesto <salida.png> <x> <y> <z> <rumbo> <inclinación> [hélices 0-1] [motores rad]   el que se pilota, desde ahí
+//                         horizonte <x> <y> <z> <rumbo>...   lo que se pinta volando y lo que se ve por las ventanas
 //                         piezas <salida.png> <x> <y> <z> <rumbo> <inclinación> <ficha,x,y,z[,giro]>...   juntas, desde ahí (grados)
 #include <algorithm>
 #include <array>
@@ -15,16 +16,19 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "data/bsa.h"
 #include "data/esm.h"
 #include "data/game_files.h"
 #include "data/nif.h"
+#include "frustum.h"
 #include "preview.h"
 #include "world/cell.h"
 #include "world/collision.h"
 #include "world/exterior.h"
+#include "world/occlusion.h"
 #include "world/player_body.h"
 #include "world/spot.h"
 #include "world/cabin_radio.h"
@@ -667,6 +671,211 @@ int radio() {
     return bad ? 1 : 0;
 }
 
+// Qué parte de lo que se pinta volando se ve por las ventanas, y cuánto costaría llegar más lejos
+// horizonte <x> <y> <z> <rumbo>...   (grados, como playerYaw: 0 al norte y crece hacia el oeste)
+int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
+    VertibirdModel m;
+    std::string err;
+    if (!buildVertibird(gd, m, &err) || !m.cabin()) return std::puts("sin cabina"), 1;
+    size_t walls = 0;
+    for (const Occluders::Model& w : m.walls.models) walls += w.twoSided.size();
+    std::printf("la cabina tapa con %zu triángulos\n", walls);
+    check(walls > 2000, "la cabina tapa");
+    Worldspace ws;
+    if (!ws.open(esm, "Wasteland", &err)) return std::puts(err.c_str()), 1;
+    LandTextures tex(esm, gd);
+    for (int a = 4; a + 3 < argc; a += 4) {
+        Vertibird v;
+        v.here = v.flying = v.aboard = true, v.power = 1;
+        for (int k = 0; k < 3; ++k) v.pos[k] = float(std::atof(argv[a + k]));
+        v.yaw = float(std::atof(argv[a + 3])) * 0.0174533f;
+        const int cx = cellCoord(v.pos[0]), cy = cellCoord(v.pos[1]);
+        // Lo que hay que pintar: cajas, con sus triángulos y sus llamadas
+        enum { kObjects, kGround, kFarGround, kFarThings, kKinds };
+        struct Piece { int kind; float lo[3], hi[3]; size_t tris, calls; int ring, lead; float size; };
+        // Con la carga adelantada una celda hacia donde va
+        const int ax = cellCoord(v.pos[0] - std::sin(v.yaw) * kExteriorCellSize), ay = cellCoord(v.pos[1] + std::cos(v.yaw) * kExteriorCellSize);
+        double spent[4] = {};
+        size_t built[4] = {}, bytes[2] = {};
+        const auto clock = [] { return std::chrono::steady_clock::now(); };
+        const auto since = [&](std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(clock() - t).count(); };
+        std::vector<Piece> all;
+        const auto grow = [](Piece& p, const CellScene& sc) {
+            for (int k = 0; k < 3; ++k) p.lo[k] = 1e30f, p.hi[k] = -1e30f;
+            for (const Placement& q : sc.placements)
+                for (const NifShape& s : sc.models[size_t(q.model)].shapes) {
+                    p.tris += s.indices.size() / 3, ++p.calls;
+                    for (size_t i = 0; i + 2 < s.positions.size(); i += 3)
+                        for (int k = 0; k < 3; ++k) {
+                            const float w = q.m[k] * s.positions[i] + q.m[4 + k] * s.positions[i + 1] + q.m[8 + k] * s.positions[i + 2] + q.m[12 + k];
+                            p.lo[k] = std::min(p.lo[k], w), p.hi[k] = std::max(p.hi[k], w);
+                        }
+                }
+        };
+        for (int y = cy - 4; y <= cy + 4; ++y)
+            for (int x = cx - 4; x <= cx + 4; ++x) {
+                const int ring = std::max(std::abs(x - cx), std::abs(y - cy));
+                ExteriorCell c;
+                const int lead = std::max(std::abs(x - ax), std::abs(y - ay));
+                const auto t0 = clock();
+                if (!buildExteriorCell(esm, gd, ws, tex, x, y, ring <= 3, c)) continue;
+                spent[ring <= 3 ? 0 : 1] += since(t0), ++built[ring <= 3 ? 0 : 1];
+                if (c.hasLand)
+                    for (int q = 0; q < 4; ++q) {
+                        Piece p{kGround, {}, {}, 512, 1, ring, lead, 1e9f};
+                        terrainBox(c.terrain, q, p.lo, p.hi);
+                        all.push_back(p);
+                    }
+                for (size_t i = 0; i < c.scene.placements.size(); ++i) {
+                    const Placement& q = c.scene.placements[i];
+                    if (q.hidden || int(i) == c.terrainPlacement || q.model < 0) continue;
+                    Piece p{kObjects, {}, {}, 0, 0, ring, lead, q.radius};
+                    for (const NifShape& s : c.scene.models[size_t(q.model)].shapes) p.tris += s.indices.size() / 3, ++p.calls;
+                    for (int k = 0; k < 3; ++k) p.lo[k] = q.center[k] - q.radius, p.hi[k] = q.center[k] + q.radius;
+                    if (q.radius > 0) all.push_back(p);
+                }
+            }
+        for (const LodBlockId& id : selectLod(gd, ws.editorId(), cx, cy, 128, 40, 4, 2)) {
+            ExteriorCell c;
+            const auto t0 = clock();
+            if (!buildLodBlock(gd, ws.editorId(), id, c, &err)) continue;
+            const int kind = id.kind == ExteriorKind::LodTerrain ? 2 : 3;
+            spent[kind] += since(t0), ++built[kind];
+            for (const NifModel& q : c.scene.models)
+                for (const NifShape& x : q.shapes) bytes[kind - 2] += x.positions.size() / 3 * 36 + x.indices.size() * 2;
+            const auto gap = [&](int at, int from) { return std::max({0, from - at, at - (from + id.level - 1)}); };
+            Piece p{id.kind == ExteriorKind::LodTerrain ? kFarGround : kFarThings, {}, {}, 0, 0, std::max(gap(cx, id.x), gap(cy, id.y)), 0, 1e9f};
+            grow(p, c.scene);
+            if (p.tris) all.push_back(p);
+        }
+        if (std::getenv("F3_CARGA")) {
+            auto esmP = std::shared_ptr<const EsmFile>(&esm, [](const EsmFile*) {});
+            auto gdP = std::shared_ptr<const GameData>(&gd, [](const GameData*) {});
+            auto wsP = std::shared_ptr<const Worldspace>(&ws, [](const Worldspace*) {});
+            size_t horizon[2] = {};
+            for (const bool fly : {false, true}) {
+                ExteriorStreamer st(esmP, gdP, wsP, 2, 4, nullptr, 40, 12);
+                st.fly(fly);
+                st.center(cx, cy);
+                const auto t0 = clock();
+                double near = 0, far = 0;
+                size_t left = 0;
+                while (st.pending()) {
+                    for (const auto& c : st.takeReady()) {
+                        const bool lod = c->kind == ExteriorKind::LodTerrain || c->kind == ExteriorKind::LodObjects;
+                        if (lod) ++horizon[fly], far = since(t0);
+                        if (c->kind == ExteriorKind::Objects && std::max(std::abs(c->x - cx), std::abs(c->y - cy)) <= 1) near = since(t0);
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                st.takeReady();
+                std::printf("%s: las de al lado a los %.0f ms, el horizonte entero (%zu bloques) a los %.0f, todo a los %.0f\n", fly ? "volando" : "a pie", near, horizon[fly], far, since(t0));
+                // Al bajarse sobran los bloques de más
+                st.fly(false);
+                left = st.center(cx, cy).size();
+                std::printf("  al bajarse se sueltan %zu\n", left);
+                check(fly ? left + horizon[0] >= horizon[1] && left > 0 : left == 0, "al bajarse se queda lo de a pie");
+            }
+        }
+        std::printf("== (%.0f %.0f %.0f) rumbo %s, celda %d,%d\n", v.pos[0], v.pos[1], v.pos[2], argv[a + 3], cx, cy);
+        const char* kinds[4] = {"celda entera", "suelo", "suelo lejano", "edificios lejanos"};
+        for (int k = 0; k < 4; ++k) std::printf("  %s: %zu, %.1f ms cada una\n", kinds[k], built[k], spent[k] / double(std::max<size_t>(1, built[k])));
+        std::printf("  en memoria: suelo lejano %.1f MB, edificios %.1f MB\n", double(bytes[0]) / 1e6, double(bytes[1]) / 1e6);
+        for (const auto& [turn, pitch] : {std::pair<float, float>{0, 0}, {0, -20}, {40, -5}, {-40, -5}}) {
+            // Los dos ojos, con la vista de unas Quest 3 (aproximada)
+            Occlusion eye[2];
+            std::vector<Frustum> see;
+            float mats[2][16];
+            size_t wrong = 0;
+            float open = 0;
+            const float look = v.yaw + turn * 0.0174533f, up = pitch * 0.0174533f;
+            const float r[3] = {std::cos(look), std::sin(look), 0}, f[3] = {-std::sin(look) * std::cos(up), std::cos(look) * std::cos(up), std::sin(up)};
+            const float u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
+            for (int e = 0; e < 2; ++e) {
+                float at[3], vp[16];
+                v.toWorld(kVertibirdSeats[0].eye, at);
+                for (int k = 0; k < 3; ++k) at[k] += r[k] * (e ? 2.2f : -2.2f);
+                poseVertibird(m, v, at);
+                const float in = std::tan(40 * 0.0174533f), outer = std::tan(54 * 0.0174533f), T = std::tan(44 * 0.0174533f), B = -std::tan(54 * 0.0174533f);
+                const float L = e ? -in : -outer, R = e ? outer : in, unit = 1 / 70.0f, zf = 9000, zn = 0.1f;
+                for (int k = 0; k < 3; ++k) {
+                    vp[k * 4] = unit * (2 * r[k] - (R + L) * f[k]) / (R - L);
+                    vp[k * 4 + 1] = unit * (2 * u[k] - (T + B) * f[k]) / (T - B);
+                    vp[k * 4 + 2] = unit * f[k] * (zf + zn) / (zf - zn);
+                    vp[k * 4 + 3] = unit * f[k];
+                }
+                for (int i = 0; i < 4; ++i) vp[12 + i] = -(vp[i] * at[0] + vp[4 + i] * at[1] + vp[8 + i] * at[2]);
+                vp[14] -= 2 * zf * zn / (zf - zn);
+                see.emplace_back(vp);
+                std::memcpy(mats[e], vp, sizeof vp);
+                const auto t0 = std::chrono::steady_clock::now();
+                for (uint32_t k = 0; k < Occlusion::kKeep + 2; ++k) eye[e].window(m.walls, m.scene, vp, at);
+                if (!e && !turn && !pitch) std::printf("%d triángulos, %.3f ms por ojo\n", eye[e].triangles(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / (Occlusion::kKeep + 2));
+                open += eye[e].opened() / 2;
+                if (const char* to = std::getenv("F3_MASCARA")) {
+                    std::vector<uint8_t> px;
+                    for (int y = Occlusion::kSize - 1; y >= 0; --y)
+                        for (int x = 0; x < Occlusion::kSize; ++x) px.insert(px.end(), 3, eye[e].map()[size_t(y * Occlusion::kSize + x)] > 0 ? 40 : 255);
+                    char name[300];
+                    std::snprintf(name, sizeof name, "%s_%.0f_%.0f_%d.png", to, turn, pitch, e);
+                    writePng(name, Occlusion::kSize, Occlusion::kSize, px);
+                }
+            }
+            struct Sum { size_t tris = 0, calls = 0; } now[kKinds], win[kKinds], far[5], next[4];
+            for (const Piece& p : all) {
+                const float c[3] = {(p.lo[0] + p.hi[0]) / 2, (p.lo[1] + p.hi[1]) / 2, (p.lo[2] + p.hi[2]) / 2};
+                const float rad = std::sqrt(std::pow(p.hi[0] - c[0], 2.0f) + std::pow(p.hi[1] - c[1], 2.0f) + std::pow(p.hi[2] - c[2], 2.0f));
+                if (!see[0].sphere(c, rad) && !see[1].sphere(c, rad)) continue;
+                uint32_t a0 = 0, a1 = 0;
+                const bool seen = !eye[0].hidesBox(a0, p.lo, p.hi) || !eye[1].hidesBox(a1, p.lo, p.hi);
+                for (int i = 0; !seen && i < 300; ++i) {
+                    float q[3];
+                    for (int k = 0; k < 3; ++k) q[k] = p.lo[k] + (p.hi[k] - p.lo[k]) * float(std::rand()) / float(RAND_MAX);
+                    for (int e = 0; e < 2; ++e) {
+                        float o[4];
+                        for (int k = 0; k < 4; ++k) o[k] = mats[e][k] * q[0] + mats[e][4 + k] * q[1] + mats[e][8 + k] * q[2] + mats[e][12 + k];
+                        if (o[3] < 0.1f || std::fabs(o[0]) >= o[3] || std::fabs(o[1]) >= o[3]) continue;
+                        const int px = int((o[0] / o[3] * 0.5f + 0.5f) * Occlusion::kSize), py = int((o[1] / o[3] * 0.5f + 0.5f) * Occlusion::kSize);
+                        // El mapa va corrido menos de medio punto: un agujero es de verdad si lo son también sus vecinos
+                        bool hole = true;
+                        for (int y = std::max(0, py - 2); y <= std::min(Occlusion::kSize - 1, py + 2) && hole; ++y)
+                            for (int x = std::max(0, px - 2); x <= std::min(Occlusion::kSize - 1, px + 2) && hole; ++x) hole = eye[e].map()[size_t(y * Occlusion::kSize + x)] <= 0;
+                        wrong += hole;
+                    }
+                }
+                // Lo que se propone: lo que se ve por las ventanas, con las celdas adelantadas, sin lo que no se distingue y más lejos
+                const float away = std::sqrt(std::pow(c[0] - v.pos[0], 2.0f) + std::pow(c[1] - v.pos[1], 2.0f) + std::pow(c[2] - v.pos[2], 2.0f));
+                static const float tiny = std::getenv("F3_MENUDO") ? float(std::atof(std::getenv("F3_MENUDO"))) : 0.006f; static const int things = std::getenv("F3_EDIFICIOS") ? std::atoi(std::getenv("F3_EDIFICIOS")) : 20;
+                if (seen && (p.kind == kObjects ? p.lead <= 2 && p.size > away * tiny : p.kind == kGround ? p.ring <= 4 : p.kind == kFarGround || p.ring <= things))
+                    next[p.kind].tris += p.tris, next[p.kind].calls += p.calls;
+                const int reach = p.kind == kObjects ? 2 : p.kind == kGround ? 4 : p.kind == kFarGround ? 40 : 12;
+                if (p.ring <= reach) {
+                    now[p.kind].tris += p.tris, now[p.kind].calls += p.calls;
+                    if (seen) win[p.kind].tris += p.tris, win[p.kind].calls += p.calls;
+                } else if (seen) {
+                    Sum& s = far[p.kind == kObjects ? 0 : p.kind == kFarThings ? (p.ring <= 20 ? 1 : p.ring <= 28 ? 2 : 3) : 4];
+                    s.tris += p.tris, s.calls += p.calls;
+                }
+            }
+            std::printf("mirando a %+.0f, %+.0f grados: por las ventanas, el %.0f %% de la vista\n", turn, pitch, open * 100);
+            const char* names[kKinds] = {"objetos", "suelo", "suelo lejano", "edificios lejanos"};
+            Sum t0, t1;
+            for (int k = 0; k < kKinds; ++k) {
+                std::printf("  %-18s %5zu llamadas %7zu triángulos -> %5zu y %7zu\n", names[k], now[k].calls, now[k].tris, win[k].calls, win[k].tris);
+                t0.calls += now[k].calls, t0.tris += now[k].tris, t1.calls += win[k].calls, t1.tris += win[k].tris;
+            }
+            std::printf("  todo               %5zu llamadas %7zu triángulos -> %5zu y %7zu\n", t0.calls, t0.tris, t1.calls, t1.tris);
+            check(!wrong, "nada de lo que se quita se ve por una ventana");
+            t0 = Sum();
+            for (const Sum& q : next) t0.calls += q.calls, t0.tris += q.tris;
+            std::printf("  propuesta          %5zu llamadas %7zu triángulos (objetos, %zu y %zu)\n", t0.calls, t0.tris, next[0].calls, next[0].tris);
+            const char* more[5] = {"objetos a 3 celdas", "edificios lejanos a 20", "de 20 a 28", "de 28 a 40", "suelo de 40 en adelante"};
+            for (int k = 0; k < 5; ++k) std::printf("    + %-24s %5zu llamadas %7zu triángulos\n", more[k], far[k].calls, far[k].tris);
+        }
+    }
+    return bad ? 1 : 0;
+}
+
 int vertibirdCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     if (std::string(argv[3]) == "vuelo") return flight();
@@ -677,6 +886,7 @@ int vertibirdCommand(int argc, char** argv) {
     if (!loadGame(esm, argv[2], &err) || !openGameData(esm, argv[2], gd, &err)) return std::printf("%s\n", err.c_str()), 2;
     const std::string what = argv[3];
     if (what == "fichas") return records(esm, gd);
+    if (what == "horizonte" && argc > 7) return horizon(esm, gd, argc, argv);
     if (what == "yermo" && argc > 4) return wasteland(esm, gd, argc, argv);
     if (what == "metal" && argc > 10) return metal(gd, argc, argv);
     if (what == "puesto" && argc > 9) return placed(esm, gd, argc, argv);

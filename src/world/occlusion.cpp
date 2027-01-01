@@ -96,7 +96,7 @@ void Occlusion::begin(const CellScene& scene, const float vp[16], const float ey
 }
 
 void Occlusion::start(const float vp[16], const float eye[3], int maxTriangles, Pick pick) {
-    most_ = maxTriangles, pick_ = pick;
+    most_ = maxTriangles, pick_ = pick, shell_ = false;
     on_ = false;
     used_ = 0;
     std::memcpy(vp_, vp, sizeof(vp_));
@@ -170,6 +170,19 @@ void Occlusion::finish(const Solid& solid) {
     }
     shrink();
     on_ = true;
+}
+
+void Occlusion::window(Occluders& s, const CellScene& scene, const float vp[16], const float eye[3]) {
+    start(vp, eye, 1 << 30);
+    add(s, scene);
+    finish([](const Occluders&, int) { return true; });
+    shell_ = true;
+}
+
+float Occlusion::opened() const {
+    size_t n = 0;
+    for (float v : near_) n += v <= 0;
+    return float(n) / float(near_.size());
 }
 
 void Occlusion::triangle(const float (&v)[3][4], bool twoSided) {
@@ -265,9 +278,28 @@ void Occlusion::shrink() {
 
 bool Occlusion::covered(const float (*corners)[3], int n) const {
     float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, nearest = 1e30f;
-    for (int i = 0; i < n; ++i) {
-        float c[4];
-        transform(vp_, corners[i], c);
+    float at[8 + 12][4];
+    int total = 0;
+    for (int i = 0; i < n; ++i) transform(vp_, corners[i], at[total++]);
+    if (shell_ && n == 8) {
+        // El suelo de debajo empieza detrás de los ojos: de cada caja cuenta lo que queda delante
+        float in[8][4];
+        std::memcpy(in, at, sizeof in);
+        total = 0;
+        for (int i = 0; i < 8; ++i) {
+            if (in[i][3] > kNear) std::memcpy(at[total++], in[i], 16);
+            for (int axis = 1; axis < 8; axis <<= 1) {
+                const int j = i | axis;
+                if (j == i || (in[i][3] > kNear) == (in[j][3] > kNear)) continue;
+                const float t = (kNear * 1.01f - in[i][3]) / (in[j][3] - in[i][3]);
+                for (int k = 0; k < 4; ++k) at[total][k] = in[i][k] + t * (in[j][k] - in[i][k]);
+                ++total;
+            }
+        }
+        if (!total) return true;  // toda detrás
+    }
+    for (int i = 0; i < total; ++i) {
+        const float* c = at[i];
         if (c[3] <= kNear) return false;
         const float w = 1 / c[3], x = (c[0] * w * 0.5f + 0.5f) * kSize, y = (c[1] * w * 0.5f + 0.5f) * kSize;
         x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
@@ -275,7 +307,7 @@ bool Occlusion::covered(const float (*corners)[3], int n) const {
     }
     if (x1 < 0 || y1 < 0 || x0 >= kSize || y0 >= kSize) return true;  // fuera de la vista
     const int ix0 = std::max(0, int(x0)), ix1 = std::min(kSize - 1, int(x1)), iy0 = std::max(0, int(y0)), iy1 = std::min(kSize - 1, int(y1));
-    const float need = kMargin / nearest;
+    const float need = shell_ ? 0 : kMargin / nearest;
     constexpr int T = kSize / 8;
     for (int tj = iy0 / 8; tj <= iy1 / 8; ++tj)
         for (int ti = ix0 / 8; ti <= ix1 / 8; ++ti) {

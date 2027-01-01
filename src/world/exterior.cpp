@@ -1025,9 +1025,11 @@ ExteriorStreamer::~ExteriorStreamer() {
 std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     std::vector<Unload> out;
     // El LOD se elige fuera del cerrojo (solo mira qué ficheros hay)
-    std::vector<LodBlockId> lod;
-    if (lodCells_ > 0 || lodObjectCells_ > 0)
-        lod = selectLod(*data_, lodWorld_, cx, cy, lodCells_, lodObjectCells_, terrainRadius_, objectRadius_);
+    if ((lodCells_ > 0 || lodObjectCells_ > 0) && (lodAt_[0] != cx || lodAt_[1] != cy || lodAt_[2] != int(flying_))) {
+        lod_ = selectLod(*data_, lodWorld_, cx, cy, flying_ ? std::max(lodCells_, kFlyLodCells) : lodCells_,
+                         flying_ ? std::max(lodObjectCells_, kFlyLodObjectCells) : lodObjectCells_, terrainRadius_, objectRadius_);
+        lodAt_[0] = cx, lodAt_[1] = cy, lodAt_[2] = flying_;
+    }
     std::lock_guard<std::mutex> lk(mu_);
     auto dist = [&](int x, int y) { return std::max(std::abs(x - cx), std::abs(y - cy)); };
     // Lo que ya está en cola y no se ha empezado se vuelve a decidir
@@ -1051,7 +1053,7 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
             queue_.push_back(j);
             wanted_.insert(j.key());
         }
-    for (const LodBlockId& b : lod) {
+    for (const LodBlockId& b : lod_) {
         Job j{b.kind, b.level, b.x, b.y};
         lodWanted.insert(j.key());
         if (wanted_.count(j.key())) continue;
@@ -1061,7 +1063,7 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     // Primero las celdas con objetos, de cerca a lejos; luego el anillo de terreno; luego el LOD
     auto rank = [this](const Job& j) {
         switch (j.kind) {
-            case ExteriorKind::Objects: return scenery_ && !near(j) ? 4 : 0;
+            case ExteriorKind::Objects: return (scenery_ || flying_) && !near(j) ? 4 : 0;
             case ExteriorKind::Terrain: return 1;
             case ExteriorKind::LodTerrain: return 2;
             default: return 3;

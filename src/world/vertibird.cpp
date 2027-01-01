@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <cstring>
 #include <string_view>
+
+#include "world/relief.h"
 
 namespace f3 {
 namespace {
@@ -532,6 +535,24 @@ constexpr float kCabinAt[3] = {0, -200, 220};
 
 }  // namespace
 
+// Si el triángulo que empieza en el índice t no tiene ningún agujero en su textura
+static bool solidThere(const NifShape& s, size_t t, const Image& im) {
+    if (s.uvs.size() / 2 < s.positions.size() / 3 || im.rgba.size() < size_t(im.width) * size_t(im.height) * 4 || !im.width) return false;
+    const float* uv[3];
+    for (size_t k = 0; k < 3; ++k) uv[k] = &s.uvs[size_t(s.indices[t + k]) * 2];
+    float span = 0;
+    for (int k = 0; k < 3; ++k) span = std::max(span, std::hypot((uv[k][0] - uv[(k + 1) % 3][0]) * float(im.width), (uv[k][1] - uv[(k + 1) % 3][1]) * float(im.height)));
+    const int n = std::clamp(int(span / 2), 2, 200);  // cada par de puntos de la textura
+    for (int a = 0; a <= n; ++a)
+        for (int b = 0; a + b <= n; ++b) {
+            const float u = float(a) / float(n), v = float(b) / float(n), w = 1 - u - v;
+            const float x = uv[0][0] * w + uv[1][0] * u + uv[2][0] * v, y = uv[0][1] * w + uv[1][1] * u + uv[2][1] * v;
+            const int i = std::min(im.width - 1, int((x - std::floor(x)) * float(im.width))), j = std::min(im.height - 1, int((y - std::floor(y)) * float(im.height)));
+            if (im.rgba[(size_t(j) * size_t(im.width) + size_t(i)) * 4 + 3] < s.alphaRef) return false;
+        }
+    return true;
+}
+
 bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* error) {
     const auto load = [&](const char* path, NifModel& m) {
         std::vector<uint8_t> bytes;
@@ -624,6 +645,30 @@ bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* erro
                 for (const NifShape& s : sc.models[size_t(sc.placements[size_t(out.part[part])].model)].shapes)
                     for (size_t i = 0; i < s.positions.size(); ++i)
                         out.room[0][i % 3] = std::min(out.room[0][i % 3], s.positions[i]), out.room[1][i % 3] = std::max(out.room[1][i % 3], s.positions[i]);
+        // Lo que tapa: casi toda la cabina va con recorte, aunque donde no es rejilla su textura es maciza. Lo de fuera no cuenta
+        CellScene solid;
+        solid.models.resize(sc.models.size()), solid.modelRig.assign(sc.models.size(), -1);
+        std::map<std::string, Image> images;
+        for (const int part : {V::kCabin, V::kSeats, V::kThings, V::kScreen}) {
+            if (out.part[part] < 0) continue;
+            const size_t mi = size_t(sc.placements[size_t(out.part[part])].model);
+            for (const NifShape& s : sc.models[mi].shapes) {
+                NifShape w;
+                w.positions = s.positions, w.doubleSided = s.doubleSided;
+                if (s.alphaBlend || s.materialAlpha < 1) continue;
+                if (s.alphaTest) {
+                    Image& im = images[s.diffuse];
+                    std::vector<uint8_t> bytes;
+                    if (!im.width && (!data.read(s.diffuse, bytes) || !decodeSceneTexture(s.diffuse, bytes, im, 1024))) continue;
+                    for (size_t t = 0; t + 2 < s.indices.size(); t += 3)
+                        if (solidThere(s, t, im)) w.indices.insert(w.indices.end(), s.indices.begin() + long(t), s.indices.begin() + long(t) + 3);
+                } else {
+                    w.indices = s.indices;
+                }
+                solid.models[mi].shapes.push_back(std::move(w));
+            }
+        }
+        out.walls.build(solid, 4);
     }
     return true;
 }

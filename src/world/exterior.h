@@ -217,6 +217,11 @@ public:
     // Centra la carga en la celda (cx, cy). Devuelve lo que ya se entregó y ahora sobra (con un margen de
     // una celda para no cargar y descargar al andar por el borde).
     std::vector<Unload> center(int cx, int cy);
+    // Volando en el vertibird: se ve mucho más lejos, y por las ventanas lo primero es el horizonte. Los bloques lejanos pesan
+    // poco (unos 2 ms; una celda entera, 80, en el PC): van antes que las celdas enteras, menos las de al lado, y llegan al borde
+    // del mapa. Vale desde la siguiente center
+    void fly(bool on) { flying_ = on; }
+    static constexpr int kFlyLodCells = 128, kFlyLodObjectCells = 20;
     // Detrás de una pantalla de carga: las celdas de al lado, el suelo de las demás y el horizonte van antes que lo que queda
     // cerca. Andando no: el horizonte viejo sigue puesto hasta que llega el nuevo. Se apaga solo al llegar el horizonte
     void sceneryFirst();
@@ -245,6 +250,9 @@ private:
     };
     void run();
 
+    bool flying_ = false;
+    std::vector<LodBlockId> lod_;  // los elegidos desde lodAt_
+    int lodAt_[3] = {1 << 30, 0, 0};
     std::shared_ptr<const EsmFile> esm_;
     std::shared_ptr<const GameData> data_;
     std::shared_ptr<const Worldspace> ws_;
