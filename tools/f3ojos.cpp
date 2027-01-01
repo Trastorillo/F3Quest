@@ -215,7 +215,7 @@ void scale() {
         // Las gafas le dan a la gráfica el reloj más bajo con el que tarda unos 20 ms (medido volando: 19,2 ms a 593 MHz, 17,6 a 529).
         // work: lo que costaría la imagen entera a 640
         struct Flight { float last; int moves; double over, mean; };
-        auto fly = [&](const std::function<float(double)>& work, bool clocked, double seconds) {
+        auto fly = [&](const std::function<float(double)>& work, bool clocked, double seconds, double door = -1) {
             static constexpr float kClocks[] = {285, 317, 350, 421, 456, 492, 545, 599, 640};
             R w;
             w.setLeast(R::kMinWhole, R::kWholeSteps);
@@ -225,6 +225,7 @@ void scale() {
             float clock = 640, seen = 20, mhz = 640;
             for (int i = 0; i < int(seconds * 36); ++i) {
                 const double t = 10 + i / 36.0;
+                if (door >= 0 && t - 10 >= door) w.arrive(), door = -1;
                 const float cost = work(t - 10) * (0.25f + 0.75f * w.value() * w.value());
                 float want = 640;
                 for (float c : kClocks) if (cost * 640 / c <= 20.5f) { want = c; break; }
@@ -251,6 +252,25 @@ void scale() {
         }
         std::printf("  en 120 s con cualquier carga, %d cambios como mucho, %.1f s más pasada de tiempo y %.3f menos de resolución\n", restless, behind, worse);
         check(restless <= 8 && behind < 1.5 && worse < 0.01, "y no se pasa el rato subiendo y bajando, ni va peor");
+        // La ciudad, que va y viene alrededor de lo que cabe, y luego un interior al que le sobra casi todo: lo medido el 1 de enero,
+        // 12 a 17 ms al 80 % con el reloj a 500. Allí tiene que subir en unos segundos, aunque en la ciudad tocase esperar
+        const auto town = [](double t) { return 25.5f + 5.5f * (std::fmod(t, 24.0) < 8 ? -1.0f : 1.0f) + 0.6f * float(std::sin(t * 2)); };
+        const auto room = [](double t) { return 15.0f + 2.5f * float(std::sin(t * 0.7)); };
+        double wait = 0;
+        for (int cut = 90; cut < 130; cut += 3) {
+            double entire = 0;
+            for (int s = 5; s <= 90 && !entire; s += 5)
+                if (fly([&](double t) { return t < cut ? town(t) : room(t); }, true, cut + s, cut).last > 0.999f) entire = s;
+            wait = std::max(wait, entire ? entire : 99);
+        }
+        std::printf("  de la ciudad a un interior, entera en %.0f s como mucho\n", wait);
+        check(wait <= 15, "donde sobra de verdad, sube enseguida");
+        // Mirar al suelo y a la ciudad cada pocos segundos: que no cambie de tamaño a cada vistazo
+        int looks = 0;
+        for (double every = 4; every <= 20; every += 2)
+            looks = std::max(looks, fly([&](double t) { return std::fmod(t, every) < every / 2 ? 13.0f : 32.0f; }, true, 120).moves);
+        std::printf("  mirando al suelo y a la ciudad sin parar 120 s, %d cambios como mucho\n", looks);
+        check(looks <= 10, "y al mirar de un lado a otro no baila");
     }
     {
         // El calor, en unas gafas de mentira: tienden a un calor que sale de lo que se pinta y del sitio, en unos minutos

@@ -420,6 +420,7 @@ struct App {
     f3::HeatGuard heat;
     int heatRead = 0;
     f3::RenderScale renderScale;
+    std::pair<const void*, uint32_t> scalePlace{};  // el sitio para el que va: la celda, o el mundo de fuera
     f3::FarTest farTest;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
     float scaleSum = 0, scaleMin = 1;
@@ -5881,6 +5882,8 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
         said = budget;
         LOGI("resolución: la gráfica tiene %.1f ms por fotograma (periodo que dan las gafas: %.1f)", budget, period);
     }
+    const std::pair<const void*, uint32_t> place = app.exterior.active() ? std::pair<const void*, uint32_t>{nullptr, app.exterior.worldId()} : std::pair<const void*, uint32_t>{app.loaded.get(), 0};
+    if (world && std::exchange(app.scalePlace, place) != place) R.arrive();
     if (!half) R.setLeast(f3::RenderScale::kMin);
     else if (app.smaller.empty()) R.setLeast(f3::RenderScale::kMinWarp);
     else R.setLeast(f3::RenderScale::kMinWhole, f3::RenderScale::kWholeSteps);

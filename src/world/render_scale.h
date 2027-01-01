@@ -63,6 +63,10 @@ public:
     static constexpr double kSettle = 1.25; // tras un cambio, lo que tarda la medida en ser la de ahora
     static constexpr double kCalm = 2.0;    // lo que tiene que sobrar seguido para subir
     static constexpr double kRegret = 20, kCalmMost = 60;  // si al subir hay que volver a bajar en ese rato, la próxima se espera más
+    // Esa espera es para lo que va y viene alrededor de lo que cabe. Si aun pintando más quedaría por debajo de kPlenty, sobra de
+    // verdad: se sube tras kPlentyCalm, y cada vez que haya que volver a bajar en ese rato, tras el doble
+    static constexpr float kPlenty = 0.6f;
+    static constexpr double kPlentyCalm = 4, kPlentyMost = 32;
     // Hasta dónde le llega el reloj a la gráfica en las Quest 3, en MHz, con el nivel alto y con el moderado (display_rate.h)
     static constexpr float kClockHigh = 640, kClockLow = 545;
 
@@ -81,7 +85,10 @@ public:
     }
     // La última medida: qué parte de su tiempo gasta la gráfica. 0 si no se sabe
     float load() const { return load_; }
-    void reset() { load_ = 0, step_ = std::min(kTop, most_), tight_ = 0, calmSince_ = -1, next_ = 0, eased_ = 0, rose_ = -1e9, calm_ = kCalm; }
+    void reset() { load_ = 0, step_ = std::min(kTop, most_), tight_ = 0, calmSince_ = -1, next_ = 0, eased_ = 0, arrive(); }
+    // En otro sitio, lo que costaba el anterior no dice nada. Sin esto, la espera de una ciudad se arrastraba más de un minuto a un
+    // interior casi vacío
+    void arrive() { rose_ = -1e9, calm_ = kCalm, plenty_ = kPlentyCalm; }
 
     // gpuMs: lo que ha tardado la gráfica; periodMs: lo que tiene. true: ha cambiado
     // mhz y most: a qué reloj va y hasta cuál puede subir (0, no se sabe). Las gafas se lo bajan cuando le sobra tiempo, así que
@@ -103,14 +110,15 @@ public:
             if (++tight_ < 2) return false;  // un pico suelto no cuenta
             const int want = int(std::floor(value() * std::sqrt(kAim / load) / kStep + 1e-3f));
             const int fits = kTop - (kTop - want + stride_ - 1) / stride_ * stride_;  // el tamaño que hay, por debajo
-            calm_ = now - rose_ < kRegret ? std::min(calm_ * 4, kCalmMost) : kCalm;
+            const bool regret = now - rose_ < kRegret;
+            calm_ = regret ? std::min(calm_ * 4, kCalmMost) : kCalm, plenty_ = regret ? std::min(plenty_ * 2, kPlentyMost) : kPlentyCalm;
             step_ = std::clamp(std::clamp(fits, step_ - std::max(kMost, 2 * stride_), step_ - stride_), least_, kTop);
         } else {
             tight_ = 0;
             const float up = float(step_ + stride_) / float(step_);
             if (step_ + stride_ > most_ || easy * up * up > kRoom) calmSince_ = -1;
             else if (calmSince_ < 0) calmSince_ = now;
-            else if (now - calmSince_ >= calm_) step_ += stride_, rose_ = now;
+            else if (now - calmSince_ >= (easy * up * up < kPlenty ? std::min(calm_, plenty_) : calm_)) step_ += stride_, rose_ = now;
         }
         if (step_ == was) return false;
         tight_ = 0, calmSince_ = -1, eased_ = 0;
@@ -130,7 +138,7 @@ public:
 private:
     static constexpr int kTop = 20, kBottom = 14, kMost = 3;  // en pasos: 1, kMin y lo que baja de una vez
     int most_ = kTop, step_ = kTop, tight_ = 0, least_ = kBottom, stride_ = 1;
-    double next_ = 0, calmSince_ = -1, rose_ = -1e9, calm_ = kCalm;
+    double next_ = 0, calmSince_ = -1, rose_ = -1e9, calm_ = kCalm, plenty_ = kPlentyCalm;
     float load_ = 0, eased_ = 0;
 };
 
