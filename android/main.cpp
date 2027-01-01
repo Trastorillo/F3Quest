@@ -2612,7 +2612,7 @@ void initMarks(App& app) {
     dev.toggleJetpack = [&app] { app.jetpack = !app.jetpack; };
     dev.outside = [&app] { return app.exterior.active(); };
     dev.farTest = [&app] { return app.farTest.label(); };
-    dev.startFarTest = [&app] { app.farTest.start(); };
+    dev.startFarTest = [&app] { app.farTest.start(), LOGI("prueba de lo lejano: empieza"); };
     dev.skipHours = [&app] { app.exterior.skipHours(3); };
     dev.skipped = [&app] { return int(std::lround(app.exterior.skipped())) % 24; };
 }
@@ -5769,7 +5769,7 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
     } else if (app.farTest.on()) {  // ni la resolución ni el nivel de la gráfica cambian mientras se mide
         XrPerformanceMetricsCounterMETA v{XR_TYPE_PERFORMANCE_METRICS_COUNTER_META};
         if (half && world && XR_SUCCEEDED(M.query(app.session, M.counters[size_t(M.gpu)].path, &v)) &&
-            (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META)) app.farTest.sample(v.floatValue);
+            (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META)) app.farTest.sample(v.floatValue, gpuMhz());
     } else if (world && R.due(now)) {  // cargando o en el título no dice nada de cómo va el juego
         XrPerformanceMetricsCounterMETA v{XR_TYPE_PERFORMANCE_METRICS_COUNTER_META};
         float ms = 0;
@@ -6415,10 +6415,16 @@ void renderFrame(App& app) {
         const bool scoped = world && app.systemsUp && renderScope(app, eyes, ext && app.exterior.ready(app.player), lens, lensRight, lensUp);
         if (app.farTest.on()) {
             app.farTest.advance(warp.on() && world ? double(app.frameDt) : 0.0);
-            if (app.farTest.done())
-                LOGI("prueba de lo lejano: %.2f ms en los dos ojos, %.2f plano, %.2f en uno; un ojo cuesta %.2f ms (%d, %d y %d medidas, resolución al %.0f %%)",
-                     app.farTest.mean(f3::FarTest::kBoth), app.farTest.mean(f3::FarTest::kFlat), app.farTest.mean(f3::FarTest::kLeft), app.farTest.saves(),
-                     app.farTest.samples(f3::FarTest::kBoth), app.farTest.samples(f3::FarTest::kFlat), app.farTest.samples(f3::FarTest::kLeft), 100 * double(app.renderScale.value()));
+            if (!app.farTest.on()) {
+                static const char* const kNames[] = {"los dos ojos", "plano", "un ojo"};
+                for (int i = 0; i < f3::FarTest::kLooks; ++i) {
+                    const auto l = f3::FarTest::Look(i);
+                    LOGI("prueba de lo lejano, %s: %.2f ms a %.0f MHz; serían %.2f a %.0f (%d medidas)", kNames[i], app.farTest.raw(l), app.farTest.clock(l),
+                         app.farTest.mean(l), f3::FarTest::kMhz, app.farTest.samples(l));
+                }
+                LOGI("prueba de lo lejano: %s, un ojo cuesta %.2f ms; resolución al %.0f %%", app.farTest.done() ? "acabada" : "sin medidas", app.farTest.saves(),
+                     100 * double(app.renderScale.value()));
+            }
         }
         app.exterior.holdStill(app.farTest.on());
         const f3::FarTest::Look look = warp.on() ? app.farTest.look() : f3::FarTest::kBoth;  // con un menú delante, como siempre

@@ -1180,11 +1180,12 @@ int priorities() {
     // La prueba de lo lejano: 2 ms de menos con un solo ojo, aunque entretanto la escena se vaya cargando
     FarTest ft;
     ft.start();
-    double lag = 20;
+    double lag = 20, clock = 640;
     for (int i = 0; i < 36 * 60 && ft.on(); ++i) {
         const double now = 18 + i * 0.002 - (ft.look() == FarTest::kLeft ? 2 : 0);
         lag += (now - lag) * 0.15;  // el contador va con retraso
-        if (i % 9 == 0) ft.sample(float(lag));
+        clock += ((ft.look() == FarTest::kLeft ? 560 : 640) - clock) * 0.15;  // y el reloj baja cuando hay menos que hacer
+        if (i % 9 == 0) ft.sample(float(lag * 640 / clock), float(clock));
         ft.advance(1 / 36.0);
     }
     const bool measured = ft.done() && std::fabs(ft.saves() - 2) < 0.1 && ft.label() == "2.0 MS";
