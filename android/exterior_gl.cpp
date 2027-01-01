@@ -952,10 +952,7 @@ void ExteriorView::stop() {
             glDeleteBuffers(1, &s.ibo);
         }
     models_.clear();
-    {
-        std::lock_guard<std::mutex> lk(claimMu_);
-        claimed_.clear();
-    }
+    shared_.clear();
     if (world_) {
         lastWorld_ = world_;
         lastEsm_ = esm_;
@@ -975,31 +972,28 @@ std::vector<std::string> ExteriorView::texturePaths(const f3::ExteriorCell& c) {
     return out;
 }
 
+bool ExteriorView::readTexture(const f3::ExteriorCell& c, const std::string& path, f3::Image& out) {
+    std::vector<uint8_t> buf;
+    if (!data_->read(path, buf)) return false;
+    bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), path) != c.terrain.textures.end();
+    // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
+    // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
+    int maxSize = terrain ? kTerrainTexSize : objectTexSize_;
+    if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
+    else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
+    // El relieve, a la mitad que los colores: se nota mucho menos y son muchos
+    if (f3::isReliefPath(path)) f3::decodeSceneTexture(path, buf, out, std::min(maxSize, 512));
+    // Con S3TC en la GPU (las Quest 3 lo tienen) los DXT se suben tal cual: 4 a 8 veces menos memoria que
+    // RGBA y sin descomprimir en la CPU. Si no, se descomprimen.
+    else if (!s3tc_ || !f3::ddsBlocks(buf.data(), buf.size(), out, maxSize)) f3::decodeDds(buf.data(), buf.size(), out, maxSize);
+    return out.width > 0;
+}
+
 void ExteriorView::prepare(f3::ExteriorCell& c) {
     std::vector<std::string> paths = texturePaths(c);
     c.images.assign(paths.size(), f3::Image());
-    std::vector<uint8_t> buf;
-    for (size_t i = 0; i < paths.size(); ++i) {
-        {
-            std::lock_guard<std::mutex> lk(claimMu_);
-            if (!claimed_.insert(paths[i]).second) continue;  // ya la tiene otra celda
-        }
-        bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), paths[i]) != c.terrain.textures.end();
-        // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
-        // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
-        int maxSize = terrain ? kTerrainTexSize : objectTexSize_;
-        if (c.kind == f3::ExteriorKind::LodTerrain) maxSize = c.lodLevel <= 4 ? 512 : 256;
-        else if (c.kind == f3::ExteriorKind::LodObjects) maxSize = 1024;
-        if (f3::isReliefPath(paths[i])) {
-            // El relieve, a la mitad que los colores: se nota mucho menos y son muchos
-            if (data_->read(paths[i], buf)) f3::decodeSceneTexture(paths[i], buf, c.images[i], std::min(maxSize, 512));
-        } else if (data_->read(paths[i], buf)) {
-            // Con S3TC en la GPU (las Quest 3 lo tienen) los DXT se suben tal cual: 4 a 8 veces menos memoria que
-            // RGBA y sin descomprimir en la CPU. Si no, se descomprimen.
-            if (!s3tc_ || !f3::ddsBlocks(buf.data(), buf.size(), c.images[i], maxSize))
-                f3::decodeDds(buf.data(), buf.size(), c.images[i], maxSize);
-        }
-    }
+    for (size_t i = 0; i < paths.size(); ++i)
+        if (shared_.claim(paths[i])) readTexture(c, paths[i], c.images[i]);  // si no, ya la tiene otra celda
     if (fxgl::relief) f3::buildCover(c);
 }
 
@@ -1210,29 +1204,30 @@ void ExteriorView::updateHoles() {
         }
 }
 
-GLuint ExteriorView::acquireTex(const std::string& path, const f3::Image* img) {
+GLuint ExteriorView::acquireTex(const f3::ExteriorCell& c, const std::string& path, const f3::Image* img) {
+    shared_.take(path);
     auto it = textures_.find(path);
-    if (it != textures_.end()) {
-        ++it->second.refs;
-        return it->second.id;
+    if (it != textures_.end()) return it->second.id;
+    // La celda que la traía no ha llegado a ponerse: se lee aquí, que en blanco se quedaría para siempre
+    f3::Image late;
+    if ((!img || img->width <= 0) && readTexture(c, path, late)) {
+        img = &late;
+        XLOGI("textura leída a última hora: %s", path.c_str());
     }
     Tex t;
-    t.refs = 1;
     if (img) t.id = fxgl::uploadTexture(*img, &t.bytes);
     texBytes_ += t.bytes;
     textures_[path] = t;
     return t.id;
 }
 
-void ExteriorView::releaseTex(const std::string& path) {
+void ExteriorView::releaseTex(const std::string& path, bool put) {
+    if (!shared_.leave(path, put)) return;
     auto it = textures_.find(path);
     if (it == textures_.end()) return;
-    if (--it->second.refs > 0) return;
     if (it->second.id) glDeleteTextures(1, &it->second.id);
     texBytes_ -= it->second.bytes;
     textures_.erase(it);
-    std::lock_guard<std::mutex> lk(claimMu_);
-    claimed_.erase(path);
 }
 
 float ExteriorView::since(double at) { return at > 0 ? float(nowMs() - at) / 1000 : 1e6f; }
@@ -1260,7 +1255,7 @@ bool ExteriorView::uploadCell(Cell& c) {
         const f3::Image* img = c.texUp < d.images.size() ? &d.images[c.texUp] : nullptr;
         bool heavy = img && img->width > 0;
         if (heavy && !uploadTimeLeft()) return false;
-        acquireTex(c.texPaths[c.texUp], img);
+        acquireTex(d, c.texPaths[c.texUp], img);
         if (heavy) uploadedAny_ = true;
         ++c.texUp;
     }
@@ -1838,7 +1833,8 @@ void ExteriorView::freeCell(Cell& c) {
         }
         m = nullptr;
     }
-    for (size_t i = 0; i < c.texUp && i < c.texPaths.size(); ++i) releaseTex(c.texPaths[i]);
+    if (c.texPaths.empty() && c.data) c.texPaths = texturePaths(*c.data);  // sin empezar a subir: también las esperaba
+    for (size_t i = 0; i < c.texPaths.size(); ++i) releaseTex(c.texPaths[i], i < c.texUp);
     c.texUp = 0;
     c.texPaths.clear();
 }

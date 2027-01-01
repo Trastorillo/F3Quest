@@ -1294,13 +1294,48 @@ int landing(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     auto esmP = std::shared_ptr<const EsmFile>(&esm, [](const EsmFile*) {});
     auto gdP = std::shared_ptr<const GameData>(&gd, [](const GameData*) {});
     auto wsP = std::shared_ptr<const Worldspace>(&ws, [](const Worldspace*) {});
-    ExteriorStreamer st(esmP, gdP, wsP, 2, 4, [](ExteriorCell&) {}, 40, 12);
+    // Las texturas: quién las lee y si alguna celda se pone sin ellas. Como ExteriorView::prepare, uploadCell y freeCell
+    SharedTextures shared;
+    std::set<std::string> claimed;  // lo de antes
+    std::mutex claimMu;
+    std::map<std::string, int> onGpu;  // las puestas; de antes, con cuántas celdas la usan
+    std::set<std::string> blank;
+    int late = 0, asked = 0;
+    auto prepared = [&](ExteriorCell& c) {
+        c.images.resize(c.scene.textures.size());
+        for (size_t i = 0; i < c.scene.textures.size(); ++i) {
+            bool mine;
+            if (old) { std::lock_guard<std::mutex> lk(claimMu); mine = claimed.insert(c.scene.textures[i]).second; }
+            else mine = shared.claim(c.scene.textures[i]);
+            c.images[i].width = mine;
+        }
+    };
+    ExteriorStreamer st(esmP, gdP, wsP, 2, 4, prepared, 40, 12);
     unsigned dice = unsigned(std::atoi(argv[6])) * 7919 + 1;
     auto rnd = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
-    struct Got { ExteriorKind kind; int x, y, left; };
+    struct Got { ExteriorKind kind; int x, y, left; std::vector<std::string> tex; std::vector<char> has; };
     std::unordered_map<uint64_t, Got> cells;
     std::deque<uint64_t> uploads;
-    LateUnloads late;
+    LateUnloads waiting;
+    auto putUp = [&](Got& g) {
+        for (size_t i = 0; i < g.tex.size(); ++i) {
+            ++asked;
+            if (!old) shared.take(g.tex[i]);
+            const auto [it, fresh] = onGpu.insert({g.tex[i], 0});
+            ++it->second;
+            if (!fresh || g.has[i]) continue;
+            if (old) blank.insert(g.tex[i]); else ++late;  // en las gafas se lee en ese momento
+        }
+    };
+    auto takeDown = [&](Got& g) {
+        for (const std::string& t : g.tex) {
+            if (old ? !g.left && !--onGpu[t] : shared.leave(t, !g.left)) {
+                onGpu.erase(t);
+                std::lock_guard<std::mutex> lk(claimMu);
+                claimed.erase(t);
+            }
+        }
+    };
     float pos[3] = {float(std::atof(argv[4])), float(std::atof(argv[5])), 0}, yaw = rnd() * 6.28f, turning = 0;
     int cx = 1 << 30, cy = 0, sector = -2, lost = 0, holes = 0, landings = 0, still = 0;
     bool arrived = true, flying = true;
@@ -1327,22 +1362,32 @@ int landing(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
         for (auto& c : st.takeReady()) {
             arrived = true;
             const uint64_t k = ExteriorStreamer::jobKey(*c);
-            if (!old) late.arrived(k);
-            cells[k] = {c->kind, c->x, c->y, c->kind == ExteriorKind::Objects ? 12 : 1};
+            if (!old) waiting.arrived(k);
+            Got& g = cells[k];
+            if (g.left || !g.tex.empty()) takeDown(g);
+            g = {c->kind, c->x, c->y, c->kind == ExteriorKind::Objects ? 12 : 1, c->scene.textures, {}};
+            for (const Image& im : c->images) g.has.push_back(im.width > 0);
             uploads.push_back(k);
         }
-        for (const auto& u : gone) late.add(ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
-        late.run([&](uint64_t k) {
+        for (const auto& u : gone) waiting.add(ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
+        waiting.run([&](uint64_t k) {
             auto it = cells.find(k);
             if (it == cells.end()) return false;
             if (it->second.left) return true;
             if (it->second.kind != ExteriorKind::Terrain) return false;
             auto full = cells.find(ExteriorStreamer::jobKey(ExteriorKind::Objects, 0, it->second.x, it->second.y));
             return full != cells.end() && full->second.left > 0;
-        }, [&](uint64_t k) { cells.erase(k); });
+        }, [&](uint64_t k) {
+            auto it = cells.find(k);
+            if (it != cells.end()) takeDown(it->second), cells.erase(it);
+        });
         for (int n = 0; n < 3 && !uploads.empty();) {
             auto it = cells.find(uploads.front());
-            if (it == cells.end() || !it->second.left || !--it->second.left) uploads.pop_front();
+            const bool putting = it != cells.end() && it->second.left;
+            if (!putting || !--it->second.left) {
+                if (putting) putUp(it->second);
+                uploads.pop_front();
+            }
             ++n;
         }
         if (!flying) {
@@ -1364,7 +1409,10 @@ int landing(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(7));  // el PC carga cuatro veces más deprisa que las gafas
     }
     std::printf("%d aterrizajes, %d celdas sin suelo%s\n%s\n", landings, holes, landings < 3 ? "; no para de cargar" : "", holes || landings < 3 ? "MAL" : "todo bien");
-    return holes || landings < 3;
+    std::printf("texturas: %d pedidas, %zu en blanco, %d leídas a última hora\n", asked, blank.size(), late);
+    for (const std::string& b : blank) if (b.find("tower") != std::string::npos) std::printf("  en blanco: %s\n", b.c_str());
+    if (!blank.empty()) std::puts("MAL");
+    return holes || landings < 3 || !blank.empty();
 }
 
 int vertibirdCommand(int argc, char** argv) {

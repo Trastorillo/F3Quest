@@ -242,7 +242,6 @@ private:
     };
     struct Tex {
         GLuint id = 0;
-        int refs = 0;
         size_t bytes = 0;  // en la GPU (aprox.)
     };
     size_t texBytes_ = 0;
@@ -341,8 +340,9 @@ private:
     Waves waves(const f3::WaterLook& look);
     std::unordered_map<const f3::WaterLook*, Waves> waves_;
     void drawWater(const float vp[16], const float eye[3], const EyesFrustum& fr);
-    GLuint acquireTex(const std::string& path, const f3::Image* img);
-    void releaseTex(const std::string& path);
+    GLuint acquireTex(const f3::ExteriorCell& c, const std::string& path, const f3::Image* img);
+    void releaseTex(const std::string& path, bool put);
+    bool readTexture(const f3::ExteriorCell& c, const std::string& path, f3::Image& out);
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
     bool objectGround(float x, float y, float zTop, float zBottom, float& z) const;  // objetos de esta celda y vecinas
@@ -408,8 +408,7 @@ private:
     f3::LateUnloads deferredUnload_;        // terreno lejano que espera a que su celda entera esté subida
     std::unordered_map<std::string, Tex> textures_;
     std::unordered_map<std::string, Model> models_;
-    std::mutex claimMu_;
-    std::set<std::string> claimed_;  // texturas ya decodificadas o en la GPU (las decide el hilo de carga)
+    f3::SharedTextures shared_;  // quién lee cada textura y quién la está usando
 
     f3::CellScene light_;  // luz y niebla del exterior
     GLuint terrainProg_ = 0, objectProg_ = 0, solidProg_ = 0;

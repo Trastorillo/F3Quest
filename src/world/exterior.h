@@ -6,6 +6,7 @@
 // por vértice.
 #pragma once
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -277,6 +278,41 @@ public:
 
 private:
     std::vector<uint64_t> keys_;
+};
+
+// Las texturas que comparten las celdas: solo las lee la primera que las pide. Una celda ya leída que aún no está puesta también
+// cuenta: si la que la trajo se iba antes, se quedaba sin ella (una torre entera en blanco). Se usa desde dos hilos
+class SharedTextures {
+public:
+    // Al leer una celda. true: nadie la tiene, hay que leerla
+    bool claim(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu_);
+        ++all_[path].waiting;
+        return std::exchange(all_[path].read, true) == false;
+    }
+    // Al ponerla
+    void take(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu_);
+        Use& u = all_[path];
+        u.waiting = std::max(0, u.waiting - 1), ++u.held, u.read = true;
+    }
+    // Al quitarla (put: ya la había tomado). true: no la quiere nadie más
+    bool leave(const std::string& path, bool put) {
+        std::lock_guard<std::mutex> lk(mu_);
+        const auto it = all_.find(path);
+        if (it == all_.end()) return false;
+        int& n = put ? it->second.held : it->second.waiting;
+        n = std::max(0, n - 1);
+        if (it->second.held || it->second.waiting) return false;
+        all_.erase(it);
+        return true;
+    }
+    void clear() { std::lock_guard<std::mutex> lk(mu_); all_.clear(); }
+
+private:
+    struct Use { int waiting = 0, held = 0; bool read = false; };
+    std::mutex mu_;
+    std::unordered_map<std::string, Use> all_;
 };
 
 class ExteriorStreamer {
