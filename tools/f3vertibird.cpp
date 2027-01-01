@@ -476,7 +476,189 @@ int flight() {
     return bad ? 1 : 0;
 }
 
+// El borde del mapa: a pie no se pasa, y volando se vuelve
+int border(const EsmFile& esm) {
+    char line[260];
+    std::printf("El juego dice: %s\n", borderMessage(esm).c_str());
+    const Record* look = esm.byEditorId("DLC4Pointlookout");
+    for (const uint32_t world : {0x3Cu, look ? look->formId : 0u, 0x0A74u, 0x18DE6u}) {
+        Worldspace ws;
+        if (!world || !ws.open(esm, world, nullptr)) continue;
+        const MapBorder &foot = ws.border(), &air = ws.airBorder();
+        const std::vector<float>& p = air.points();
+        std::printf("%s: %s, %d puntos\n", ws.editorId().c_str(), foot.any() ? "con borde del juego" : "sin borde a pie", int(p.size() / 2));
+        check(air.any() && (world == 0x3C || (look && world == look->formId)) == foot.any(), "cada mundo con el suyo");
+        // A pie: desde cerca de cada lado, hacia fuera en todas las direcciones, a distintos fotogramas
+        int out = 0, held = 0, lost = 0, tries = 0, jumps = 0;
+        double ms = 0;
+        float least = 1e9f;
+        if (foot.any())
+            for (size_t i = 0, j = p.size() - 2; i < p.size(); j = i, i += 2)
+                for (int k = 0; k < 24; ++k) {
+                    float in[2], at[2] = {p[j] + (p[i] - p[j]) * (float(k % 6) + 0.5f) / 6, p[j + 1] + (p[i + 1] - p[j + 1]) * (float(k % 6) + 0.5f) / 6};
+                    foot.gap(at[0], at[1], in);
+                    at[0] += in[0] * 60, at[1] += in[1] * 60;
+                    if (!foot.inside(at[0], at[1])) continue;
+                    ++tries;
+                    const float a = std::atan2(-in[1], -in[0]) + (float(k / 6) - 1.5f) * 0.8f, step = k & 1 ? 6.0f : 40.0f;
+                    const float start[2] = {at[0], at[1]};
+                    bool stopped = false;
+                    const auto t0 = std::chrono::steady_clock::now();
+                    for (int n = 0; n < 200; ++n) {
+                        float to[2] = {at[0] + std::cos(a) * step, at[1] + std::sin(a) * step};
+                        stopped |= foot.hold(at, to);
+                        out += !foot.inside(to[0], to[1]);
+                        jumps += std::hypot(to[0] - at[0], to[1] - at[1]) > step + 4;
+                        at[0] = to[0], at[1] = to[1];
+                    }
+                    ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    held += stopped;
+                    if (k / 6 == 0 || k / 6 == 3) least = std::min(least, std::hypot(at[0] - start[0], at[1] - start[1]));
+                    // Y quien ya estaba lejos, fuera, puede volver pero no alejarse
+                    float far[2] = {start[0] - in[0] * 3000, start[1] - in[1] * 3000};
+                    if (foot.inside(far[0], far[1])) continue;
+                    float away[2] = {far[0] - in[0] * 50, far[1] - in[1] * 50};
+                    foot.hold(far, away);
+                    lost += std::hypot(away[0] - far[0], away[1] - far[1]) > 1;
+                    for (int n = 0; n < 80; ++n) { float to[2] = {far[0] + in[0] * 50, far[1] + in[1] * 50}; foot.hold(far, to); far[0] = to[0], far[1] = to[1]; }
+                    lost += !foot.inside(far[0], far[1]);
+                }
+        if (foot.any()) {
+            std::snprintf(line, sizeof line, "a pie: %d salidas, %d paradas, %d pasos fuera, %d saltos, %d perdidos; de refilón se sigue al menos %.0f; %.4f ms por paso", tries, held, out, jumps, lost, least, ms / std::max(1, tries) / 200);
+            check(tries > 100 && held >= tries * 98 / 100 && !out && !jumps && !lost, line);
+        }
+        // Volando a toda marcha hacia cada lado, con el piloto empeñado en seguir
+        VertibirdWorld w = Fake().world();
+        w.ready = [](float, float) { return true; };
+        w.ground = [](float, float, float top, float bottom, float& z) { return z = 0, top >= 0 && bottom <= 0; };
+        w.ray = [](const float*, const float*, float) { return -1.0f; };
+        w.water = nullptr;
+        w.gap = [&](float x, float y, float* in) { return air.gap(x, y, in); };
+        w.walked = [&](float x, float y) { return air.inside(x, y); };
+        int flights = 0, back = 0, flips = 0, grounded = 0;
+        float worst = 1e9f, longest = 0, spin = 0;
+        for (size_t i = 0, j = p.size() - 2; i < p.size(); j = i, i += 2)
+            for (int k = 0; k < 15; ++k) {
+                float in[2];
+                const float mid[2] = {p[j] + (p[i] - p[j]) * (float(k % 3) + 0.5f) / 3, p[j + 1] + (p[i + 1] - p[j + 1]) * (float(k % 3) + 0.5f) / 3};
+                air.gap(mid[0], mid[1], in);
+                Vertibird v;
+                v.here = v.aboard = v.flying = true, v.power = 1, v.pos[2] = 2500;
+                v.pos[0] = mid[0] + in[0] * 7000, v.pos[1] = mid[1] + in[1] * 7000;
+                if (!air.inside(v.pos[0], v.pos[1])) continue;
+                v.yaw = std::atan2(in[0], -in[1]) + (float(k / 3) - 2) * 0.55f;
+                bool was = false, home = false;
+                float since = 0, lastTurn = 0;
+                int changes = 0;
+                for (int n = 0; n < 72 * 60 || (was && since < 25); ++n) {
+                    v.update({1, 0, 0, 0}, 1 / 72.0f, w);
+                    worst = std::min(worst, air.gap(v.pos[0], v.pos[1]));
+                    spin = std::max(spin, std::fabs(v.turning));
+                    if (v.homing != 0) {
+                        since += 1 / 72.0f;
+                        if (v.turning * lastTurn < 0 && std::fabs(v.turning) > 0.05f) ++changes;
+                        if (std::fabs(v.turning) > 0.05f) lastTurn = v.turning;
+                        was = true;
+                    } else if (was) { home = true; break; }
+                }
+                if (!was) continue;  // ha ido a lo largo, sin llegar al borde
+                ++flights;
+                back += home, flips += changes > 1, longest = std::max(longest, since);
+                // Posarse fuera, nunca
+                Vertibird o;
+                o.here = o.aboard = o.flying = true, o.power = 1, o.pos[2] = 200, o.pos[0] = mid[0] - in[0] * 1500, o.pos[1] = mid[1] - in[1] * 1500;
+                if (air.inside(o.pos[0], o.pos[1])) continue;
+                for (int n = 0; n < 72 * 40 && o.flying; ++n) o.update({0, 0, 0, -1}, 1 / 72.0f, w);
+                grounded += !air.inside(o.pos[0], o.pos[1]);
+            }
+        std::snprintf(line, sizeof line, "volando: %d de %d vuelven, lo más lejos %.0f fuera, hasta %.1f s, giro %.2f rad/s, %d indecisos, %d fuera al final", back, flights, -worst, longest, spin, flips, grounded);
+        check(flights && back == flights && worst > -1200 && longest < 25 && !flips && !grounded, line);
+    }
+    std::printf("%d mal\n", bad);
+    return bad ? 1 : 0;
+}
+
 // Las celdas de alrededor de un sitio, como las llevan las gafas
+struct Around {
+    std::map<std::pair<int, int>, std::unique_ptr<ExteriorCell>> cells;
+    Around(const EsmFile& esm, const GameData& gd, const Worldspace& ws, float x0, float y0, int reach) {
+        LandTextures tex(esm, gd);
+        const int cx = cellCoord(x0), cy = cellCoord(y0);
+        for (int y = cy - reach; y <= cy + reach; ++y)
+            for (int x = cx - reach; x <= cx + reach; ++x) {
+                auto c = std::make_unique<ExteriorCell>();
+                if (!buildExteriorCell(esm, gd, ws, tex, x, y, true, *c)) continue;
+                c->collision.build(c->scene);
+                for (NifModel& m : c->scene.models) m = NifModel();  // solo hace falta la colisión
+                cells[{x, y}] = std::move(c);
+            }
+    }
+    VertibirdWorld world(const Worldspace& ws) const {
+        const auto around = [this](float x, float y, const auto& f) {
+            for (int oy = -1; oy <= 1; ++oy) for (int ox = -1; ox <= 1; ++ox)
+                if (auto it = cells.find({cellCoord(x) + ox, cellCoord(y) + oy}); it != cells.end()) f(*it->second);
+        };
+        VertibirdWorld w;
+        w.ready = [this](float x, float y) { return cells.count({cellCoord(x), cellCoord(y)}) != 0; };
+        w.ground = [this, around](float x, float y, float top, float bottom, float& z) {
+            bool any = false;
+            float h;
+            around(x, y, [&](ExteriorCell& c) { if (c.collision.groundHeight(x, y, top, any ? z : bottom, h)) z = h, any = true; });
+            if (auto it = cells.find({cellCoord(x), cellCoord(y)}); it != cells.end() && it->second->hasLand)
+                if (h = it->second->terrain.heightAt(x, y); h <= top && h >= (any ? z : bottom)) z = h, any = true;
+            return any;
+        };
+        w.water = [this, around](float x, float y, float top, float& z) {
+            bool any = false;
+            float h;
+            around(x, y, [&](ExteriorCell& c) { if (c.collision.waterAt(x, y, top, h) && (!any || h > z)) z = h, any = true; });
+            return any;
+        };
+        w.ray = [this, around](const float* o, const float* d, float far) {
+            float best = -1;
+            around(o[0], o[1], [&](ExteriorCell& c) { CollisionWorld::RayHit hit; if (c.collision.raycast(o, d, best < 0 ? far : best, hit)) best = hit.t; });
+            return best;
+        };
+        w.gap = [&ws](float x, float y, float* in) { return ws.airBorder().gap(x, y, in); };
+        w.walked = [&ws](float x, float y) { return ws.landing(x, y); };
+        return w;
+    }
+};
+
+// Dónde se puede dejar uno aparcado cerca de un sitio: f3info vertibird <Data> sitios <nombre:x:y:z:radio>...
+int places(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
+    Worldspace ws;
+    std::string err;
+    if (!ws.open(esm, 0x3C, &err)) return std::puts(err.c_str()), 1;
+    for (int i = 4; i < argc; ++i) {
+        char name[64] = {};
+        float at[3] = {}, reach = 0;
+        if (std::sscanf(argv[i], "%63[^:]:%f:%f:%f:%f", name, &at[0], &at[1], &at[2], &reach) < 4) continue;
+        const Around a(esm, gd, ws, at[0], at[1], 1);
+        const VertibirdWorld w = a.world(ws);
+        // Desde el marcador y desde ocho puntos alrededor, mirando hacia fuera; cuenta que se pueda bajar y despegar
+        struct Spot { float pos[3], yaw, far, rise; };
+        std::vector<Spot> spots;
+        for (int k = 0; k < 9; ++k) {
+            const float turn = float(k) * 0.7853982f, out = k ? (reach > 0 ? reach : 1400) : 0;
+            float from[3] = {at[0] + out * std::cos(turn), at[1] + out * std::sin(turn), at[2]}, h;
+            if (!w.ground(from[0], from[1], at[2] + 1200, at[2] - 1500, h)) continue;
+            from[2] = h;
+            Vertibird v;
+            float feet[3];
+            if (!v.call(from, turn, w) || !v.exitSpot(w, feet)) continue;
+            Vertibird up = v;
+            up.aboard = true, up.power = 1;
+            for (int n = 0; n < 72 * 8; ++n) up.update({0, 0, 0, 1}, 1 / 72.0f, w);
+            spots.push_back({{v.pos[0], v.pos[1], v.pos[2]}, v.yaw, std::hypot(v.pos[0] - at[0], v.pos[1] - at[1]), up.pos[2] - v.pos[2]});
+        }
+        std::sort(spots.begin(), spots.end(), [](const Spot& p, const Spot& q) { return p.far < q.far; });
+        std::printf("%s: %d\n", name, int(spots.size()));
+        for (size_t k = 0; k < spots.size() && k < 4; ++k) std::printf("   %.0f, %.0f, %.0f, %.3f  a %.0f m, sube %.0f\n", spots[k].pos[0], spots[k].pos[1], spots[k].pos[2], spots[k].yaw, spots[k].far / 70, spots[k].rise);
+    }
+    return 0;
+}
+
 int wasteland(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     char line[260];
     for (int i = 4; i < argc; ++i) {
@@ -488,43 +670,9 @@ int wasteland(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
         if (!out) { std::snprintf(line, sizeof line, "%s no da al exterior", argv[i]); check(false, line); continue; }
         Worldspace ws;
         if (!ws.open(esm, out->destWorld, &err)) return std::puts(err.c_str()), 1;
-        LandTextures tex(esm, gd);
-        constexpr int kR = 3;
-        const int cx = cellCoord(out->destPos[0]), cy = cellCoord(out->destPos[1]);
-        std::map<std::pair<int, int>, std::unique_ptr<ExteriorCell>> cells;
-        for (int y = cy - kR; y <= cy + kR; ++y)
-            for (int x = cx - kR; x <= cx + kR; ++x) {
-                auto c = std::make_unique<ExteriorCell>();
-                if (!buildExteriorCell(esm, gd, ws, tex, x, y, true, *c)) continue;
-                c->collision.build(c->scene);
-                for (NifModel& m : c->scene.models) m = NifModel();  // solo hace falta la colisión
-                cells[{x, y}] = std::move(c);
-            }
-        const auto around = [&](float x, float y, const auto& f) {
-            for (int oy = -1; oy <= 1; ++oy) for (int ox = -1; ox <= 1; ++ox)
-                if (auto it = cells.find({cellCoord(x) + ox, cellCoord(y) + oy}); it != cells.end()) f(*it->second);
-        };
-        VertibirdWorld w;
-        w.ready = [&](float x, float y) { return cells.count({cellCoord(x), cellCoord(y)}) != 0; };
-        w.ground = [&](float x, float y, float top, float bottom, float& z) {
-            bool any = false;
-            float h;
-            around(x, y, [&](ExteriorCell& c) { if (c.collision.groundHeight(x, y, top, any ? z : bottom, h)) z = h, any = true; });
-            if (auto it = cells.find({cellCoord(x), cellCoord(y)}); it != cells.end() && it->second->hasLand)
-                if (h = it->second->terrain.heightAt(x, y); h <= top && h >= (any ? z : bottom)) z = h, any = true;
-            return any;
-        };
-        w.water = [&](float x, float y, float top, float& z) {
-            bool any = false;
-            float h;
-            around(x, y, [&](ExteriorCell& c) { if (c.collision.waterAt(x, y, top, h) && (!any || h > z)) z = h, any = true; });
-            return any;
-        };
-        w.ray = [&](const float* o, const float* d, float far) {
-            float best = -1;
-            around(o[0], o[1], [&](ExteriorCell& c) { CollisionWorld::RayHit hit; if (c.collision.raycast(o, d, best < 0 ? far : best, hit)) best = hit.t; });
-            return best;
-        };
+        const Around near(esm, gd, ws, out->destPos[0], out->destPos[1], 3);
+        const auto& cells = near.cells;
+        const VertibirdWorld w = near.world(ws);
         Vertibird v;
         const auto t0 = std::chrono::steady_clock::now();
         const bool here = v.call(out->destPos, -out->destRot[2], w);
@@ -887,6 +1035,8 @@ int vertibirdCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "fichas") return records(esm, gd);
     if (what == "horizonte" && argc > 7) return horizon(esm, gd, argc, argv);
+    if (what == "borde") return border(esm);
+    if (what == "sitios" && argc > 4) return places(esm, gd, argc, argv);
     if (what == "yermo" && argc > 4) return wasteland(esm, gd, argc, argv);
     if (what == "metal" && argc > 10) return metal(gd, argc, argv);
     if (what == "puesto" && argc > 9) return placed(esm, gd, argc, argv);

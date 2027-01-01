@@ -26,6 +26,9 @@ struct VertibirdWorld {
     std::function<bool(float x, float y, float top, float& z)> water;
     std::function<float(const float from[3], const float dir[3], float far)> ray;  // distancia hasta un objeto, o < 0
     std::function<bool(float x, float y)> ready;  // ese sitio está cargado
+    // El borde del mapa (MapBorder::gap), y si ahí se puede andar y por tanto posarse. Pueden faltar
+    std::function<float(float x, float y, float inward[2])> gap;
+    std::function<bool(float x, float y)> walked;
 };
 
 struct VertibirdInput {
@@ -48,12 +51,13 @@ public:
     static constexpr float kTurn = 0.7f;        // rad/s
     static constexpr float kCeiling = 5500;     // sobre lo que hay debajo
     static constexpr float kReach = 520;        // desde el centro, a pie, para subir
-    enum class Note : uint8_t { kNone, kTookOff, kLanded, kNoRoom, kBlocked };
+    enum class Note : uint8_t { kNone, kTookOff, kLanded, kNoRoom, kBlocked, kBorder };
 
     bool here = false, flying = false, aboard = false;
     float pos[3] = {0, 0, 0};
     float yaw = 0;                 // como playerYaw: adelante = (-sin, cos)
     float vel[3] = {0, 0, 0}, turning = 0;
+    float homing = 0;              // en el borde del mapa: da la vuelta solo, hacia este lado (1: a la izquierda). 0: lo lleva el piloto
     float power = 0;               // hélices, de 0 a 1. Hasta kReadyPower no despega
     float spin = 0, tilt = 0;      // giro de las hélices, y motores hacia delante (rad)
     // Se inclina al volar: el morro baja con los motores (tilt), y se ladea hacia donde gira (bank, + a la izquierda). Alrededor de la
@@ -85,6 +89,7 @@ public:
 private:
     // Hasta dónde puede bajar en (x, y): lo que tiene debajo el casco, las alas y la cola. ceiling: y subir
     bool floorAt(float x, float y, float z, const VertibirdWorld& w, float& floor, float* ceiling = nullptr) const;
+    bool comeBack(VertibirdInput& in, const VertibirdWorld& w);
     void lean(float turn, float ahead, float across, float dt);
     bool landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const;
 };

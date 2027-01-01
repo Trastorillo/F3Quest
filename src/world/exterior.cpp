@@ -174,7 +174,18 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error, 
         auto it = cellKey.find(cl);
         if (it == cellKey.end()) continue;
         if (r.type == fourcc("LAND")) cells_[it->second].land = &r;
+        else if (r.type == fourcc("NAVM")) cells_[it->second].walked = true;
         else if (isRef(r.type)) cells_[it->second].refs.push_back(&r);
+    }
+    if (!depth) {
+        border_.load(esm, worldId);
+        int box[4] = {1 << 20, 1 << 20, -(1 << 20), -(1 << 20)};
+        for (const auto& [k, ci] : cells_)
+            if (ci.walked) {
+                const int x = int32_t(k >> 32), y = int32_t(k);
+                box[0] = std::min(box[0], x), box[1] = std::min(box[1], y), box[2] = std::max(box[2], x), box[3] = std::max(box[3], y);
+            }
+        if (box[2] >= box[0]) air_.box(float(box[0]) * kExteriorCellSize, float(box[1]) * kExteriorCellSize, float(box[2] + 1) * kExteriorCellSize, float(box[3] + 1) * kExteriorCellSize);
     }
     for (const Record& r : esm.own())  // lo que pone F3Quest (data/own_records.h)
         if (r.parentGroup >= 0 && inWorld[size_t(r.parentGroup)])
@@ -195,6 +206,11 @@ bool Worldspace::open(const EsmFile& esm, uint32_t worldId, std::string* error, 
         take(landWorld.parentLand_);
     }
     return true;
+}
+
+bool Worldspace::landing(float x, float y) const {
+    const CellInfo* c = cell(cellCoord(x), cellCoord(y));
+    return c && c->walked && airBorder().inside(x, y);
 }
 
 const Worldspace::CellInfo* Worldspace::cell(int x, int y) const {

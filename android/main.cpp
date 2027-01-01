@@ -700,6 +700,7 @@ struct App {
     float rightHandRot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     XrTime lastTime = 0;
     float animTime = 0;   // reloj de las animaciones (s)
+    float borderSaid = 0;  // hasta cuándo no se repite el aviso del borde del mapa
     // Efectos: los de la celda interior, los que se ven en este fotograma (también los de fuera) y su programa
     f3::SceneFx fx;
     f3::FxFrame fxFrame;
@@ -2924,6 +2925,15 @@ bool talkWithTap(App& app, bool trigger, bool edge) {
 }
 
 // ---------------------------------------------------------------- el Vertibird (world/vertibird.h)
+// En el borde del mapa: lo que dice el juego, sin repetirlo a cada paso
+void atBorder(App& app) {
+    if (app.animTime < app.borderSaid && app.animTime > app.borderSaid - 8) return;
+    app.borderSaid = app.animTime + 8;
+    haptic(app, 0.3f, 60);
+    app.game.notify(f3::borderMessage(*app.esm));
+    LOGI("borde del mapa: en (%.0f %.0f)", app.player[0], app.player[1]);
+}
+
 f3::VertibirdWorld vertibirdWorld(App& app) {
     f3::VertibirdWorld w;
     w.ground = [&app](float x, float y, float top, float bottom, float& z) { return app.exterior.groundHeight(x, y, top, bottom, z); };
@@ -2933,6 +2943,10 @@ f3::VertibirdWorld vertibirdWorld(App& app) {
         const float at[3] = {x, y, 0};
         return app.exterior.ready(at);
     };
+    if (const f3::Worldspace* ws = app.exterior.world()) {
+        w.gap = [ws](float x, float y, float* in) { return ws->airBorder().gap(x, y, in); };
+        w.walked = [ws](float x, float y) { return ws->landing(x, y); };
+    }
     return w;
 }
 
@@ -3062,6 +3076,7 @@ bool pilotVertibird(App& app, const XrActionStateVector2f& mv, const XrActionSta
     }
     v.ask = std::max(0.0f, v.ask - dt);
     if (note == Note::kNoRoom && v.ask <= 0) app.game.notify("You cannot land here."), v.ask = 5;
+    if (note == Note::kBorder) atBorder(app);
     // Bajar: con el botón de usar, posado y después de soltarlo
     const bool press = hands ? use : aHeld;
     if (c.flying) v.useFree = false;
@@ -3409,6 +3424,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Exterior: hasta que llega la celda del jugador, se espera quieto (sin caer)
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
         if (app.exterior.ready(body) && dt > 0 && !app.sittingDown) {
+            const float was[2] = {body[0], body[1]};
             float ground;
             if (app.exteriorSnap && app.exterior.groundHeight(body[0], body[1], 1e6f, -1e6f, ground)) {
                 app.player[2] = body[2] = ground;
@@ -3420,6 +3436,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
             app.extras.collide(body, app.velZ, app.onGround);
             app.vertibird.craft.collide(body);
+            if (const f3::Worldspace* ws = app.exterior.world(); ws && ws->border().hold(was, body)) atBorder(app);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
             app.player[2] = body[2];

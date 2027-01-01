@@ -87,6 +87,7 @@ bool Vertibird::floorAt(float x, float y, float z, const VertibirdWorld& w, floa
 bool Vertibird::landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const {
     Vertibird at = *this;
     at.pos[0] = x, at.pos[1] = y, at.pos[2] = z, at.tilt = at.bank = 0;
+    if (w.walked && !w.walked(x, y)) return false;
     float lo = 1e9f, hi = -1e9f;
     for (const Under& u : kWheels) {
         const float local[3] = {u.x, u.y, 0};
@@ -167,6 +168,7 @@ bool Vertibird::exitSpot(const VertibirdWorld& w, float out[3], bool right) cons
         const float local[3] = {right ? -s[0] : s[0], s[1], 0}, mid[3] = {0, s[1] < -400 || s[1] > 400 ? 0 : s[1], 90};
         float p[3], from[3], h;
         toWorld(local, p), toWorld(mid, from);
+        if (w.gap && w.gap(p[0], p[1], nullptr) < 0) continue;  // fuera del mapa, no
         if (!w.ground(p[0], p[1], pos[2] + 110, pos[2] - 160, h)) continue;
         if (float water; w.water && w.water(p[0], p[1], h + 200, water) && water > h + 60) continue;
         float dir[3] = {p[0] - from[0], p[1] - from[1], 0};
@@ -208,19 +210,36 @@ void Vertibird::follow(const float at[3], float heading, bool inAir, float props
     spin = std::fmod(spin + power * power * 38 * dt, 2 * kPi);
 }
 
-Vertibird::Note Vertibird::update(const VertibirdInput& in, float dt, const VertibirdWorld& w) {
+// Al llegar al borde del mapa coge los mandos hasta que vuelve a mirar hacia dentro. true: los lleva él
+bool Vertibird::comeBack(VertibirdInput& in, const VertibirdWorld& w) {
+    if (!w.gap) return false;
+    float back[2];
+    const float gap = w.gap(pos[0], pos[1], back), out = -(vel[0] * back[0] + vel[1] * back[1]);
+    const float off = std::remainder(std::atan2(-back[0], back[1]) - yaw, 2 * kPi);
+    // Gira a tiempo de no alejarse del último suelo: a toda marcha, a unos 15 metros antes del borde ya ha empezado
+    if (homing == 0 && (gap < 0 || (out > 60 && gap < 0.9f * out))) homing = std::fabs(off) > 2.6f && std::fabs(turning) > 0.1f ? (turning > 0 ? 1.0f : -1.0f) : off >= 0 ? 1.0f : -1.0f;
+    if (homing == 0) return false;
+    if (std::fabs(off) < 0.3f && gap > 150 && out < -150) return homing = 0, false;
+    const float left = std::fabs(off) > 2.6f ? 1.0f : std::clamp(std::fabs(off) * 1.8f, 0.0f, 1.0f);
+    in.turn = -left * (std::fabs(off) > 2.6f ? homing : off > 0 ? 1.0f : -1.0f);
+    in.forward = std::fabs(off) < 1.2f ? 1.0f : 0.45f, in.side = 0, in.lift = std::max(in.lift, 0.0f);
+    return true;
+}
+
+Vertibird::Note Vertibird::update(const VertibirdInput& pilot, float dt, const VertibirdWorld& w) {
+    VertibirdInput in = pilot;
     if (!here || dt <= 0) return Note::kNone;
     power = toward(power, aboard ? 1.0f : 0.0f, dt / (aboard ? 3.5f : 6.0f));
     spin = std::fmod(spin + power * power * 38 * dt, 2 * kPi);
     if (!flying) {
-        vel[0] = vel[1] = vel[2] = turning = 0;
+        vel[0] = vel[1] = vel[2] = turning = homing = 0;
         tilt = toward(tilt, 0, 0.6f * dt);
         lean(0, 0, 0, dt);
         if (!aboard || in.lift < 0.3f || power < kReadyPower) return Note::kNone;
         flying = true;
         return Note::kTookOff;
     }
-    Note note = Note::kNone;
+    Note note = comeBack(in, w) ? Note::kBorder : Note::kNone;
     // Girar, con su inercia. Contra una pared, la cola tampoco pasa: se prueba y se deshace
     turning += (-in.turn * kTurn - turning) * std::min(1.0f, 2.5f * dt);
     float floor, ceiling;

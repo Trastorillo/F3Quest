@@ -170,6 +170,7 @@ public:
             if (onArea && c.uploaded && c.data && c.data->kind == f3::ExteriorKind::Objects) onArea(c.data->scene, c.data->collision, true);
     }
     uint32_t worldId() const { return world_ ? world_->formId() : wanted_; }
+    const f3::Worldspace* world() const { return world_.get(); }
     // Índice de un mundo que ya ha abierto otro (GameWorld): start() no lo vuelve a leer
     void offerWorld(std::shared_ptr<const f3::EsmFile> esm, std::shared_ptr<const f3::Worldspace> ws) {
         if (ws) lastWorld_ = std::move(ws), lastEsm_ = esm;

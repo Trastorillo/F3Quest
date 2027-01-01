@@ -22,6 +22,7 @@
 #include "data/esm.h"
 #include "world/cell.h"
 #include "world/collision.h"
+#include "world/map_border.h"
 #include "world/occlusion.h"
 #include "world/skyline.h"
 #include "world/water.h"
@@ -58,6 +59,7 @@ public:
         float waterHeight = 0;
         bool hasWater = false;
         uint32_t waterType = 0;  // WATR: el de la celda (XCWT) o el del mundo (NAM2)
+        bool walked = false;      // tiene malla de navegación: el juego cuenta con que se ande por ella
         bool parentLand = false;  // land es del mundo padre (PNAM, ver open())
     };
 
@@ -68,6 +70,11 @@ public:
     uint32_t formId() const { return formId_; }
     const std::string& editorId() const { return editorId_; }
     const CellInfo* cell(int x, int y) const;
+    // Hasta dónde se llega: a pie, la región de borde (vacía en los mundos que no la tienen); en el Vertibird, esa o el
+    // rectángulo de las celdas por las que se anda
+    const MapBorder& border() const { return border_; }
+    const MapBorder& airBorder() const { return border_.any() ? border_ : air_; }
+    bool landing(float x, float y) const;  // suelo del juego: dentro del borde y en una celda por la que se anda
     size_t cellCount() const { return cells_.size(); }
     size_t persistentRefs() const { return persistent_; }
     void bounds(int& x0, int& y0, int& x1, int& y1) const { x0 = minX_; y0 = minY_; x1 = maxX_; y1 = maxY_; }
@@ -91,6 +98,7 @@ private:
     std::unordered_map<uint64_t, CellInfo> cells_;
     std::unordered_map<uint64_t, CellInfo> parentLand_;  // terreno del padre donde este mundo no define celda
     size_t persistent_ = 0;
+    MapBorder border_, air_;
     int minX_ = 0, minY_ = 0, maxX_ = 0, maxY_ = 0;
 };
 
