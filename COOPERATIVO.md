@@ -961,3 +961,24 @@ Se prueba con `f3info red tres salas|mundo|local <Data>` y `f3info red tres pele
 `servidor/local.mjs`, `f3info red tres anfitrion <Data> ws://localhost:8787 Alice 60`, y cada invitado con `f3info red internet grabar`; también con un invitado de la 3.2.
 
 **Sin comprobar [S]:** tres gafas de verdad, y cuánto baja el rendimiento con dos cuerpos más en pantalla.
+
+## 21. Cuatro jugadores y la campaña entre todos (4.0)
+
+- **La cuarta plaza** es como la tercera (`/room/<CÓDIGO>/fourth`): `f3net::kGuests`, `HelpSignal::visits_` y `rooms_`. El Vertibird tiene cuatro asientos. La lista se
+  pide en `/public/<LISTA>/4`, que dice cuántos hay y para cuántos es.
+- **La campaña** se elige al lanzar una baliza. No es pública: se entra con el código, o desde la lista si el anfitrión te tiene de amigo (`*campaign` en la ficha de la
+  sala). Las versiones de antes no la ven (`Beacon::campaign`).
+- **Los personajes** viven en la partida del anfitrión (`world/campaign.h`, sección `CAMP`). Al entrar, cada uno elige entre los que no lleva nadie, o se hace uno. Lo que
+  le pasa se envía cada 3 s si ha cambiado, y al irse; si se corta, se pierde como mucho eso. En la partida propia del invitado no cambia nada.
+- **La historia** la lleva la partida del anfitrión (`world/campaign.cpp`, `net/party.h`). Quien habla, activa o elige en ese momento hace de protagonista. Las respuestas salen en
+  las gafas de todos y vale la primera; las tiendas se abren a quien habló. Misiones, objetivos, experiencia y notas llegan a todos. Para cruzar a otro sitio se pregunta
+  al anfitrión. Las voces son las del juego: hablan a uno, no a un grupo.
+- **Caer** no echa de la partida: a los 5 s se levanta al lado del anfitrión.
+- **Si el anfitrión carga otra partida**, los invitados se quedan y vuelven a entrar con su personaje como estaba en ella.
+- **La voz** se enciende sola al entrar. Cada uno la puede quitar.
+- **Saltarse el Refugio** (`world/skip_vault.cpp`): en la partida nueva. Las etapas las ponen los guiones del juego, sin vídeos ni avisos, y la partida queda como al salir
+  jugándolo. Desde el resumen se puede abrir la campaña: cada uno hace su ficha a la vez, y aparece en la entrada al acabar.
+
+Se prueba con `f3info red tres cuatro|campana|fuera <Data>` y `servidor/prueba/cuatro.mjs`.
+
+**Sin comprobar [S]:** cuatro gafas de verdad, una historia larga entre varios, y el rendimiento con tres cuerpos más.

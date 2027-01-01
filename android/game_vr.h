@@ -87,7 +87,7 @@ public:
 
     // Partida nueva: lee las misiones y los diálogos en un hilo; cuando estén y la celda esté lista, empieza CG00
     // startSave: si no está vacía, en vez de partida nueva se carga esta (la celda ya es la suya)
-    void request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid, std::vector<uint8_t> startSave = {});
+    void request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid, std::vector<uint8_t> startSave = {}, bool outside = false);
     bool requested() const;
     // Cada fotograma. head: pose de la cabeza en el espacio STAGE. player/yaw: el jugador en el juego.
     void update(float dt, bool cellReady, const float player[3], float yaw, const XrPosef& head, const GameVrInput& in);

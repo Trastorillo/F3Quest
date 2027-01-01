@@ -28,7 +28,7 @@ struct Party {
         kNo = 14         // a: 0, está ocupado; 1, ahora no quiere ir
     } what = What::kPick;
     uint32_t a = 0, b = 0, c = 0;
-    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> bytes{};
 };
 constexpr uint8_t kPartyTag = 0xFB;
 constexpr size_t kPartyPiece = 900;

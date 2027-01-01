@@ -167,13 +167,30 @@ int session(const std::string& dir, const std::string& out, bool withSaves) {
     std::string save;
     s.sounds.clear();
     s.press('a');
+    if (!withSaves) s.check(s.take() == C::kNone, "New: pregunta por dónde se empieza"), s.shot("empezar"), s.press('a');
     C c = s.take(&save);
     if (withSaves) s.check(c == C::kContinue && save == "auto1", "Continue: la última partida");
     else s.check(c == C::kNew, "sin partidas, la primera fila es New");
     s.check(s.heard("UIMenuOK"), "A suena");
     if (withSaves) {
         s.press('d'), s.check(s.heard("UIMenuFocus"), "moverse suena");
-        s.press('a'), s.check(s.take() == C::kNew, "New");
+        // La columna de las opciones: la pregunta tiene dos filas, y el menú, ocho
+        const auto ink = [&s] {
+            const std::vector<uint8_t>& px = s.menu.screen().gl().pixels();
+            size_t n = 0;
+            for (int y = 540; y < 670; ++y)
+                for (int x = 1110; x < 1235; ++x) {  // el verde de las letras, que no está en el fondo
+                    const uint8_t* p = &px[size_t(y * f3::MenuDoc::kW + x) * 4];
+                    n += p[1] > 235 && p[1] - p[2] > 60 && p[1] - p[0] > 25;
+                }
+            return n;
+        };
+        const size_t rows = ink();
+        s.press('a'), s.check(s.take() == C::kNone, "New: pregunta por dónde se empieza"), s.shot("empezar");
+        s.check(rows > 300 && ink() < rows / 2, "y se ve la pregunta en vez del menú: " + std::to_string(rows) + " y " + std::to_string(ink()));
+        s.press('b'), s.check(s.take() == C::kNone && ink() > rows / 2, "B: vuelve al menú");
+        s.press('a'), s.press('d'), s.press('a'), s.check(s.take() == C::kNewOutside, "Skip it: ya fuera del Refugio");
+        s.press('a'), s.press('a'), s.check(s.take() == C::kNew, "Play it: desde el nacimiento");
         s.press('d'), s.press('a'), s.shot("cargar");
         for (int i = 0; i < 5; ++i) s.press('d');
         s.shot("cargar_bajando");

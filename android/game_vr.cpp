@@ -80,6 +80,7 @@ struct GameVr::Impl : public f3::GameView {
     std::future<bool> writing;   // el fichero se escribe en otro hilo
     bool writingAuto = false;
     std::vector<uint8_t> startSave;
+    bool outside = false;        // la partida nueva, ya fuera del Refugio
     bool starting = false;       // cargando la de inicio: la celda ya está montada
     std::string wantSave, wantLoad;
     bool saveAsked = false, loadAsked = false;
@@ -608,8 +609,9 @@ bool GameVr::crossDoor(uint32_t ref) {
     return d->world->useTeleportDoor(ref);
 }
 
-void GameVr::request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid, std::vector<uint8_t> startSave) {
+void GameVr::request(std::shared_ptr<const f3::EsmFile> esm, const std::string& cellEdid, std::vector<uint8_t> startSave, bool outside) {
     if (d->db || !esm) return;
+    d->outside = outside;
     d->startSave = std::move(startSave);
     d->esm = esm;
     d->cell = cellEdid;
@@ -807,6 +809,8 @@ void GameVr::update(float dt, bool cellReady, const float player[3], float yaw, 
         }
         if (loaded) {
             GLOGI("partida: se sigue una guardada");
+        } else if (s.outside && s.world->newGameOutside()) {
+            GLOGI("partida: nueva partida, ya fuera del Refugio");
         } else if (!s.world->newGame(s.cell, "CG00")) {
             s.world.reset();
             s.failed = true;

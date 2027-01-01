@@ -203,4 +203,78 @@ int campaign(const std::string& dir) {
     return 0;
 }
 
+// Partida nueva saltándose el Refugio (skip_vault.cpp), y una campaña abierta antes de hacer el personaje
+int outside(const std::string& dir) {
+    Room r;
+    if (!r.open(dir, true) || !r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    const auto stage = [&](const char* q) { const Quest* x = a.w->questDb().questByEdid(q); return x ? a.w->quests().getStage(x->formId) : -1; };
+    const auto running = [&](const char* q) { const Quest* x = a.w->questDb().questByEdid(q); return x && a.w->quests().running(x->formId); };
+    for (Friend* q : t.all()) q->picks = false;
+    b.go(t.form("Vault101a")), c.go(t.form("Vault101a"));
+
+    std::puts("Fuera del Refugio");
+    a.told.clear();
+    CHECK(a.as([&] { return a.w->newGameOutside(); }), "empieza");
+    a.w->cellReady(true), t.run(0.2);
+    float at[3];
+    CHECK(a.space() == t.form("Wasteland") && a.w->playerSpace(at), "a la puerta, en el Yermo: " + std::to_string(int(at[0])) + ", " + std::to_string(int(at[1])));
+    const std::string story = a.w->menu().text;
+    CHECK(a.w->menuOpen() && a.w->menu().buttons.size() == 2 && story.find("James") != std::string::npos && story.find("who are you?") != std::string::npos, "sale el resumen, de " + std::to_string(story.size()) + " letras");
+    CHECK(stage("CG00") == 100 && stage("CG01") == 100 && stage("CG02") == 100 && stage("CG03") == 100 && stage("CG04") == 200 && stage("MQ01") == 10, "las misiones, como al salir jugándolo");
+    CHECK(!running("CG00") && !running("CG01") && !running("CG02") && !running("CG03") && !running("CG04") && running("MQ01") && running("MS16"), "las del Refugio acabadas, y las de fuera en marcha");
+    CHECK(!a.w->inCharGen() && !a.w->playerToddler() && !a.w->canSave(), "adulto, y sin guardar hasta que esté hecho");
+    CHECK(a.cs.isEquipped(P, t.form("VaultSuit101")) && a.cs.isEquipped(P, t.form("PipBoy")) && a.cs.itemCount(P, t.form("Weap10mmPistol")) == 1 && a.cs.itemCount(P, t.form("Ammo10mm")) == 36 && a.cs.itemCount(P, t.form("Lockpick")) == 10, "con su mono, el Pip-Boy, la pistola y las horquillas");
+
+    std::puts("Con amigos");
+    a.name = "Lucy";
+    a.w->pressButton(1);
+    CHECK(a.w->menu().text == help_text::kHowMany, "Invite friends first pregunta para cuántos");
+    a.w->pressButton(2);
+    CHECK(t.until(10, [&] { return a.w->menuOpen() && !a.help.relay().code().empty() && a.w->menu().text == help_text::campaignCode(a.help.relay().code()); }), "sale el código, y se queda hasta que lo lee: " + a.help.relay().code());
+    a.w->pressButton(0);
+    CHECK(t.until(3, [&] { return a.w->makingHero(); }) && a.w->skipping(), "Alice empieza su ficha");
+    b.name = "Butch", c.name = "Amata";
+    b.help.joinCode(a.help.relay().code()), c.help.joinCode(a.help.relay().code());
+    for (Friend* q : {&b, &c}) {
+        CHECK(t.until(30, [&] { return q->w->menuOpen() && q->w->menu().text.compare(0, 24, help_text::whichHero(""), 0, 24) == 0; }), q->name + " elige personaje, con Alice aún en su ficha: " + q->last());
+        if (q->w->menuOpen()) q->w->pressButton(0);
+    }
+    CHECK(t.until(10, [&] { return b.w->makingHero() && c.w->makingHero() && a.help.voiceOn() && b.help.voiceOn() && c.help.voiceOn(); }), "los tres a la vez, con la voz puesta");
+    CHECK(b.space() == a.space() && c.space() == a.space(), "y en el mismo sitio");
+    const auto make = [&](Friend& q) {
+        CharacterMenus& m = q.cs.menus();
+        for (int turn = 0; turn < 400 && (q.w->makingHero() || q.w->skipping()); ++turn) {
+            q.w->cellReady(true), t.run(0.05);
+            if (!m.open()) {
+                if (q.w->menuOpen()) q.w->pressButton(0);
+                continue;
+            }
+            m.input(MenuInput::Right), m.input(MenuInput::Accept);
+            if (m.open()) m.input(MenuInput::Down);
+        }
+        return !q.w->makingHero() && !q.w->skipping();
+    };
+    CHECK(make(b) && !a.help.friendLook(1) && a.w->makingHero(), "Bob acaba el primero");
+    CHECK(make(a) && a.w->playerName() == "Lucy" && a.cs.player().tags().size() == 3, "luego Alice: " + a.w->playerName());
+    CHECK(t.until(6, [&] { return a.help.friendLook(0) && a.help.friendLook(0)->name == "Butch" && b.help.friendLook(0) && b.help.friendLook(0)->name == "Lucy"; }), "y ya se ven");
+    CHECK(c.w->makingHero() && !a.help.friendLook(1), "Carol, que sigue con la suya, aún no sale");
+    CHECK(make(c) && t.until(6, [&] { return a.help.friendLook(1) && a.help.friendLook(1)->name == "Amata"; }), "y sale al acabar");
+    CHECK(t.until(8, [&] { return a.w->campaign.all.size() == 2; }) && !running("CG00"), "los dos quedan en la partida de Alice");
+    CHECK(t.until(4, [&] { return a.cs.menus().open(); }), "a Alice le toca elegir lo del nivel 2, como al salir jugándolo");
+    for (int i = 0; i < 200 && !a.w->canSave(); ++i) {
+        CharacterMenus& m = a.cs.menus();
+        if (m.open()) m.input(MenuInput::Right), m.input(MenuInput::Accept);
+        if (m.open()) m.input(MenuInput::Down);
+        t.run(0.05);
+    }
+    CHECK(a.w->canSave() && a.cs.level(P) == 2, "y ya se puede guardar");
+    const auto save = a.save();
+    std::string err;
+    CHECK(a.as([&] { return a.w->loadGame(save, &err); }) && a.w->playerName() == "Lucy" && !a.w->skipping() && stage("MQ01") == 10, "y al cargarla sigue igual " + err);
+    for (int i = 0; i < 4; ++i) r.p(i).help.close();
+    return 0;
+}
+
 }  // namespace

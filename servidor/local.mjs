@@ -97,7 +97,7 @@ class Side {
   }
 }
 
-const { default: worker, Room, Board, Desk, DESK } = await import("./salas.js");
+const { default: worker, Room, Board, Desk, Count, DESK } = await import("./salas.js");
 for (const k in DESK) DESK[k] /= Number(process.env.F3_FAST) || 1;
 const rooms = new Map();
 const boards = new Map();
@@ -117,7 +117,7 @@ const sockets = (home) => ({
 });
 // De fuera llega tal cual; de dentro, como en Cloudflare
 const inside = (o) => ({ fetch: (what, init) => o.fetch(typeof what === "string" ? new Request(what, init) : what) });
-let desk;
+let desk, count;
 const env = {
   DEV_KEY: process.env.DEV_KEY,
   DESKS: {
@@ -136,6 +136,7 @@ const env = {
       return inside(desk.object);
     },
   },
+  COUNTS: { idFromName: (n) => n, get: () => inside(count ||= new Count({ storage: { sql: sqlite() } })) },
   BOARDS: {
     idFromName: (n) => n,
     get(name) {
@@ -161,7 +162,7 @@ const ask = (req) => worker.fetch(new Request("http://local" + req.url, { header
 
 const server = http.createServer(async (req, res) => {
   const r = await ask(req);
-  res.writeHead(r.status).end(await r.text());
+  res.writeHead(r.status, Object.fromEntries(r.headers)).end(await r.text());
 });
 server.on("upgrade", async (req, socket, early) => {
   socket.setNoDelay(true);

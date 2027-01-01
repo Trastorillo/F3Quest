@@ -149,6 +149,9 @@ constexpr const char* kModeVisit = "Visitors";
 constexpr const char* kModeParty = "Campaign together";
 constexpr const char* kCampaign = "CAMPAIGN";
 constexpr const char* kNewHero = "New character";
+constexpr const char* kCreate = "Create my character";
+constexpr const char* kNoName = "Lone Wanderer";   // hasta que se ponga el suyo
+inline std::string campaignCode(const std::string& c) { return "Your campaign is open. Its code is\n\n" + c + "\n\nFriends enter it from the pause menu, and your voice chat starts as they arrive. Everyone creates a character at the same time, and appears at the door of Vault 101 when it is ready."; }
 constexpr const char* kTaken = "Someone is already playing that character. Choose another one.";
 constexpr const char* kMakeParty = "Create the character you will play in this campaign.";
 constexpr const char* kDowned = "You are down. You will be back on your feet next to your friends.";
@@ -387,7 +390,7 @@ private:
     void askHowMany(double now);
     void closeDoors() { for (FriendVisit& v : visits_) v.closeDoor(); }
     int wantBeacon_ = 0;                          // 1, de ayuda; 2, pública: falta preguntar para cuántos
-    double beaconUntil_ = -1;
+    double beaconUntil_ = -1, codeUntil_ = -1;    // codeUntil_: cuánto se espera al código antes de seguir
     int guests_ = 1;                              // para cuántos es la baliza propia
     std::string seatOf_[kFriends];                // el código de la sala en la que está abierta cada plaza de más
     std::vector<std::string> kicked_;             // han ocupado un sitio sin venir

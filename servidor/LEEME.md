@@ -11,6 +11,8 @@ plan gratuito de Cloudflare y no necesita mantenimiento.
 | `prueba/Prueba.java` | Prueba de la conexión de las gafas en el PC |
 | `prueba/publicas.mjs` | Prueba de las balizas públicas y de los abusos |
 | `prueba/tres.mjs` | Prueba de la tercera plaza, de los amigos y de que las versiones de antes no notan nada |
+| `prueba/cuenta.mjs` | Prueba de la cuenta de conexiones de cada día |
+| `prueba/cuatro.mjs` | Prueba de la cuarta plaza y de las campañas, que solo ven los amigos guardados |
 
 ## Ponerlo en marcha (una vez)
 
@@ -56,6 +58,10 @@ anfitrión, posturas, objetos, el nombre del personaje y, si los dos encienden e
 van directos. Lo directo va cifrado de una gafa a la otra, con claves que se dan por el servidor. Quien tenga el código
 puede entrar mientras la baliza esté puesta. Son unos cuatro millones de códigos, y cambia cada vez que se pone.
 
+**Conexiones por día.** En `https://<servidor>/stats`, desde cualquier navegador: jugadores distintos, salas abiertas, partidas, campañas y visitas de los últimos 30 días
+(`Count`). La puede abrir cualquiera que sepa la dirección, y solo tiene totales. Para no contar dos veces al mismo se apunta un resumen hecho con una sal de ese día; los
+resúmenes y la sal se borran con la primera conexión, o visita a la página, del día siguiente. Cada conexión gasta una petición más. Las partidas en la misma wifi no pasan por el servidor y no cuentan.
+
 **Balizas públicas.** Mientras está puesta, el servidor guarda su código, el nombre del personaje, el nivel, el sitio y un resumen de la conexión que no se
 puede deshacer (para que nadie llene la lista). Se borra al quitarla, o a los 12 minutos si se pierde. El nombre, el nivel y el sitio los ve cualquiera.
 Cada baliza pública gasta unas pocas peticiones por hora, y mirar la lista, dos.
@@ -90,6 +96,12 @@ node servidor/prueba/publicas.mjs ws://localhost:8787
 ```
 ```powershell
 node servidor/prueba/tres.mjs ws://localhost:8787
+```
+```powershell
+node servidor/prueba/cuatro.mjs ws://localhost:8787
+```
+```powershell
+node servidor/prueba/cuenta.mjs ws://localhost:8787
 ```
 
 Port Dev y los Live Report, con una clave cualquiera de 64 cifras hexadecimales y los plazos 600 veces más cortos:

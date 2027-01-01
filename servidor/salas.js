@@ -7,6 +7,7 @@
 //   wss://<servidor>/public/<LISTA>/3  y también las que ya tienen a uno y aún admiten a otro (desde la 2.8.1)
 //   wss://<servidor>/public/<LISTA>/4  todas en las que queda sitio, con cuántos hay, para cuántos es y si es una campaña (desde la 4.0)
 //   wss://<servidor>/friends           quién de los amigos está jugando (Room.presence)
+//   https://<servidor>/stats          cuánto se juega cada día, para abrirla en el navegador (Count): solo totales
 //   X-F3-Role: host | guest            quien ha puesto la baliza, o quien ha escrito el código
 //   X-F3-Key: 64 cifras hexadecimales  32 al azar en cada arranque (quien vuelve de un corte ocupa su propio sitio) y 32 que
 //                                      siempre son las mismas en esas gafas, para poder bloquear a alguien. Port Dev añade
@@ -68,8 +69,9 @@ export const DESK = {        // ms
 };
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
+    if (path === "/stats") return counter(env).fetch("https://count/stats");
     const room = path.match(ROOM);
     const list = path.match(PUBLIC);
     const desk = path === "/dev";
@@ -78,6 +80,7 @@ export default {
     if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return new Response("websocket\n", { status: 426 });
     if (!/^(host|guest)$/.test(request.headers.get("X-F3-Role") || "") || !/^([0-9a-f]{64}){1,2}$/.test(request.headers.get("X-F3-Key") || ""))
       return new Response("role, key\n", { status: 400 });
+    if (friends || list) tally(env, ctx, { player: whoIs(request) });
     if (friends) return env.ROOMS.get(env.ROOMS.idFromName("friends")).fetch(request);
     if (room) return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(request);
 
@@ -104,6 +107,18 @@ function theDesk(env) {
 
 function tellDesk(env, what, body) {
   return theDesk(env).fetch("https://desk/" + what, { method: "POST", body: JSON.stringify(body) });
+}
+
+function counter(env) {
+  return env.COUNTS.get(env.COUNTS.idFromName("count"));
+}
+
+// A la cuenta del día. Nadie la espera, y si falla se juega igual
+function tally(env, ctx, seen) {
+  try {
+    const told = counter(env).fetch("https://count/seen", { method: "POST", body: JSON.stringify(seen) }).catch(() => {});
+    ctx?.waitUntil?.(told);
+  } catch {}
 }
 
 function whoIs(request) {
@@ -172,6 +187,8 @@ export class Room {
     }
     if (reports) await this.desk("in", { code: me.room });
     if (role !== "host") await this.list();
+    const party = (this.in("host")[0]?.deserializeAttachment().mode || "") === "campaign";
+    tally(this.env, this.ctx, { player: who, ...(role === "host" ? { beacon: me.room } : {}), ...(guest && !reports ? { game: me.room, visit: me.room + who, ...(party ? { campaign: me.room } : {}) } : {}) });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -520,6 +537,67 @@ export class Board {
     if (b.seats === 4) return new Response(all.map((r) => [r.code, r.level, r.name, r.place, r.contact || "", r.busy > 1 ? "third" : "", r.taken || 1, r.size || 2, r.mode || ""].join("\t")).join("\n"));
     return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t") + (r.busy === 2 ? "\t" + (r.contact || "") + "\tthird" : r.contact ? "\t" + r.contact : "")).join("\n"));
   }
+}
+
+// Cuánto se juega cada día (UTC), una sola. De cada día quedan cinco números: jugadores distintos, balizas puestas, partidas en las que
+// entró alguien, cuántas eran campañas, y cuántos entraron. Para no contar dos veces a quien vuelve de un corte se apunta un resumen suyo
+// hecho con una sal de ese día; al empezar el siguiente se borran los resúmenes y la sal, y ya no hay con qué saber quién era nadie
+const COUNTED = { player: "players", beacon: "beacons", game: "games", campaign: "campaigns", visit: "visits" };
+const MOST_SEEN = 20000;     // en un día: a partir de ahí no se cuenta más
+const DAYS = 30;             // los que se enseñan
+export class Count {
+  constructor(ctx) {
+    this.sql = ctx.storage.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, players INTEGER, beacons INTEGER, games INTEGER, campaigns INTEGER, visits INTEGER) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS salt (day TEXT, salt TEXT)");
+  }
+
+  today() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  // La sal de hoy. La de otro día, y lo apuntado con ella, fuera
+  salt(day) {
+    const [row] = this.sql.exec("SELECT day, salt FROM salt").toArray();
+    if (row?.day === day) return row.salt;
+    const salt = randomUUID();
+    this.sql.exec("DELETE FROM seen");
+    this.sql.exec("DELETE FROM salt");
+    this.sql.exec("INSERT INTO salt VALUES (?, ?)", day, salt);
+    return salt;
+  }
+
+  async fetch(request) {
+    const b = new URL(request.url || request).pathname === "/seen" ? await request.json() : null;
+    const day = this.today(), salt = this.salt(day);
+    if (!b) return new Response(page(this.sql.exec("SELECT * FROM days ORDER BY day DESC LIMIT ?", DAYS).toArray(), day), { headers: {
+      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "max-age=60", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" } });
+    let [{ total }] = this.sql.exec("SELECT COUNT(*) AS total FROM seen").toArray();
+    for (const what in COUNTED) {
+      if (!b[what] || total >= MOST_SEEN) continue;
+      const id = hash(salt + what + b[what]);
+      if (this.sql.exec("SELECT id FROM seen WHERE id = ?", id).toArray().length) continue;
+      this.sql.exec("INSERT INTO seen VALUES (?)", id), ++total;
+      this.sql.exec("INSERT INTO days VALUES (?, 0, 0, 0, 0, 0) ON CONFLICT (day) DO NOTHING", day);
+      this.sql.exec("UPDATE days SET " + COUNTED[what] + " = " + COUNTED[what] + " + 1 WHERE day = ?", day);
+    }
+    return new Response();
+  }
+}
+
+// La página: un día por fila, con una barra para los jugadores
+function page(days, today) {
+  const names = { players: "Jugadores", beacons: "Salas abiertas", games: "Partidas con amigos", campaigns: "Campañas", visits: "Visitas" };
+  const most = Math.max(1, ...days.map((d) => d.players));
+  const rows = days.map((d) => `<tr><th>${d.day}${d.day === today ? " (hoy)" : ""}</th>` + Object.keys(names).map((k) => `<td>${d[k]}</td>`).join("") + `<td><i style="width:${Math.round(d.players / most * 160)}px"></i></td></tr>`).join("\n");
+  return `<!DOCTYPE html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>F3Quest: conexiones por día</title>
+<style>body{background:#0b120b;color:#a6e6a0;font:16px system-ui,sans-serif;margin:2em}h1{font-size:1.3em}table{border-collapse:collapse}th,td{padding:.35em .9em;text-align:right;border-bottom:1px solid #243824;font-weight:400;font-variant-numeric:tabular-nums}i{display:block;height:.8em;background:#6fbf68}p{color:#8fb58b;max-width:46em}</style>
+<h1>F3Quest: conexiones por día</h1>
+<table><tr><th>Día</th>${Object.values(names).map((n) => `<th>${n}</th>`).join("")}<th></th></tr>
+${rows}</table>
+${days.length ? "" : "<p>Todavía no hay nada que contar.</p>"}
+<p>Los días van en hora UTC. Jugadores: gafas distintas que han usado el modo online. Visitas: cuántos amigos han entrado en la partida de otro. Las partidas en la misma wifi no pasan por aquí. Solo se guardan estos totales, no quién es nadie.</p></html>`;
 }
 
 function clean(text) {

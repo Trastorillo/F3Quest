@@ -23,7 +23,7 @@ class GameData;
 
 class TitleMenuVr {
 public:
-    enum class Choice { kNone, kContinue, kNew, kLoad, kImport, kExport, kSettings, kUpdate, kReport, kQuit, kClosed };
+    enum class Choice { kNone, kContinue, kNew, kNewOutside, kLoad, kImport, kExport, kSettings, kUpdate, kReport, kQuit, kClosed };
 
     // saves: (nombre, texto) de las partidas guardadas, la última primero
     // Los del menú Ajustes: se cambian aquí mismo
@@ -126,6 +126,7 @@ private:
     std::shared_ptr<const f3::Image> news_;
     std::function<std::shared_ptr<const f3::Image>(const std::string&)> picture_;
     std::function<bool(const std::string&)> remove_;
+    bool starting_ = false;  // el de por dónde empezar: en el Refugio o ya fuera
     bool deleting_ = false;  // el cuadro de confirmar es para borrar la partida elegida (mainSel_)
     Choice choice_ = Choice::kNone;
     std::string choiceSave_;

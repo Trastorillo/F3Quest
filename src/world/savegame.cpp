@@ -756,7 +756,7 @@ void GameWorld::persist(A& a) {
 }
 
 bool GameWorld::canSave() const {
-    return !visiting_ && !aboard && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && heldHooks_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
+    return !visiting_ && !aboard && !skipping() && !menuOpen() && waitingLines_.empty() && heldMenus_.empty() && heldHooks_.empty() && !hookMenu_ && activating_.empty() && player().cell != 0;
 }
 
 SaveHeader GameWorld::saveHeader() const {
@@ -894,6 +894,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         log("cargar: la partida se guardó con otro Fallout3.esm; lo que falte se ignora");
     // Como recién creado
     ++loads_;
+    skip_ = kSkipNo, making_ = -1;
     friendSilence();
     // Jugando la campaña, quien haya entrado después de guardarse esta partida no pierde su personaje
     const Campaign before = together && !visiting_ ? campaign : Campaign{};

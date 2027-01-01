@@ -24,6 +24,18 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 4.0
+
+- **Campaña entre todos.** Al lanzar una baliza puedes abrir la partida como campaña. Tus amigos entran con el código, o desde la lista de balizas si los tienes guardados; no sale en la lista pública.
+- Al entrar, cada uno elige su personaje entre los de tu partida, o se hace uno. Sube de nivel y se guarda en ella, también si se corta la conexión. Su partida no cambia.
+- Todos pueden hablar con los personajes, elegir respuestas y avanzar las misiones. Para cruzar a otro sitio se le pregunta al anfitrión. El chat de voz se enciende solo y se puede quitar.
+- Las voces del juego son las originales: hablan a un solo protagonista, que es quien elige en ese momento.
+- **Hasta 4 jugadores**, en visitas y en campaña. Todos necesitan la 4.0.
+- **Saltarse el Refugio 101.** En New puedes leer lo que pasó, hacer tu personaje y empezar en la puerta. Desde ahí también se puede invitar a los amigos, y cada uno aparece al acabar su ficha.
+- Los cambios de la 4.0 se han probado en PC con cuatro jugadores simulados; falta comprobarlos entre varias gafas.
+
+**English:** Campaign together: play the story of one save with up to 4 players. Friends join with a code, or from the beacon list if you have saved them. Everyone has a character that lives and levels up in the host's save, and can talk, choose answers and advance quests. You can also skip Vault 101 and start at its door.
+
 ## Estado de la versión 3.3
 
 - Cooperativo para tres. Al lanzar una baliza, de ayuda o pública, el juego pregunta para cuántos jugadores es: uno o dos. La baliza para dos sigue puesta, y en la lista pública, hasta que la partida está llena.
@@ -154,7 +166,7 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 
 ## Conexiones y Live Report
 
-Al iniciar, F3Quest consulta GitHub para buscar actualizaciones. Al abrir la pausa, consulta al servidor de salas como máximo una vez cada cinco minutos para saber si el autor está disponible. Envía un identificador aleatorio de las gafas. El cooperativo por internet también usa [el servidor de salas](servidor/LEEME.md).
+Al iniciar, F3Quest consulta GitHub para buscar actualizaciones. Al abrir la pausa, consulta al servidor de salas como máximo una vez cada cinco minutos para saber si el autor está disponible. Envía un identificador aleatorio de las gafas. El cooperativo por internet también usa [el servidor de salas](servidor/LEEME.md), que cuenta cuántos jugadores y partidas hay cada día: solo guarda los totales.
 
 Si aparece **LIVE REPORT**, puedes invitar al autor a observar un fallo. Al confirmar, compartes el nombre y nivel del personaje, su ubicación y la versión de F3Quest. Si el autor entra, recibe el final del registro técnico y datos de los objetos que señale. Puede ver tu dirección IP. Desde la pausa puedes cancelar la solicitud con **CANCEL LIVE REPORT** o terminar la visita.
 

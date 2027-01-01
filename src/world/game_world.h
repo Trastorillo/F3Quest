@@ -172,6 +172,11 @@ public:
 
     // Partida nueva: el jugador en la celda cellEdid (Vault101d), StartQuest CG00 y su MenuMode (etapa 0)
     bool newGame(const std::string& cellEdid = "Vault101d", const std::string& quest = "CG00");
+    // O ya fuera del Refugio, con lo de dentro hecho y contado por escrito (skip_vault.cpp)
+    bool newGameOutside();
+    bool skipping() const { return skip_ != kSkipNo; }        // aún haciendo el personaje
+    std::function<void()> inviteFriends;                      // abrir la campaña antes de hacerlo (help_signal)
+    std::function<bool()> inviting;                           // aún se está en ello
     // ---- Partidas guardadas (src/world/savegame.cpp)
     bool canSave() const;  // no hay menús abiertos ni un guion a medias
     bool aboard = false;   // pilotando el Vertibird: al cargar no estaría, y se caería desde donde fuera. Espera a que baje
@@ -253,7 +258,7 @@ public:
     uint32_t putDown(uint32_t id, uint32_t form, int count, float condition, uint32_t cell, const float pos[3]);  // id: 0, uno nuevo
     void openBox(uint32_t id);
     void openLocker();  // el armario del Vertibird. De visita se le pide al anfitrión
-    bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
+    bool canLend() const { return (canSave() || (skipping() && player().cell)) && !inCharGen_; }  // y para que entre otro en esta
     void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
     uint32_t bodySlots[4] = {0, 0, 0, 0};            // armas en la cadera y la espalda (vr_hands.h): van con la partida
     uint32_t loads() const { return loads_; }        // cuántas partidas se han empezado o cargado en este mundo
@@ -329,7 +334,7 @@ public:
     bool playerToddler() const { return toddler_; }
     bool placeScreensOnly() const { return placeScreensOnly_; }  // cargas solo con las fichas del sitio (load_screens.h)
 
-    bool menuOpen() const { return hookMenu_ || menu_.kind != MessageBox::kNotification && !menu_.buttons.empty(); }
+    bool menuOpen() const { return hookMenu_ || (menu_.kind != MessageBox::kNotification && !menu_.buttons.empty()); }
     const MessageBox& menu() const { return menu_; }
     const std::vector<uint32_t>& menuTopics() const { return menuTopics_; }  // kDialogue: tema de cada botón
     // Compañeros (companions.cpp): si su paquete es seguir al jugador; ejecutar el guion de una INFO (f3info)
@@ -1297,6 +1302,11 @@ private:
     bool visiting_ = false;
     int making_ = -1;                                 // por qué menú va makeHero; -1: por ninguno
     void runMaking();
+    enum { kSkipNo, kSkipStart, kSkipStory, kSkipAsked, kSkipWait, kSkipMake };
+    int skip_ = kSkipNo;
+    bool untold_ = false;                             // las etapas del Refugio, sin vídeos, menús ni avisos
+    bool mutedCall(const std::string& f, uint32_t target) const;
+    void runSkip();
     uint32_t loads_ = 0;
     void tickVisit(float dt);
     uint32_t hourGlob_ = 0, dayGlob_ = 0, monthGlob_ = 0, yearGlob_ = 0, daysGlob_ = 0, scaleGlob_ = 0;

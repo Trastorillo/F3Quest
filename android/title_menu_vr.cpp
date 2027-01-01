@@ -308,7 +308,7 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         dirty_ = true;
         return;
     }
-    const int count = page_ == Page::kConfirm ? (telling_[0].empty() || deleting_ ? 2 : 1) : page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
+    const int count = page_ == Page::kConfirm ? (telling_[0].empty() || deleting_ || starting_ ? 2 : 1) : page_ == Page::kMain ? int(mainItems().size()) : page_ == Page::kLoad ? int(saves_.size()) : 0;
     const bool up = stickY > 0.6f, down = stickY < -0.6f;
     if ((up || down) && !stickLatched_) {
         if (page_ == Page::kCredits) {
@@ -337,13 +337,21 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
     }
     if (goBack && page_ != Page::kMain) {
         play("UIMenuCancel");
-        if (page_ == Page::kConfirm) confirm(false);
+        if (starting_) starting_ = false, page_ = Page::kMain, sel_ = mainSel_, first_ = 0;
+        else if (page_ == Page::kConfirm) confirm(false);
         else backToMain();
         dirty_ = true;
         return;
     }
     if (!pick) return;
     play("UIMenuOK");
+    if (starting_) {
+        starting_ = false;
+        choice_ = sel_ ? Choice::kNewOutside : Choice::kNew;
+        page_ = Page::kMain, sel_ = mainSel_, first_ = 0;
+        dirty_ = true;
+        return;
+    }
     if (page_ == Page::kConfirm) return confirm(sel_ == 0);
     if (page_ == Page::kCredits) {
         backToMain();
@@ -364,7 +372,12 @@ void TitleMenuVr::update(const XrPosef& head, float stickX, float stickY, bool s
         choice_ = Choice::kContinue;
         choiceSave_ = saves_.front().first;
         break;
-    case kNew: choice_ = Choice::kNew; break;
+    case kNew:
+        starting_ = true;
+        page_ = Page::kConfirm;
+        mainSel_ = sel_, sel_ = first_ = 0;
+        dirty_ = true;
+        break;
     case kImport: choice_ = Choice::kImport; break;
     case kExport: choice_ = Choice::kExport; break;
     case kLoad:
@@ -443,6 +456,11 @@ void TitleMenuVr::redraw() {
         s.items = credits_;
     else if (page_ == Page::kNews)
         s.picture = news_, s.greet = options_ && options_->newsSeen < f3::kNewsGreeted && f3::newsGreets(std::time(nullptr));
+    else if (page_ == Page::kConfirm && starting_) {
+        s.warning = "Play it from the day you were born, or skip it and read what happened.";
+        s.question = "Do you want to start in Vault 101?";
+        s.items = {"Play it", "Skip it"};
+    }
     else if (page_ == Page::kConfirm && deleting_) {
         const auto& d = details_[size_t(mainSel_)];
         s.warning = d.place + ", " + d.when;

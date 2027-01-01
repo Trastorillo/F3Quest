@@ -573,6 +573,7 @@ struct App {
     // Partida nueva (android/game_vr): misiones, diálogo, subtítulos y mensajes. newGame: elegida en el selector.
     GameVr game;
     bool newGame = false;
+    bool newOutside = false;  // saltándose el Refugio
     GameVrInput gameInput;
     // Sistemas de los otros hilos, enchufados al mundo (src/world/hooks.h): personaje (valores, inventario,
     // menús del Pip-Boy), combate (android/combat_vr) y editor de cara (android/race_menu). Se montan en cuanto
@@ -1320,7 +1321,9 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
     switch (choice) {
     case TitleMenuVr::Choice::kNone: return;
     case TitleMenuVr::Choice::kNew:
-        LOGI("título: nueva partida");
+    case TitleMenuVr::Choice::kNewOutside:
+        app.newOutside = choice == TitleMenuVr::Choice::kNewOutside;
+        LOGI("título: nueva partida%s", app.newOutside ? ", ya fuera del Refugio" : "");
         app.newGame = true;
         break;
     case TitleMenuVr::Choice::kContinue:
@@ -6465,7 +6468,7 @@ void renderFrame(App& app) {
         bool cellReady = outside ? app.exterior.ready(app.player) : app.ready && app.loaded;
         if (app.title.active()) updateTitle(app, views[0].pose, headPos);
         if (app.newGame && app.esm && cellReady && !app.game.requested())
-            app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d", std::move(app.startSave));
+            app.game.request(app.esm, app.loaded ? app.loaded->scene.cellEditorId : "Vault101d", std::move(app.startSave), app.newOutside);
         XrPosef head = views[0].pose;
         head.position = headPos;
         float body[3];

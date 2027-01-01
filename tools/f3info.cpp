@@ -442,6 +442,13 @@ int main(int argc, char** argv) {
             t.warning = "2 PC saves imported.", t.question = "1 file is not a Fallout 3 PC save that can be used here.";
             shot("importadas", t);
         }
+        {
+            StartMenuView::State t;
+            t.page = StartMenuView::Page::kConfirm, t.items = {"Play it", "Skip it"};
+            t.warning = "Play it from the day you were born, or skip it and read what happened.";
+            t.question = "Do you want to start in Vault 101?";
+            shot("empezar", t);
+        }
         s.page = StartMenuView::Page::kLoad; s.slide = 3; s.selected = 1;
         s.loadItem = 2;
         s.saves = {{"AUTO", "Vault 101", "20 Dec 2026, 15:00", "Level 1", "00:41:07", "Albert"}, {"3", "Megaton", "19 Dec 2026, 22:10", "Level 4", "06:12:55", "Albert"}};

@@ -474,7 +474,7 @@ void GameWorld::runPlayer(float dt) {
     }
     if (rads > 0) hooks_.actors->radiate(kPlayer, rads * secs);
     radsNow_ = rads;
-    if (inCharGen_ || conversation_ || !controls_ || hookMenu_ || menuOpen() || !hooks_.actors->levelUpPending()) return;
+    if (inCharGen_ || skipping() || conversation_ || !controls_ || hookMenu_ || menuOpen() || !hooks_.actors->levelUpPending()) return;
     for (uint32_t id : actors_)
         if (hooks_.combat->isInCombat(id) && hooks_.combat->combatTarget(id) == kPlayer) return;
     hookMenu_ = true;

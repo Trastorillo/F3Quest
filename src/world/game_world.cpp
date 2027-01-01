@@ -356,6 +356,7 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
     vertibirds = {};
     pcBase = 0;
     campaign = {};
+    skip_ = kSkipNo;
     setCell(player(), cell->formId);
     enterCell(cell->formId);
     rt_.newGame();
@@ -760,6 +761,7 @@ void GameWorld::tick(float dt) {
         if (pipBoyOpen_ && voiceRef_) runTalks(dt, voiceRef_);  // la holocinta sigue con el Pip-Boy abierto
         return;
     }
+    if (skip_ != kSkipNo) return cellReady_ ? runSkip() : void();
     if (!playerAnim_.idle.empty() && cellReady_ && !restoring_ && (playerAnim_.at += dt) >= playerAnim_.length) playerAnim_ = {};
     runActivations(dt);
     if (player().cell != enteredCell_ && cellReady_) {
@@ -870,7 +872,7 @@ void GameWorld::runMaking() {
         default:
             hooks_.actors->resetHealth(QuestRuntime::kPlayerRef);  // la salud depende de lo elegido
             making_ = -1;
-            log("  visita: personaje del online hecho: " + playerName_);
+            log("  personaje hecho: " + playerName_);
     }
 }
 
@@ -1538,6 +1540,7 @@ std::string GameWorld::expandText(const std::string& s) const {
 }
 
 void GameWorld::openMenu(const MessageBox& in) {
+    if (untold_) return;
     // Un aviso con botones en mitad de una conversación (un DLC que anuncia su señal de radio) espera a que acabe:
     // si no, tapa el menú de respuestas y al cerrarlo vuelve el de temas sin las respuestas
     if (in.kind == MessageBox::kMessage && (conversation_ || (menuOpen() && menu_.kind == MessageBox::kDialogue))) {
@@ -4012,6 +4015,7 @@ double GameWorld::call(const ScriptCall& c) {
     const char* nm = opcodeName(c.op);
     std::string f = nm ? nm : [&] { char b[16]; std::snprintf(b, sizeof b, "op%04X", c.op); return std::string(b); }();
     uint32_t t = c.target ? c.target : c.self;
+    if (untold_ && mutedCall(f, t)) return 0;
     RefState* T = ref(t);
     auto sameCell = [&](RefState* a, RefState* b) { return a && b && sameSpace(*a, *b); };
 

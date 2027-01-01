@@ -49,7 +49,7 @@ add_library(f3data STATIC
     src/net/direct.cpp
     src/net/seal.cpp
     src/net/beacons.cpp
-    src/world/help_signal.cpp src/world/campaign.cpp src/world/friend_visit.cpp src/world/friend_items.cpp src/world/friend_use.cpp
+    src/world/help_signal.cpp src/world/campaign.cpp src/world/skip_vault.cpp src/world/friend_visit.cpp src/world/friend_items.cpp src/world/friend_use.cpp
     src/world/player_move.cpp
     src/world/eye_height.cpp
     src/world/exterior.cpp

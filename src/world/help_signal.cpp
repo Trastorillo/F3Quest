@@ -462,6 +462,7 @@ void HelpSignal::updateReports(double now) {
 
 bool HelpSignal::mine(GameWorld& w, f3net::Beacon& out) const {
     out.name = f3net::cleanName(w.playerName());
+    if (out.name.empty() && w.skipping()) out.name = help_text::kNoName;  // aún se lo está poniendo
     out.place = w.playerSpace(out.pos);
     out.data = data_, out.campaign = campaign_;
     // Por la red local se ocupan primero las plazas de más: la otra es la que tiene el código
@@ -873,6 +874,7 @@ void HelpSignal::updateOnline(double now) {
         switch (e) {
             case E::kIn:
                 if (host && reporting_) break;
+                if (host && campaign_ && world_ && world_->skipping() && world_->ask(help_text::campaignCode(relay_.code()), {help_text::kCreate}, [](int) {})) break;
                 if (host) say(public_ ? std::string(help_text::kPublicOn) : help_text::code(relay_.code()));
                 else usedAt_ = now, net_.scan(now);
                 break;
@@ -950,7 +952,7 @@ void HelpSignal::leaveFor(uint32_t id, const std::string& name, bool own, bool c
         if (!f.beacon.door) return say(help_text::closed(name));
         std::string me = own || campaign || !visit_.hero ? std::string() : f3net::cleanName(GameWorld::onlineName(visit_.hero()));
         if (me.empty()) me = f3net::cleanName(world_->playerName());
-        if (me.empty()) me = "Lone Wanderer";
+        if (me.empty()) me = help_text::kNoName;
         closeDoors(), net_.lower(), guests_ = 1;  // quien va a ayudar no pide ayuda
         say(help_text::traveling(name));
         return visit_.travel(name, {f.at.ip, f.beacon.door}, me, own, debug_, campaign);
@@ -1101,6 +1103,14 @@ void HelpSignal::update(double now, GameWorld* w, bool ready, const f3net::Pose*
     world_ = w;
     net_.log = log;
     for (FriendVisit& v : visits_) v.log = log;
+    if (w && !w->inviteFriends && relay_.available()) {  // saltándose el Refugio (skip_vault.cpp)
+        w->inviteFriends = [this] {
+            if (net_.raised() || together() || visit_.calling()) return;
+            wantMode_ = 2, wantBeacon_ = 1, beaconUntil_ = codeUntil_ = now_ + kGoing;
+            askHowMany(now_);
+        };
+        w->inviting = [this] { return wantBeacon_ || (campaign_ && relay_.hosting() && !relay_.in() && now_ < codeUntil_); };
+    }
     if (w && !w->visiting()) {
         w->together = campaign_ && (net_.raised() || guestHere());
         while (w->together && !w->campaign.id) f3net::randomBytes(reinterpret_cast<uint8_t*>(&w->campaign.id), sizeof w->campaign.id);

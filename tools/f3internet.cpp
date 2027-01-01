@@ -670,7 +670,7 @@ int open(const std::string& dir) {
           "al volver el servidor, Alice aparece en la misma pantalla");
     b.cs.closeMenu();
     l = readPublic(t, b);
-    CHECK(l == (Lines{"Alice, LEVEL 1", "Megaton"}), "sale Alice, y Carol, que la ha puesto con código, no: " + joined(l));
+    CHECK(l == (Lines{"Alice, LEVEL 1", "Megaton. 1 of 2 players"}), "sale Alice, y Carol, que la ha puesto con código, no: " + joined(l));
     b.cs.closeMenu();
     l = readPublic(t, a);
     CHECK(l == Lines{help_text::kPublicNone}, "Alice no se ve a sí misma");
@@ -679,7 +679,7 @@ int open(const std::string& dir) {
     a.go(t.form("MegatonCratersideSupply"));
     t.run(12);
     l = readPublic(t, b);
-    CHECK(l.size() == 2 && l[1] == "Craterside Supply", "si se mueve, cambia: " + joined(l));
+    CHECK(l.size() == 2 && l[1] == "Craterside Supply. 1 of 2 players", "si se mueve, cambia: " + joined(l));
     b.cs.closeMenu();
     a.go(t.form("MegatonWorld"));
     const size_t cards = rooms.cards;
