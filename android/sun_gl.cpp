@@ -54,7 +54,7 @@ bool SunMap::init() {
     for (int i = 0; i < 2; ++i) {
         glActiveTexture(GLenum(GL_TEXTURE0 + unit_));
         glBindTexture(GL_TEXTURE_2D, tex_[i]);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT16, f3::SunShadow::kSide, f3::SunShadow::kSide);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT16, side_, side_);
         for (GLenum p : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, p, GL_LINEAR);
         for (GLenum p : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, p, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
@@ -71,7 +71,7 @@ bool SunMap::init() {
         }
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    F3LOG(ANDROID_LOG_INFO, "sombras del sol: mapa de %d, %.0f m alrededor", f3::SunShadow::kSide, double(reach_ / 70));
+    F3LOG(ANDROID_LOG_INFO, "sombras del sol: mapa de %d, %.0f m alrededor", side_, double(reach_ / 70));
     bad_ = false;
     return true;
 }
@@ -84,7 +84,7 @@ void SunMap::start(const float center[3], const float sun[3]) {
 
 void SunMap::begin() {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_[1 - (shown_ < 0 ? 0 : shown_)]);
-    glViewport(0, 0, f3::SunShadow::kSide, f3::SunShadow::kSide);
+    glViewport(0, 0, side_, side_);
     glEnable(GL_DEPTH_TEST), glDepthMask(GL_TRUE), glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);  // muchas paredes solo tienen una cara
     glEnable(GL_POLYGON_OFFSET_FILL), glPolygonOffset(2, 4);

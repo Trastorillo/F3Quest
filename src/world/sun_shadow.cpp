@@ -14,8 +14,8 @@ void SunShadow::aim(const float at[3], const float toSun[3], float far) {
     const float l = std::sqrt(r[0] * r[0] + r[2] * r[2]) + 1e-9f;
     r[0] /= l, r[2] /= l;
     const float u[3] = {toSun[1] * r[2] - toSun[2] * r[1], toSun[2] * r[0] - toSun[0] * r[2], toSun[0] * r[1] - toSun[1] * r[0]};
-    const float side = 0.5f / reach, deep = -0.5f / depth(), texel = 1.0f / kSide;
-    for (int k = 0; k < 3; ++k) m[k * 4] = r[k] * side, m[k * 4 + 1] = u[k] * side, m[k * 4 + 2] = toSun[k] * deep, m[k * 4 + 3] = 0;
+    const float half = 0.5f / reach, deep = -0.5f / depth(), texel = 1.0f / float(side());
+    for (int k = 0; k < 3; ++k) m[k * 4] = r[k] * half, m[k * 4 + 1] = u[k] * half, m[k * 4 + 2] = toSun[k] * deep, m[k * 4 + 3] = 0;
     for (int row = 0; row < 3; ++row) {
         const float c = m[row] * at[0] + m[4 + row] * at[1] + m[8 + row] * at[2];
         // A puntos enteros: al andar, los bordes de las sombras no bailan
@@ -24,10 +24,10 @@ void SunShadow::aim(const float at[3], const float toSun[3], float far) {
     m[15] = 1;
 }
 
-bool SunShadow::stale(const float at[3], const float toSun[3]) const {
+bool SunShadow::stale(const float at[3], const float toSun[3], bool flying) const {
     if (m[15] == 0) return true;
     const float d[3] = {at[0] - center[0], at[1] - center[1], at[2] - center[2]};
-    const float moved = wide() ? kWideMoved : kMoved;
+    const float moved = wide() ? kWideMoved : flying ? kFlyMoved : kMoved;
     return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > moved * moved || toSun[0] * sun[0] + toSun[1] * sun[1] + toSun[2] * sun[2] < (wide() ? kWideTurned : kTurned);
 }
 
@@ -55,7 +55,7 @@ bool SunShadow::casts(const std::string& key) {
 }
 
 void SunDepth::build(const SunShadow& s, const CellScene& scene, const std::vector<Image>& images, const std::function<bool(size_t)>& pick) {
-    constexpr int n = SunShadow::kSide;
+    const int n = s.side();
     at_ = s, drawn = 0, triangles = 0;
     depth_.assign(size_t(n) * n, 1.0f);
     std::vector<float> at;
@@ -106,7 +106,7 @@ void SunDepth::build(const SunShadow& s, const CellScene& scene, const std::vect
 }
 
 float SunDepth::seen(const float world[3], const float normal[3], float far) const {
-    constexpr int n = SunShadow::kSide;
+    const int n = at_.side();
     float w[3], p[3];
     for (int k = 0; k < 3; ++k) w[k] = world[k] + normal[k] * (at_.wide() ? SunShadow::kWideLift : SunShadow::kLift);
     at_.project(w, p);

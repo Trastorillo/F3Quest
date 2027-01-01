@@ -100,7 +100,7 @@ void main() {
     vW0 = aW0;
     vW1 = aW1;
     vDist = length(aPos - EYE_OF(uEye));
-    gl_Position = //EYE(uVp * vec4(aPos, 1.0));
+    gl_Position = TO_EYE(uVp * vec4(aPos, 1.0));
 })";
 
 const char* kTerrainFs = R"(#version 300 es
@@ -245,7 +245,7 @@ void main() {
     vCol = aCol;
     vFall = fxFall(mat3(uModel) * nrm, EYE_OF(uEye) - w.xyz);
     vDist = length(w.xyz - EYE_OF(uEye));
-    gl_Position = //EYE(uVp * w);
+    gl_Position = TO_EYE(uVp * w);
 })";
 
 const char* kObjectFs = R"(#version 300 es
@@ -501,7 +501,7 @@ uniform vec3 uEye;
 out vec3 vDir;
 void main() {
     vDir = aPos;
-    gl_Position = SKY_EYE(uVp * vec4(EYE_OF(uEye) + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
+    gl_Position = TO_EYE(uVp * vec4(EYE_OF(uEye) + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
 })";
 
 const char* kSkyFs = R"(#version 300 es
@@ -1781,9 +1781,9 @@ void ExteriorView::castSun(const float player[3], float load) {
     }
     if (sunMap_.ready()) {
         const float* c = sunMap_.now().center;
-        if (std::hypot(player[0] - c[0], player[1] - c[1]) > f3::SunShadow::kReach * 0.5f) sunMap_.forget(), sunOn_ = 0;  // ha saltado a otro sitio
+        if (std::hypot(player[0] - c[0], player[1] - c[1]) > f3::SunShadow::kReach * (wideMap_.ready() ? 1.0f : 0.5f)) sunMap_.forget(), sunOn_ = 0;  // ha saltado a otro sitio
     }
-    if (!sunMap_.working() && (!sunMap_.ready() || sunMap_.now().stale(player, sky.sunDir))) {
+    if (!sunMap_.working() && (!sunMap_.ready() || sunMap_.now().stale(player, sky.sunDir, flying_ && wideMap_.ready()))) {
         sunMap_.start(player, sky.sunDir);
         sunList_.clear(), sunNext_ = 0;
         const f3::SunShadow& at = sunMap_.next();
@@ -1798,10 +1798,11 @@ void ExteriorView::castSun(const float player[3], float load) {
         }
         std::sort(sunList_.begin(), sunList_.end(), [](const SunCaster& a, const SunCaster& b) { return a.model < b.model; });
     }
-    wideShadows(player, sky.sunDir);
+    if (farShade_) wideShadows(player, sky.sunDir);
+    const bool wide = farShade_ && wideMap_.working();
     // Cada mapa es una pasada aparte: si los dos están a medias, un fotograma cada uno
     wideTurn_ = !wideTurn_ && sunMap_.ready();
-    if (sunMap_.working() && !(wideTurn_ && wideMap_.working())) {
+    if (sunMap_.working() && !(wideTurn_ && wide)) {
         sunMap_.begin();
         const long most = !sunMap_.ready() ? kSunFirst : sunTight_ ? kSunTight : kSunTriangles;
         long drawn = 0;
@@ -1813,7 +1814,7 @@ void ExteriorView::castSun(const float player[3], float load) {
                 if (g.shadow) sunMap_.draw(g.vao, g.count, g.tex, g.alphaRef), drawn += g.count / 3;
         }
         sunMap_.end(sunNext_ >= sunList_.size());
-    } else if (wideMap_.working()) {
+    } else if (wide) {
         drawWide();
     }
     if (wideMap_.ready()) wideOn_ = std::min(1.0f, wideOn_ + 0.03f);
@@ -1858,9 +1859,9 @@ void ExteriorView::wideShadows(const float player[3], const float sun[3]) {
 
 void ExteriorView::drawWide() {
     wideMap_.begin();
-    const long most = sunTight_ ? kSunTight : kSunTriangles;
+    const long most = sunTight_ ? kWideTight : kWideTriangles;
     long drawn = 0;
-    for (size_t end = std::min(wideList_.size(), wideNext_ + kSunObjects); wideNext_ < end && drawn < most; ++wideNext_) {
+    for (size_t end = std::min(wideList_.size(), wideNext_ + kWideObjects); wideNext_ < end && drawn < most; ++wideNext_) {
         const SunCaster& s = wideList_[wideNext_];
         if (s.cell->doors.shapeDeltas(int(s.placement))) continue;
         wideMap_.place(s.cell->data->scene.placements[s.placement].m);
@@ -2064,7 +2065,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             spotT_.begin(groundSpots_, eye, kSpotFar);
             sunT_.set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         }
-        if (farTerrain_) (distant ? sunTF_ : sunT_).setWide(wideMap_.now().m, wideOn_, sunShade);
+        if (farTerrain_) (distant ? sunTF_ : sunT_).setWide(wideMap_.now().m, farShade_ ? wideOn_ : 0, sunShade);
         for (int i = 0; i < f3::kMaxLandLayers; ++i) glUniform1i(tu_.layer[i], 1 + i);
         for (const auto& [far, cell] : ground_) {
             const Cell& c = *cell;
@@ -2146,7 +2147,7 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
             (ou == &os_ ? spotS_ : spotC_).begin(spots_, eye, kSpotFar);
             (ou == &os_ ? sunS_ : sunC_).set(sunMap_.now().m, sunOn_, sunSoft_, sunShade);
         }
-        if (farTerrain_) (far ? sunF_[solid] : ou == &os_ ? sunS_ : sunC_).setWide(wideMap_.now().m, wideOn_, sunShade);
+        if (farTerrain_) (far ? sunF_[solid] : ou == &os_ ? sunS_ : sunC_).setWide(wideMap_.now().m, farShade_ ? wideOn_ : 0, sunShade);
         glUniform1iv(ou->holeBits, kHoleSide, holeBits_);
         glUniform1f(ou->show, 1);
         glUniform2f(ou->holeCell0, float(centerX_ - kTerrainRadius) * f3::kExteriorCellSize,

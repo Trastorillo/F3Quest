@@ -21,6 +21,7 @@ struct SunShadow {
     static constexpr float kReach = 4500;          // del centro al borde, y del ojo a donde se acaban: 64 m, unos 6 cm por punto
     static constexpr float kDepth = 14000;         // hacia el sol y hacia el otro lado
     static constexpr float kMoved = 700;           // lo que se aparta el jugador antes de rehacerlo
+    static constexpr float kFlyMoved = 1500;       // y volando: a donde no llega, llega el ancho
     static constexpr float kTurned = 0.9999976f;   // y lo que gira el sol (coseno de 0,125 grados: un segundo de juego normal)
     static constexpr float kLift = 8;              // se mira un poco por encima de la superficie, que si no se da sombra a sí misma
     static constexpr float kFade = 0.12f;          // se apaga en el último trozo antes del borde
@@ -29,12 +30,14 @@ struct SunShadow {
     static constexpr float kSoft = 0.8f;           // separación de las cuatro lecturas, en puntos
     static constexpr float kNear = 900, kBlend = 500;  // las cuatro, hasta 13 m del ojo; se van juntando, y más allá basta una
 
-    // El ancho: 514 m, medio metro por punto, y solo lo grande. Se aguanta más antes de rehacerlo, que de lejos no se nota
-    static constexpr float kWide = 36000, kWideLift = 60, kWideLeast = 350, kWideMoved = 5400;
+    // El ancho: 514 m, un metro por punto, y solo lo grande. Se aguanta más antes de rehacerlo, que de lejos no se nota
+    static constexpr float kWide = 36000, kWideLift = 90, kWideLeast = 350, kWideMoved = 5400;
     static constexpr float kWideTurned = 0.9998477f;  // un grado: ocho segundos
 
     float reach = kReach;
+    static constexpr int kWideSide = 1024;
     bool wide() const { return reach > kReach; }
+    int side() const { return wide() ? kWideSide : kSide; }
     float depth() const { return wide() ? reach * 1.5f : kDepth; }  // con el sol bajo, lo del borde queda casi a esa distancia
 
     float m[16] = {};      // mundo -> 0..1 en los tres ejes, por columnas; z crece alejándose del sol
@@ -42,7 +45,7 @@ struct SunShadow {
 
     void aim(const float at[3], const float toSun[3], float reach = kReach);
     // ¿Hay que hacer otro para este sitio y este sol?
-    bool stale(const float at[3], const float toSun[3]) const;
+    bool stale(const float at[3], const float toSun[3], bool flying = false) const;
     // ¿Cae dentro, él o su sombra?
     bool covers(const float at[3], float radius) const;
     void project(const float world[3], float out[3]) const;

@@ -111,7 +111,7 @@ private:
 // Dos mapas: el que se lee y el que se está haciendo
 class SunMap {
 public:
-    explicit SunMap(float reach = f3::SunShadow::kReach, GLint unit = kSunUnit) : reach_(reach), unit_(unit) {}
+    explicit SunMap(float reach = f3::SunShadow::kReach, GLint unit = kSunUnit) : reach_(reach), unit_(unit), side_(reach > f3::SunShadow::kReach ? f3::SunShadow::kWideSide : f3::SunShadow::kSide) {}
     bool ok() const { return !bad_; }
     bool ready() const { return shown_ >= 0; }
     bool working() const { return working_; }
@@ -131,6 +131,7 @@ public:
 private:
     float reach_;
     GLint unit_;
+    GLsizei side_;
     bool init();
     f3::SunShadow at_[2];
     GLuint tex_[2] = {}, fbo_[2] = {}, prog_ = 0;

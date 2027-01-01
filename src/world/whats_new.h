@@ -4,14 +4,14 @@
 #include <ctime>
 
 namespace f3 {
-constexpr int kNews = 370;
-constexpr const char* kNewsTitle = "What's new in F3Quest 3.7";
+constexpr int kNews = 380;
+constexpr const char* kNewsTitle = "What's new in F3Quest 3.8";
 struct NewsItem { const char *what, *more; };
 constexpr NewsItem kNewsItems[] = {
-    {"Ten Vertibirds to find", "Parked around the Wasteland, ready to fly. Each one stays where you leave it."},
-    {"A wider horizon", "From the air you see much farther, all the way to the edge of the map."},
-    {"The edge of the map", "On foot you can no longer cross it, and a Vertibird turns back by itself."},
-    {"Back to your PC (test)", "Export also writes .fos copies of saves that came from a PC. Keep your original."},
+    {"Shadows in the distance", "Buildings now cast their shadows from far away, not only when you get close."},
+    {"A smoother flight", "What is ahead of your Vertibird loads first, and appears little by little."},
+    {"Gentler weather", "Light and fog change slowly when you fly from one region to another."},
+    {"A cooler headset", "If it gets too warm, the picture drops a step in resolution until it cools down."},
 };
 constexpr const char* kNewsHow = "Where to find a Vertibird";
 constexpr const char* kNewsSteps[] = {

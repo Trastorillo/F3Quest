@@ -198,6 +198,7 @@ public:
     void highlight(bool on) { ptrShown_ = on; }
     // El cielo a otra hora, para ver la luz: se suma a la de la partida hasta quitarlo (el reloj, las misiones y los horarios no cambian)
     void skipHours(float hours);
+    void farShadows(bool on) { farShade_ = on; }  // las del mapa ancho (far_test.h)
     void holdStill(bool on) { steady_ = on; }  // que no cambie hasta dónde se ve lo menudo (far_test.h)
     float skipped() const { return sky_.shift(); }
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
@@ -308,7 +309,10 @@ private:
     long wideTris_ = 0;
     int wideMade_ = 0;
     float wideOn_ = 0;
-    bool wideTurn_ = false;
+    bool wideTurn_ = false, farShade_ = true;
+    // En pocos trozos: cada uno cuesta traer y guardar el mapa entero, lleve lo que lleve
+    static constexpr long kWideTriangles = 60000, kWideTight = 40000;
+    static constexpr size_t kWideObjects = 200;
     void wideShadows(const float player[3], const float sun[3]);
     void drawWide();
     struct Lit { float seen = 1, goal = 1; unsigned asked = 0, frame = 0; };

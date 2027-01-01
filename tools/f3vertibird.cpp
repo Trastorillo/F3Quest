@@ -1177,19 +1177,19 @@ int priorities() {
     check(near.close(0, 0, false) && near.close(2, 0, false) && !near.close(3, 0, false) && !near.close(-3, 2, true), "los edificios de verdad, a menos de dos celdas");
     for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.6f, 1000, 1 / 36.0f);
     fits = fits && far == FlightView::kFine && FlightView::afford(far, 0.8f, 1000, 1) == far && FlightView::afford(far, 0, 1000, 1) == far;
-    // La prueba de lo lejano: 2 ms de menos con un solo ojo, aunque entretanto la escena se vaya cargando
+    // La prueba de las sombras lejanas: 2 ms de menos sin ellas, aunque entretanto la escena se vaya cargando
     FarTest ft;
     ft.start();
     double lag = 20, clock = 640;
     for (int i = 0; i < 36 * 60 && ft.on(); ++i) {
-        const double now = 18 + i * 0.002 - (ft.look() == FarTest::kLeft ? 2 : 0);
+        const double now = 18 + i * 0.002 - (ft.look() == FarTest::kWithout ? 2 : 0);
         lag += (now - lag) * 0.15;  // el contador va con retraso
-        clock += ((ft.look() == FarTest::kLeft ? 560 : 640) - clock) * 0.15;  // y el reloj baja cuando hay menos que hacer
+        clock += ((ft.look() == FarTest::kWithout ? 560 : 640) - clock) * 0.15;  // y el reloj baja cuando hay menos que hacer
         if (i % 9 == 0) ft.sample(float(lag * 640 / clock), float(clock));
         ft.advance(1 / 36.0);
     }
     const bool measured = ft.done() && std::fabs(ft.saves() - 2) < 0.1 && ft.label() == "2.0 MS";
-    std::printf("prueba de lo lejano: ahorra %.2f ms (%s)%s\n", ft.saves(), ft.label().c_str(), measured ? "" : " MAL");
+    std::printf("prueba de las sombras lejanas: cuestan %.2f ms (%s)%s\n", ft.saves(), ft.label().c_str(), measured ? "" : " MAL");
     fits = fits && measured;
     for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.6f, 3000, 1 / 36.0f);
     check(fits && far == FlightView::kCoarse, "lo lejano se ajusta a lo que aguanta la gráfica");

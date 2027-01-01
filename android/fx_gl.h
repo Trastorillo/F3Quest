@@ -119,7 +119,6 @@ inline std::string expand(const char* src, bool effects = true, bool close = tru
     s.insert(s.find('\n') + 1, spotDefines() + sunDefines());
     if (relief && effects && close) s.insert(s.find('\n') + 1, reliefDefines());
     if (relief && effects && !close) s.insert(s.find('\n') + 1, "#define SUNFAR\n");
-    put("//EYE", close ? "TO_EYE" : "FAR_EYE");
     put("//RELIEFVS", reliefVertexCode());
     put("//RELIEFFS", reliefFragmentCode());
     put("//SPOTIN", std::string(spotCode()) + insideSpotCode());
