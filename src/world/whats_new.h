@@ -8,10 +8,10 @@ constexpr int kNews = 380;
 constexpr const char* kNewsTitle = "What's new in F3Quest 3.8";
 struct NewsItem { const char *what, *more; };
 constexpr NewsItem kNewsItems[] = {
-    {"Shadows in the distance", "Buildings now cast their shadows from far away, not only when you get close."},
-    {"A smoother flight", "What is ahead of your Vertibird loads first, and appears little by little."},
+    {"Shadows in the distance", "Buildings now cast shadows from far away, not just up close."},
+    {"A smoother flight", "What is ahead of your Vertibird loads first and fades in."},
     {"Gentler weather", "Light and fog change slowly when you fly from one region to another."},
-    {"A cooler headset", "If it gets too warm, the picture drops a step in resolution until it cools down."},
+    {"A cooler headset", "Resolution drops a step if it gets too warm, until it cools."},
 };
 constexpr const char* kNewsHow = "Where to find a Vertibird";
 constexpr const char* kNewsSteps[] = {

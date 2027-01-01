@@ -1181,7 +1181,7 @@ int priorities() {
     FarTest ft;
     ft.start();
     double lag = 20, clock = 640;
-    for (int i = 0; i < 36 * 60 && ft.on(); ++i) {
+    for (int i = 0; i < 36 * 70 && ft.on(); ++i) {
         const double now = 18 + i * 0.002 - (ft.look() == FarTest::kWithout ? 2 : 0);
         lag += (now - lag) * 0.15;  // el contador va con retraso
         clock += ((ft.look() == FarTest::kWithout ? 560 : 640) - clock) * 0.15;  // y el reloj baja cuando hay menos que hacer

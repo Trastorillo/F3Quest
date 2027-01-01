@@ -12,9 +12,9 @@ namespace f3 {
 class FarTest {
 public:
     enum Look { kWith, kWithout };
-    static constexpr int kLooks = 2, kRounds = 5;
+    static constexpr int kLooks = 2, kRounds = 6;  // pares: lo que se vaya cargando la escena cuenta igual en los dos
     static constexpr double kMhz = 640;  // el reloj de siempre en una Quest 3 con el juego
-    static constexpr double kTurn = 6, kSettle = 1;  // segundos de cada una, y los primeros que no cuentan: el contador va con retraso
+    static constexpr double kTurn = 5, kSettle = 1;  // segundos de cada una, y los primeros que no cuentan: el contador va con retraso
 
     void start() { *this = FarTest(), on_ = true; }
     bool on() const { return on_; }
