@@ -15,7 +15,7 @@ namespace f3 {
 
 // Los asientos: el del piloto, el de su lado, donde se ve cada invitado, y uno de atrás, donde ve al otro. turn: cuánto está girado
 struct VertibirdSeat { float eye[3], floor[3], turn; };
-constexpr float kRadioWide = 43, kRadioHigh = 26;  // la pantalla de la radio (cabin_radio.h)
+constexpr float kRadioWide = 38, kRadioHigh = 23;  // la pantalla de la radio (cabin_radio.h)
 constexpr const char* kRadioTexture = "textures\\f3quest\\radio.dds";
 constexpr float kRaise = 10;  // los dos de delante, algo más altos que en el juego: así se ve por encima del salpicadero
 constexpr VertibirdSeat kVertibirdSeats[3] = {{{44, -316, 179 + kRaise}, {44, -306, 92 + kRaise}, 0}, {{-45, -315, 179 + kRaise}, {-45, -305, 92 + kRaise}, 0}, {{50, -98, 240}, {60, -98, 153}, -1.5707963f}};
@@ -137,7 +137,7 @@ struct VertibirdModel {
     float room[2][3] = {};  // entre qué dos esquinas cabe la cabina con lo que lleva dentro
 };
 bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* error = nullptr);
-// Cada pieza donde toca. eye: la cabina solo se pinta de cerca
+// Cada pieza donde toca. eye: desde dentro se pinta la cabina, y desde fuera, el casco
 void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]);
 
 // Esa caja, con un palmo de más: lo que va con la cabina en SpaceWarp

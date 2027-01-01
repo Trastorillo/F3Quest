@@ -424,7 +424,7 @@ void moveShape(NifShape& s, const NifXform& x) {
 // no se ve por dónde se va. Se quita todo lo que hay por delante del arco de los pilotos y por encima del salpicadero, este baja un
 // poco, y en su lugar van unas costillas del mismo metal. Medidas en las de la cabina
 
-constexpr float kArch = -109.5f, kSill = -70, kWallSill = -78, kBoxTop = -50, kDrop = 8;  // el arco; el borde del salpicadero y el de las paredes; el cajón de las pantallas
+constexpr float kArch = -109.5f, kSill = -70, kWallSill = -78, kDrop = 8;  // el arco; el borde del salpicadero y el de las paredes
 
 struct Corner { float p[3], n[3], uv[2], tan[4] = {127, 0, 0, 127}, color[4] = {255, 255, 255, 255}; };
 
@@ -556,9 +556,7 @@ void openCockpit(NifModel& cabin) {
             }
             if (!si && inPane(g)) continue;
             if (g[0].p[1] > kArch && g[1].p[1] > kArch && g[2].p[1] > kArch) { keep.push_back(g); continue; }
-            // El cajón de las pantallas, entre los dos asientos, asoma algo más
-            const bool box = si == 1 && std::fabs(mid[0]) < 22.5f && mid[1] < -185;
-            split(g, 2, box ? kBoxTop : si ? kSill : kWallSill, low, high);
+            split(g, 2, si ? kSill : kWallSill, low, high);
             if (low.size() > 2) keep.push_back(low);
             if (high.size() < 3) continue;
             split(high, 1, kArch, front, back);
@@ -589,10 +587,10 @@ void openCockpit(NifModel& cabin) {
             rib(keep, {{0, -204, -62}, {0, -197, -36}, {0, -178, -15}, {0, -148, -4}, {0, -109, 0}}, 1.8f);
             for (const float x : {1.0f, -1.0f}) rib(keep, {{x * 88, -189, -70}, {x * 86, -178, -38}, {x * 80, -160, -14}, {x * 73, -136, -4}, {x * 66, -108, -1}}, 1.8f);
             rib(keep, {{111, -150, -77}, {103, -152, -44}, {82, -157, -13}, {40, -159, -7}, {0, -160, -6}, {-40, -159, -7}, {-82, -157, -13}, {-103, -152, -44}, {-111, -150, -77}}, 1.8f);
-            // La tapa del cajón
+            // Lo que queda del cajón de las pantallas, entre los dos asientos, se tapa: encima va el monitor de la radio
             std::vector<Corner> lid;
             for (const auto& q : {std::pair<float, float>{-22, -207}, {22, -207}, {22, -193}, {-22, -193}})
-                lid.push_back({{q.first, q.second, kBoxTop}, {0, 0, 1}, {0.875f + q.first * 0.001f, 0.6f + (q.second + 200) * 0.003f}});
+                lid.push_back({{q.first, q.second, kSill}, {0, 0, 1}, {0.875f + q.first * 0.001f, 0.6f + (q.second + 200) * 0.003f}});
             keep.push_back(lid);
             // Detrás de la pared del fondo, que tiene rendijas entre las costillas y se veía el cielo
             constexpr float kBack[3][2] = {{197, -72}, {227, -8}, {227, 68}};  // y, z
@@ -608,6 +606,7 @@ void openCockpit(NifModel& cabin) {
 }
 
 // Lo que lleva a bordo, todo del juego. En las medidas de la cabina; turn, en cuartos de vuelta
+constexpr float kCabinAt[3] = {0, -200, 220};  // la cabina, en las medidas de la nave
 struct Thing { const char* model; float x, y, z, turn; };
 constexpr Thing kThings[] = {
     {"clutter\\footlocker\\footlocker01", -26, 172, -67, 1},
@@ -621,7 +620,72 @@ constexpr Thing kThings[] = {
     {"dungeons\\vault\\lights\\vemergencylightsconce01", 0, -4, 66.5f, 0},
 };
 
-constexpr float kRadioFront = -192.4f, kRadioTop = -50.5f;  // la pantalla de la radio
+// El monitor de la radio: el tubo de un televisor del juego, sin su mueble, mirando a los asientos. La imagen va pegada al cristal, que es
+// algo abombado. En las medidas del televisor: lo que ocupa de ancho, el centro del cristal y a qué altura empieza el tubo
+constexpr float kRadioAt[3] = {0, -186, -54};
+constexpr float kTvHalf = 13.7f, kTvMid = 25.7f, kTvGlass = -3.6f, kTvFoot = 11.1f, kTvScale = kRadioWide / 2 / kTvHalf;
+
+// Un punto del televisor, en la cabina
+std::array<float, 3> fromTv(float x, float y, float z) { return {kRadioAt[0] - x * kTvScale + kCabinAt[0], kRadioAt[1] - (y - kTvGlass) * kTvScale + kCabinAt[1], kRadioAt[2] + (z - kTvMid) * kTvScale + kCabinAt[2]}; }
+
+// Parte el televisor: case_, lo que se queda de él, y glass, el cristal con la imagen de la radio encima
+bool radioMonitor(const NifShape& tv, NifShape& case_, NifShape& glass) {
+    if (tv.uvs.size() / 2 != tv.positions.size() / 3) return false;
+    const auto at = [&](size_t i) { return &tv.positions[size_t(tv.indices[i]) * 3]; };
+    std::vector<uint16_t> rest;
+    std::vector<size_t> front;
+    for (size_t t = 0; t + 2 < tv.indices.size(); t += 3) {
+        bool foot = true, pane = true;
+        for (size_t k = t; k < t + 3; ++k) {
+            const float *p = at(k), *uv = &tv.uvs[size_t(tv.indices[k]) * 2];
+            foot = foot && p[2] < kTvFoot, pane = pane && p[1] < -2.4f && p[2] > 12.9f && uv[0] < 0.44f && uv[1] < 0.35f;
+        }
+        if (pane) front.push_back(t);
+        else if (!foot) rest.insert(rest.end(), {tv.indices[t], tv.indices[t + 1], tv.indices[t + 2]});
+    }
+    if (front.empty()) return false;
+    case_ = tv, case_.indices = std::move(rest);
+    for (size_t v = 0; v + 2 < case_.positions.size(); v += 3) {
+        const auto p = fromTv(case_.positions[v], case_.positions[v + 1], case_.positions[v + 2]);
+        std::copy(p.begin(), p.end(), &case_.positions[v]);
+        if (v + 2 < case_.normals.size()) case_.normals[v] *= -1, case_.normals[v + 1] *= -1;
+    }
+    glass = NifShape();
+    const auto add = [&](const std::array<float, 3>& p, float u, float v) {
+        glass.positions.insert(glass.positions.end(), p.begin(), p.end());
+        glass.normals.insert(glass.normals.end(), {0.0f, 1.0f, 0.0f}), glass.uvs.insert(glass.uvs.end(), {u, v});
+        return uint16_t(glass.positions.size() / 3 - 1);
+    };
+    for (const size_t t : front)  // el cristal entero, del color del fondo de la pantalla
+        for (size_t k = t; k < t + 3; ++k) glass.indices.push_back(add(fromTv(at(k)[0], at(k)[1], at(k)[2]), 0.004f, 0.004f));
+    // Y delante la imagen, a la distancia del cristal en cada punto
+    const auto depth = [&](float x, float z) {
+        for (const size_t t : front) {
+            const float *a = at(t), *b = at(t + 1), *c = at(t + 2);
+            const float d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+            if (std::fabs(d) < 1e-6f) continue;
+            const float u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
+            if (u > -0.001f && v > -0.001f && u + v < 1.001f) return u * a[1] + v * b[1] + (1 - u - v) * c[1];
+        }
+        return kTvGlass;
+    };
+    constexpr int kAcross = 10, kDown = 8;
+    const float halfHigh = kTvHalf * kRadioHigh / kRadioWide;
+    const uint16_t first = uint16_t(glass.positions.size() / 3);
+    for (int j = 0; j <= kDown; ++j)
+        for (int i = 0; i <= kAcross; ++i) {
+            const float u = float(i) / kAcross, v = float(j) / kDown, x = (u * 2 - 1) * kTvHalf, z = kTvMid + (1 - v * 2) * halfHigh;
+            add(fromTv(x, depth(x, z) - 0.25f, z), u, v);
+        }
+    for (int j = 0; j < kDown; ++j)
+        for (int i = 0; i < kAcross; ++i) {
+            const int a = first + j * (kAcross + 1) + i, c = a + kAcross + 1;
+            for (const int v : {a, c, c + 1, a, c + 1, a + 1}) glass.indices.push_back(uint16_t(v));
+        }
+    glass.unlit = true, glass.name = "Radio", glass.diffuse = kRadioTexture;
+    for (float& e : glass.emissive) e = 1;
+    return true;
+}
 
 // Sus luces: la de atrás, la del paso y el resplandor de los mandos
 struct Glow { float x, y, z, r, g, b, radius; };
@@ -643,8 +707,6 @@ void around(const float at[3], int axis, float angle, float m[16]) {
 }
 
 constexpr float kWing[2][3] = {{148, -149, 267}, {-148, -149, 267}}, kHub[2][3] = {{367, -149, 434}, {-368, -149, 434}};
-constexpr float kCabinAt[3] = {0, -200, 220};
-
 }  // namespace
 
 // Si el triángulo que empieza en el índice t no tiene ningún agujero en su textura
@@ -727,19 +789,13 @@ bool buildVertibird(const GameData& data, VertibirdModel& out, std::string* erro
             x.t[0] = g.x + kCabinAt[0], x.t[1] = g.y + kCabinAt[1], x.t[2] = g.z + kCabinAt[2];
             for (NifShape& s : one.shapes) moveShape(s, x), things.shapes.push_back(std::move(s));
         }
+        // La radio. La imagen de la pantalla la pone quien la pinta
+        NifModel tv, radio;
+        if (load("meshes\\furniture\\suburban\\tvset.nif", tv))
+            for (const NifShape& s : tv.shapes)
+                if (NifShape body, glass; radio.shapes.empty() && radioMonitor(s, body, glass)) things.shapes.push_back(std::move(body)), radio.shapes.push_back(std::move(glass));
         if (!things.shapes.empty()) out.part[V::kThings] = addPiece(sc, std::move(things), "vertibird|9");
-        // La pantalla de la radio, delante del cajón de las del juego. La imagen la pone quien la pinta
-        NifShape screen;
-        for (const auto& [x, z] : {std::pair<float, float>{kRadioWide / 2, kRadioTop}, {kRadioWide / 2, kRadioTop - kRadioHigh}, {-kRadioWide / 2, kRadioTop - kRadioHigh}, {-kRadioWide / 2, kRadioTop}}) {
-            for (const float v : {x + kCabinAt[0], kRadioFront + kCabinAt[1], z + kCabinAt[2]}) screen.positions.push_back(v);
-            for (const float v : {0.0f, 1.0f, 0.0f}) screen.normals.push_back(v);
-            screen.uvs.push_back(x > 0 ? 0.0f : 1.0f), screen.uvs.push_back(z == kRadioTop ? 0.0f : 1.0f);
-        }
-        screen.indices = {0, 1, 2, 0, 2, 3}, screen.unlit = true, screen.name = "Radio", screen.diffuse = kRadioTexture;
-        for (float& e : screen.emissive) e = 1;
-        NifModel radio;
-        radio.shapes.push_back(std::move(screen));
-        out.part[V::kScreen] = addPiece(sc, std::move(radio), "vertibird|10");
+        if (!radio.shapes.empty()) out.part[V::kScreen] = addPiece(sc, std::move(radio), "vertibird|10");
         for (const Glow& g : kGlows) {
             PointLight l{};
             l.colorG[0] = g.r, l.colorG[1] = g.g, l.colorG[2] = g.b, l.radius = g.radius;
@@ -789,11 +845,12 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]) {
     using V = VertibirdModel;
     float base[16];
     v.matrix(base);
-    const float dx = eye[0] - v.pos[0], dy = eye[1] - v.pos[1], dz = eye[2] - v.pos[2];
+    const float dz = eye[2] - v.pos[2];
     const float a = v.yaw + kPi, x = std::cos(a) * (eye[0] - v.pos[0]) + std::sin(a) * (eye[1] - v.pos[1]), y = std::cos(a) * (eye[1] - v.pos[1]) - std::sin(a) * (eye[0] - v.pos[0]);
-    // Desde dentro el casco sobra: solo se le ven trozos del tren de aterrizaje metidos en la cabina
-    const bool inside = m.cabin() && std::fabs(x) < 150 && y > -412 && y < 25 && dz > 85 && dz < 295;
-    const bool near = dx * dx + dy * dy + dz * dz < 2500.0f * 2500.0f, fast = v.power > 0.45f;
+    // Desde dentro el casco sobra: solo se le ven trozos del tren de aterrizaje metidos en la cabina. Y desde fuera sobra la cabina: el
+    // casco no tiene por dónde verla, y las paredes y los marcos asomaban por la chapa
+    const bool inside = m.cabin() && std::fabs(x) < 150 && std::hypot(x, std::min(0.0f, y + 310)) < 155 && y > -412 && y < 25 && dz > 85 && dz < 295;
+    const bool fast = v.power > 0.45f;
     for (size_t i = 0; i < m.scene.lights.size() && i < std::size(kGlows); ++i) {
         const float at[3] = {kGlows[i].x + kCabinAt[0], kGlows[i].y + kCabinAt[1], kGlows[i].z + kCabinAt[2]};
         v.toWorld(at, m.scene.lights[i].pos);
@@ -803,7 +860,7 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]) {
         Placement& p = m.scene.placements[size_t(m.part[k])];
         const int side = k == V::kRightEngine || k == V::kRightProp || k == V::kRightBlur;
         const bool prop = k == V::kLeftProp || k == V::kRightProp, blur = k == V::kLeftBlur || k == V::kRightBlur;
-        p.hidden = !v.here || ((k == V::kCabin || k == V::kSeats || k == V::kThings || k == V::kScreen) && !near) || (blur && !fast) || (k == V::kHull && inside);
+        p.hidden = !v.here || ((k == V::kCabin || k == V::kSeats || k == V::kThings || k == V::kScreen) && !inside) || (blur && !fast) || (k == V::kHull && inside);
         if (p.hidden) continue;
         std::memcpy(p.m, base, sizeof base);
         float t[16];
@@ -817,7 +874,7 @@ void poseVertibird(VertibirdModel& m, const Vertibird& v, const float eye[3]) {
 }
 
 void Vertibird::radioScreen(float middle[3], float right[3], float top[3]) const {
-    const float a[3] = {0, kRadioFront + kCabinAt[1], kRadioTop - kRadioHigh / 2 + kCabinAt[2]}, b[3] = {a[0] - kRadioWide / 2, a[1], a[2]}, c[3] = {a[0], a[1], a[2] + kRadioHigh / 2};
+    const float a[3] = {kRadioAt[0] + kCabinAt[0], kRadioAt[1] + kCabinAt[1], kRadioAt[2] + kCabinAt[2]}, b[3] = {a[0] - kRadioWide / 2, a[1], a[2]}, c[3] = {a[0], a[1], a[2] + kRadioHigh / 2};
     toWorld(a, middle), toWorld(b, right), toWorld(c, top);
 }
 

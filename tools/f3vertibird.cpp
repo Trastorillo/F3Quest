@@ -930,6 +930,31 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     VertibirdModel m;
     std::string err;
     if (!buildVertibird(gd, m, &err) || !m.cabin()) return std::puts("sin cabina"), 1;
+    {
+        // De dónde se ve cada cosa: la cabina, solo desde los asientos; por fuera, rodeándolo a pie hasta donde deja, solo el casco
+        using V = VertibirdModel;
+        Vertibird still;
+        still.here = true, still.yaw = 0.7f, still.pos[0] = 900, still.pos[1] = -400, still.pos[2] = 50;
+        const auto seen = [&](int k) { return m.part[k] >= 0 && !m.scene.placements[size_t(m.part[k])].hidden; };
+        const auto rooms = [&] { return seen(V::kCabin) + seen(V::kSeats) + seen(V::kThings) + seen(V::kScreen); };
+        int seats = 0, around = 0, both = 0;
+        for (const auto& s : kVertibirdSeats) {
+            float eye[3];
+            still.toWorld(s.eye, eye), poseVertibird(m, still, eye);
+            seats += rooms() == 4 && !seen(V::kHull);
+        }
+        for (int x = -700; x <= 700; x += 35)
+            for (int y = -900; y <= 900; y += 35)
+                for (const int tall : {70, 120, 135}) {
+                    float feet[3] = {still.pos[0] + float(x), still.pos[1] + float(y), still.pos[2]};
+                    still.collide(feet);
+                    const float eye[3] = {feet[0], feet[1], feet[2] + float(tall)};
+                    poseVertibird(m, still, eye);
+                    ++around, both += rooms() > 0 || !seen(V::kHull);
+                }
+        std::printf("  desde los asientos %d de %zu; a pie, %d sitios y %d mal\n", seats, std::size(kVertibirdSeats), around, both);
+        check(seats == int(std::size(kVertibirdSeats)) && !both, "por fuera solo se pinta el casco, y por dentro la cabina");
+    }
     size_t walls = 0;
     for (const Occluders::Model& w : m.walls.models) walls += w.twoSided.size();
     std::printf("la cabina tapa con %zu triángulos\n", walls);
