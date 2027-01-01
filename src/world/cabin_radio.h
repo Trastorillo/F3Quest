@@ -17,10 +17,13 @@ class CabinRadio {
 public:
     static constexpr int kWide = 416, kHigh = 252, kRows = 5;
     enum State { kOff, kTuning, kOn, kFailed };
-    enum Button { kPlace, kSwitch, kPrev, kNext, kQuieter, kLouder };
+    enum Button { kPlace, kSwitch, kPrev, kNext, kQuieter, kLouder, kMore };
     struct Item { std::string id, name, info; };
     std::function<void(const std::string& code)> look;  // pedir una lista: "?" los países, "" las más oídas, o las de ese país
     std::function<void(const std::string& id)> play;    // vacío: apagarla
+
+    std::function<void()> more;                         // los asientos y el armario: con él, un botón en vez de la última fila
+    int rows() const { return more ? kRows - 1 : kRows; }
 
     // A bordo o fuera de él: al subir pide la primera lista y suena lo que haya puesto; al bajar se calla
     void aboard(bool yes);

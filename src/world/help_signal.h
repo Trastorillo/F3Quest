@@ -21,6 +21,7 @@
 #include "net/public_list.h"
 #include "net/relay.h"
 #include "net/voice.h"
+#include "world/cabin_crew.h"
 #include "world/friend_visit.h"
 
 namespace f3 {
@@ -173,6 +174,10 @@ constexpr const char* kNoReply = "Your friend's game is not responding.";
 // Coger y dejar cosas allí (friend_items.h)
 constexpr const char* kStays = "This has to stay in your friend's game.";
 constexpr const char* kNotHere = "You cannot leave this in your friend's game.";
+// El Vertibird (cabin_crew.h)
+constexpr const char* kLockerFriends = "Only players the host has saved as friends can open this locker.";
+inline std::string wantsLocker(const std::string& name) { return name + " wants to open the Vertibird locker. Only your saved friends can. ADD FRIEND is in the pause menu."; }
+inline std::string wantsControls(const std::string& name) { return name + " would like to fly. You can give them the controls in SEATS AND LOCKER."; }
 inline std::string far(const std::string& name) { return name + " (not on this map)"; }
 inline std::string elsewhere(const std::string& name) { return mark(name) + " (not on this map)"; }
 inline std::string traveling(const std::string& name) { return "Traveling to " + name + "..."; }
@@ -289,6 +294,9 @@ public:
     bool busy() const { return net_.busy() || visit_.busy() || visit2_.busy() || relay_.active() || desk_.serving(); }
     bool travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id): pregunta con qué personaje. false: no se puede, y ya se ha dicho
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
+    // Quién va en cada asiento del Vertibird. aboard: el jugador. En cada fotograma, también jugando solo
+    void updateCabin(double now, bool aboard);
+    CabinCrew& crew() { return crew_; }
     FriendVisit& visit() { return visit_; }
     const FriendVisit& visit() const { return visit_; }
     const FriendVisit& secondVisit() const { return visit2_; }
@@ -331,6 +339,8 @@ private:
         uint32_t self = 0, other = 0, otherLook = 0;
         int otherVoice = -1;
     } seats_[2];
+    CabinCrew crew_;
+    double lockerAt_[2] = {-100, -100};
     void hearComing(int i);
     void passOther();                             // el anfitrión, a cada invitado
     void hearOther();                             // el invitado

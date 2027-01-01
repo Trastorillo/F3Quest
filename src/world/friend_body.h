@@ -20,6 +20,8 @@ void poseFriendHead(const PlayerBody& b, const BodyPoseState& st, const f3net::P
 
 // Con el otro sentado en un Vertibird (p.ride, el de sus gafas): lo pasa al asiento seat de este, el de aquí
 void seatFriend(f3net::Pose& p, const Vertibird& here, int seat);
+// La postura propia, sentado en from, como si fuera en to: el mensaje solo conoce el sitio del piloto y el de al lado
+void moveSeat(f3net::Pose& p, const Vertibird& craft, int from, int to);
 
 // Los dos empiezan en el mismo punto de la celda y uno se aparta: hacia donde más sitio haya, como mucho a 90 unidades, con
 // la misma cuenta de andar (move: CollisionWorld::move). false: no cabe en ningún lado

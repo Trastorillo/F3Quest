@@ -3,6 +3,7 @@
 //   red tres mundo <Data>           lo que hace un invitado con los objetos, los contenedores y las puertas lo ve el otro
 //   red tres pelea <Data> <celda>   los dos invitados contra los mismos enemigos
 //   red tres vertibird <Data>       Alice pilota y los otros dos van con ella
+//   red tres cabina <Data>          cederse los mandos, cambiar de asiento y el armario del Vertibird
 //   red tres local <Data>           los dos por la red local, y uno por cada lado
 //   red tres anfitrion <Data> <servidor> <nombre> <s> [uno]  una baliza pública de verdad durante ese tiempo, y quién ha venido
 #include <array>
@@ -11,6 +12,7 @@
 #include <set>
 
 #include "coop_friends.h"
+#include "data/own_records.h"
 #include "fake_nat.h"
 #include "relay_pc.h"
 #include "world/cabin_radio.h"
@@ -349,6 +351,254 @@ int flight(const std::string& dir) {
     a.dress = nullptr, t.run(1.5);
     CHECK(!craft[1].here && !craft[2].here, "sin aparato, los invitados se quedan sin él");
     for (int i = 0; i < 3; ++i) r.p(i).dress = nullptr, r.p(i).help.close();
+    return 0;
+}
+
+// Quién va en cada asiento, sin red: recados al momento, y a lo loco
+void seats() {
+    std::puts("El reparto de asientos");
+    std::mt19937 rng(7);
+    CabinCrew crew[3];  // el anfitrión y los dos invitados
+    bool here[3] = {true, true, true}, aboard[3] = {};
+    double now = 0;
+    struct Mail { int to, from; f3net::Cabin c; };
+    std::vector<Mail> post;
+    for (int i = 0; i < 3; ++i)
+        crew[i].send = [&, i](int to, const f3net::Cabin& c) {
+            f3net::Cabin back;
+            if (f3net::unpackCabin(f3net::packCabin(c), back)) post.push_back({i ? 0 : 1 + to, i, back});
+        };
+    const auto step = [&] {
+        now += 0.1;
+        for (int i = 0; i < 3; ++i) {
+            CabinCrew::Mate m[2];
+            for (int k = 0; k < 2; ++k) {
+                const int o = !i ? 1 + k : !k ? 0 : 3 - i;
+                m[k].here = here[o], m[k].aboard = here[o] && aboard[o];
+            }
+            if (!i || here[i]) crew[i].update(i != 0, aboard[i] && here[i], m, now);
+        }
+        const std::vector<Mail> all = std::move(post);
+        post.clear();
+        for (const Mail& m : all)
+            if (here[m.to] && here[m.from]) crew[m.to].hear(m.to ? 0 : m.from - 1, m.c, now);
+    };
+    const auto settle = [&] { for (int i = 0; i < 30; ++i) step(); };
+    // El asiento de o según q
+    const auto at = [&](int q, int o) { return q == o ? crew[q].mine() : crew[q].seatOf(!q ? o - 1 : !o ? 0 : 1); };
+    const auto agree = [&] {
+        std::set<int> used;
+        for (int o = 0; o < 3; ++o) {
+            if (!here[o] || !aboard[o]) continue;
+            if (at(o, o) < 0 || !used.insert(at(o, o)).second) return false;
+            for (int q = 0; q < 3; ++q)
+                if (here[q] && aboard[q] && at(q, o) != at(o, o)) return false;
+            if (o && at(o, o) == 0 && !aboard[0]) return false;  // un invitado, sin el anfitrión, no pilota
+        }
+        return true;
+    };
+    aboard[0] = true, settle(), aboard[1] = true, settle(), aboard[2] = true, settle();
+    CHECK(agree() && at(0, 0) == 0 && at(0, 1) == 1 && at(0, 2) == 2, "según suben: piloto, delante y detrás");
+    crew[0].want(1), settle();
+    CHECK(agree() && crew[1].flies() && crew[0].mine() == 1, "el anfitrión le da los mandos al de al lado, y se sienta en el suyo");
+    int asked = -1;
+    crew[1].wants = [&](int who) { asked = who; };
+    crew[2].want(0), settle();
+    CHECK(asked == 1 && crew[1].flies(), "el otro se los pide: se le dice a quien pilota, y nada más");
+    crew[1].want(2), settle();
+    CHECK(agree() && crew[2].flies() && crew[1].mine() == 2, "y se los da");
+    aboard[2] = false, settle();
+    CHECK(agree() && crew[0].flies(), "si se va quien pilota, los coge el anfitrión");
+    aboard[2] = true, settle(), crew[0].want(crew[0].seatOf(1)), settle(), aboard[0] = false, settle();
+    CHECK(agree() && !crew[2].flies(), "y si se baja el anfitrión, no se queda un invitado con ellos");
+    std::string bad;
+    for (int i = 0; i < 4000 && bad.empty(); ++i) {
+        const int who = int(rng() % 3);
+        switch (rng() % 8) {
+            case 0: aboard[who] = !aboard[who]; break;
+            case 1: if (who) here[who] = !here[who], aboard[who] = false; break;
+            default: if (here[who]) crew[who].want(int(rng() % 5) - 1);
+        }
+        for (int n = int(rng() % 4); n--;) step();
+        if (i % 4) continue;
+        settle();
+        if (!agree()) bad = "en la vuelta " + std::to_string(i);
+        for (int q = 0; q < 3; ++q) {
+            const std::string names[2] = {"A", "B"};
+            const auto all = crew[q].choices(names, true);
+            std::set<std::string> labels;
+            for (const CabinChoice& c : all) if (!labels.insert(c.label).second) bad = "dos veces " + c.label;
+            if (here[q] && aboard[q] && (all.size() < 3 || all.size() > 6)) bad = "un menú de " + std::to_string(all.size());
+        }
+    }
+    CHECK(bad.empty(), "4.000 cambios al azar: nunca dos en el mismo sitio, y los tres ven lo mismo " + bad);
+    long wrong = 0;
+    for (int i = 0; i < 200000; ++i) {
+        std::vector<uint8_t> d(rng() % 9);
+        for (uint8_t& v : d) v = uint8_t(rng() % 3 ? rng() % 5 : rng());
+        if (!d.empty() && rng() % 2) d[0] = f3net::kCabinTag;
+        f3net::Cabin c;
+        if (!f3net::unpackCabin(d, c)) continue;
+        std::set<int> used;
+        for (uint8_t w : c.who) wrong += w > 3 || (w && !used.insert(w).second);
+        wrong += c.seat > 2 && c.seat != f3net::Cabin::kAny;
+    }
+    CHECK(!wrong, "recados estropeados: ninguno trae un reparto imposible");
+}
+
+// Los tres a bordo: cederse los mandos, cambiar de sitio y el armario, con una baliza pública (Bob y Carol, desconocidos)
+int cabin(const std::string& dir) {
+    seats();
+    Room r;
+    if (!r.open(dir)) return 1;
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path();
+    for (int i = 0; i < 3; ++i) {
+        const std::string file = (tmp / ("f3quest_cabina_" + std::to_string(i) + ".txt")).string();
+        std::filesystem::remove(file);
+        r.p(i).help.remember(file);
+    }
+    if (!r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    a.go(t.form("MegatonWorld")), b.go(t.form("Vault101a")), c.go(t.form("Vault101a"));
+    t.run(0.5);
+    CHECK(r.raise(2) && r.come(b), "viene Bob: " + b.last());
+    t.run(1);
+    CHECK(r.come(c), "viene Carol: " + c.last());
+    t.run(2);
+    // Como en las gafas (main.cpp): lo mueve quien pilota y los demás lo siguen
+    Vertibird craft[3];
+    bool aboard[3] = {};
+    float fastest[3] = {};
+    double last[3] = {};
+    VertibirdWorld sky;
+    sky.ground = [](float, float, float, float, float& z) { return z = 0, true; };
+    sky.ray = [](const float*, const float*, float) { return -1.0f; };
+    sky.ready = [](float, float) { return true; };
+    a.w->playerSpace(craft[0].pos);
+    craft[0].pos[2] = 4000, craft[0].here = craft[0].flying = true, craft[0].power = 1;
+    for (int i = 0; i < 3; ++i) r.p(i).dress = [&, i](f3net::Pose& p) {
+        Friend& me = r.p(i);
+        Vertibird& v = craft[i];
+        const float dt = std::clamp(float(t.now - last[i]), 0.0f, 0.1f);
+        last[i] = t.now;
+        me.help.updateCabin(t.now, aboard[i]);
+        CabinCrew& crew = me.help.crew();
+        v.aboard = aboard[i];
+        const bool flies = aboard[i] && crew.flies(), guest = i != 0;
+        const float was[3] = {v.pos[0], v.pos[1], v.pos[2]};
+        const bool had = v.here;
+        f3net::Pose h;
+        const int lead = guest ? 0 : crew.pilot() > CabinCrew::kMe ? crew.pilot() - CabinCrew::kFriend : -1;
+        VertibirdInput in;
+        if (flies) in.forward = 1, in.turn = 0.3f;
+        if (flies && v.here) v.update(in, dt, sky);
+        else if (lead >= 0 && me.help.friendPlace(lead, h) && h.ride.on && (guest || h.ride.seat == f3net::Ride::kPilot)) v.follow(h.ride.pos, h.ride.yaw, h.ride.flying, h.ride.power, h.ride.tilt, dt, lead);
+        else if (!guest) v.update({}, dt, sky);
+        if (had && dt > 0) fastest[i] = std::max(fastest[i], std::hypot(v.pos[0] - was[0], v.pos[1] - was[1], v.pos[2] - was[2]) / dt);
+        if (!v.here || (guest && !aboard[i])) return;
+        const int seat = std::max(0, crew.mine());
+        p.ride.on = true, p.ride.flying = v.flying, p.ride.yaw = v.yaw, p.ride.power = v.power, p.ride.tilt = v.tilt;
+        std::memcpy(p.ride.pos, v.pos, sizeof v.pos);
+        if (!aboard[i]) return;
+        v.toWorld(kVertibirdSeats[seat].eye, p.eye);
+        p.feetZ = p.eye[2] - 87, p.headYaw = v.yaw + kVertibirdSeats[seat].turn;
+        p.ride.seat = seat ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
+        if (seat == 2) moveSeat(p, v, 2, 1);
+    };
+    // Cada uno ve a los otros dos en su asiento, y el aparato en el mismo sitio (con lo que tarda la red)
+    const auto fine = [&](std::string& why) {
+        float most = 0;
+        for (int q = 0; q < 3; ++q)
+            for (int k = 0; k < 2; ++k) {
+                f3net::Pose p;
+                const int seat = r.p(q).help.crew().seatOf(k);
+                if (seat < 0 || !r.p(q).help.friendPose(k, p) || !p.ride.seat) return why = r.p(q).name + " no ve a " + r.p(q).help.friendName(k), false;
+                seatFriend(p, craft[q], seat);
+                float at[3];
+                craft[q].toWorld(kVertibirdSeats[seat].eye, at);
+                most = std::max(most, std::hypot(p.eye[0] - at[0], p.eye[1] - at[1], p.eye[2] - at[2]) + 50 * std::fabs(std::remainder(p.headYaw - craft[q].yaw - kVertibirdSeats[seat].turn, 6.2831853f)));
+            }
+        why = std::to_string(most) + " de error";
+        return most < 8;
+    };
+    const auto seat = [&](Friend& q) { return q.help.crew().mine(); };
+    std::string why;
+    std::puts("Volando");
+    aboard[0] = true, t.run(1), aboard[1] = true, t.run(1.5), aboard[2] = true, t.run(3);
+    CHECK(seat(a) == 0 && seat(b) == 1 && seat(c) == 2 && fine(why), "Alice pilota, Bob al lado y Carol detrás: " + why);
+    const auto go = [&](const std::string& what, const std::function<void()>& change, const std::function<bool()>& done) {
+        for (float& f : fastest) f = 0;
+        const float from[2] = {craft[0].pos[0], craft[0].pos[1]};
+        change();
+        const bool ok = t.until(3, done);
+        t.run(4);
+        float most = 0;
+        for (float f : fastest) most = std::max(most, f);
+        const float moved = std::hypot(craft[0].pos[0] - from[0], craft[0].pos[1] - from[1]);
+        // A toda marcha van a 1200; un salto al cambiar se vería como mucho más
+        CHECK(ok && fine(why) && most < 2600 && moved > 1500, what + ": " + why + ", sin saltos (" + std::to_string(int(most)) + " u/s), y sigue volando");
+    };
+    const auto pick = [&](Friend& q, const std::string& label) {
+        const std::string names[2] = {q.help.friendName(0), q.help.friendName(1)};
+        for (const CabinChoice& x : q.help.crew().choices(names, false))
+            if (x.label == label) return q.help.crew().want(x.seat), true;
+        std::printf("     no está: %s\n", label.c_str());
+        return false;
+    };
+    go("Alice le da los mandos a Bob", [&] { pick(a, "Give the controls to Bob"); }, [&] { return seat(b) == 0 && seat(a) == 1; });
+    b.told.clear();
+    pick(c, "Ask Bob for the controls"), t.run(1);
+    CHECK(seat(b) == 0 && b.said(help_text::wantsControls("Carol")), "Carol se los pide: " + b.last());
+    go("y Bob se los da", [&] { pick(b, "Give the controls to Carol"); }, [&] { return seat(c) == 0 && seat(b) == 2; });
+    go("Alice y Bob se cambian el sitio", [&] { pick(b, "Swap seats with Alice"); }, [&] { return seat(b) == 1 && seat(a) == 2; });
+    go("Alice los recupera sin preguntar", [&] { pick(a, "Take the controls"); }, [&] { return seat(a) == 0 && seat(c) == 2; });
+    go("y se los vuelve a dar a Bob", [&] { pick(a, "Give the controls to Bob"); }, [&] { return seat(b) == 0; });
+    aboard[1] = false;
+    CHECK(t.until(4, [&] { return seat(a) == 0 && a.help.crew().seatOf(0) < 0; }), "Bob desaparece pilotando: los coge Alice");
+    aboard[1] = true;
+
+    std::puts("El armario");
+    t.run(2);
+    const uint32_t cola = t.form("NukaCola"), ammo = t.form("Ammo10mm");
+    const auto has = [&](Friend& q, uint32_t f, uint32_t who) { return q.cs.itemCount(who, f); };
+    a.cs.addItem(P, ammo, 200, true);
+    const int hers = has(a, ammo, P);
+    a.as([&] { a.w->openLocker(); });
+    CHECK(a.cs.menus().open() && a.w->refName(kLockerRef) == "Vertibird Locker" && a.cs.itemsOf(kLockerRef).empty(), "Alice lo abre, y empieza vacío");
+    a.cs.closeMenu(), t.run(0.3);
+    a.cs.removeItem(P, ammo, 120, true), a.cs.addItem(kLockerRef, ammo, 120, true);
+    a.told.clear(), b.told.clear();
+    b.as([&] { b.w->openLocker(); }), t.run(1.5);
+    CHECK(!b.cs.menus().open() && b.said(help_text::kLockerFriends) && a.said(help_text::wantsLocker("Bob")), "Bob no es amigo guardado: no puede. " + a.last());
+    a.help.allowItems(true), t.run(0.5);
+    b.as([&] { b.w->openLocker(); }), t.run(1.5);
+    CHECK(!b.cs.menus().open(), "ni con permiso para coger cosas");
+    a.help.allowItems(false), t.run(0.5);
+    a.cs.saves.toggleFriend(a.help.friendName(0) == "Bob" ? 0 : 1), t.run(0.5);
+    b.as([&] { b.w->openLocker(); });
+    CHECK(t.until(3, [&] { return b.cs.menus().open() && has(b, ammo, kLockerRef) == 120; }), "Alice lo guarda como amigo: se abre, y están sus balas");
+    c.as([&] { c.w->openLocker(); }), t.run(1.5);
+    CHECK(!c.cs.menus().open(), "Carol no lo es, y a ella no");
+    const int his = has(b, ammo, P);
+    b.help.visit().items().takeFrom(kLockerRef, ammo, 50);
+    CHECK(t.until(3, [&] { return has(b, ammo, P) == his + 50 && has(a, ammo, kLockerRef) == 70 && has(b, ammo, kLockerRef) == 70; }), "coge 50: las tiene él, y quedan 70 para todos");
+    b.cs.addItem(P, cola, 4, true);
+    const int drinks = has(b, cola, P);
+    b.cs.removeItem(P, cola, 4, true), b.cs.addItem(kLockerRef, cola, 4, true), b.help.visit().items().putIn(kLockerRef, cola, 4, 1);
+    CHECK(t.until(3, [&] { return has(a, cola, kLockerRef) == 4; }) && has(b, cola, P) == drinks - 4, "y deja cuatro botellas");
+    b.cs.closeMenu(), t.run(0.5);
+    CHECK(has(a, ammo, P) == hers - 120, "a Alice no le ha cambiado nada más");
+    b.pause(help_text::kBack), c.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !b.help.visit().away() && !c.help.visit().away(); }), "se van");
+    CHECK(has(b, ammo, kLockerRef) == 0 && has(b, cola, kLockerRef) == 0, "el de la partida de Bob es otro");
+    std::vector<uint8_t> save;
+    a.as([&] { save = a.w->saveGame(); });
+    a.cs.addItem(kLockerRef, cola, 9, true);
+    std::string err;
+    a.as([&] { a.w->loadGame(save, &err); });
+    CHECK(has(a, ammo, kLockerRef) == 70 && has(a, cola, kLockerRef) == 4, "y va con la partida guardada " + err);
+    for (int i = 0; i < 3; ++i) r.p(i).dress = nullptr, r.p(i).help.close(), std::filesystem::remove(tmp / ("f3quest_cabina_" + std::to_string(i) + ".txt"));
     return 0;
 }
 
@@ -691,6 +941,7 @@ int tresCommand(int argc, char** argv) {
     if (mode == "mundo" && argc > 4) bad = world(argv[4]);
     if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
     if (mode == "vertibird" && argc > 4) bad = flight(argv[4]);
+    if (mode == "cabina" && argc > 4) bad = cabin(argv[4]);
     if (mode == "local" && argc > 4) bad = local(argv[4]);
     if (mode == "anfitrion" && argc > 7) return hosting(argv[4], argv[5], argv[6], std::atof(argv[7]), argc < 9);
     if (bad == 2) return 2;

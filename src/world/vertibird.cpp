@@ -220,7 +220,23 @@ void Vertibird::collide(float feet[3]) const {
     feet[0] = pos[0] + c * x - s * y, feet[1] = pos[1] + s * x + c * y;
 }
 
-void Vertibird::follow(const float at[3], float heading, bool inAir, float props, float engines, float dt) {
+void Vertibird::follow(const float where[3], float facing, bool inAir, float props, float engines, float dt, int who) {
+    if (std::exchange(led_, who) != who && here) {
+        for (int k = 0; k < 3; ++k) slip_[k] = pos[k] - where[k];
+        slipYaw_ = std::remainder(yaw - facing, 2 * kPi);
+        if (std::hypot(slip_[0], slip_[1], slip_[2]) > 1500) slip_[0] = slip_[1] = slip_[2] = slipYaw_ = 0;
+    }
+    const float keep = std::exp(-dt * 2.5f);
+    for (float& v : slip_) v *= keep;
+    slipYaw_ *= keep;
+    const float at[3] = {where[0] + slip_[0], where[1] + slip_[1], where[2] + slip_[2]}, heading = facing + slipYaw_;
+    // Por si le toca llevarlo a este: sigue a lo que iba
+    if (here && dt > 0) {
+        const float ease = std::min(1.0f, dt * 6);
+        const bool jumped = std::hypot(at[0] - pos[0], at[1] - pos[1]) > 300;
+        for (int k = 0; k < 3; ++k) vel[k] += ((jumped ? 0 : (at[k] - pos[k]) / dt) - vel[k]) * ease;
+        turning += ((jumped ? 0 : std::remainder(heading - yaw, 2 * kPi) / dt) - turning) * ease;
+    }
     // Lo que se ladea no viene en el mensaje: sale de cómo se mueve
     if (const float d[2] = {at[0] - pos[0], at[1] - pos[1]}; here && inAir && dt > 0 && std::hypot(d[0], d[1]) < 300) {
         const float fx = -std::sin(heading), fy = std::cos(heading);
@@ -252,6 +268,7 @@ bool Vertibird::comeBack(VertibirdInput& in, const VertibirdWorld& w) {
 
 Vertibird::Note Vertibird::update(const VertibirdInput& pilot, float dt, const VertibirdWorld& w) {
     VertibirdInput in = pilot;
+    led_ = -1;
     if (!here || dt <= 0) return Note::kNone;
     power = toward(power, aboard ? 1.0f : 0.0f, dt / (aboard ? 3.5f : 6.0f));
     spin = std::fmod(spin + power * power * 38 * dt, 2 * kPi);
@@ -450,8 +467,7 @@ void rebuild(NifShape& s, const std::vector<std::vector<Corner>>& polygons) {
 }
 
 // Una costilla de sección cuadrada que pasa por esos puntos. La textura, un trozo de la viga gris del arco
-void rib(std::vector<std::vector<Corner>>& out, std::initializer_list<std::array<float, 3>> path, float half) {
-    const std::vector<std::array<float, 3>> at(path);
+void rib(std::vector<std::vector<Corner>>& out, const std::vector<std::array<float, 3>>& at, float half) {
     for (size_t i = 0; i + 1 < at.size(); ++i) {
         float f[3], len = 0;
         for (size_t k = 0; k < 3; ++k) f[k] = at[i + 1][k] - at[i][k], len += f[k] * f[k];
@@ -486,6 +502,37 @@ void rib(std::vector<std::vector<Corner>>& out, std::initializer_list<std::array
     }
 }
 
+// Los dos óvalos de las paredes, entre los de delante y los de atrás, traen su marco y un panel en medio. El panel se quita y queda una
+// ventana, con el canto de la pared alrededor. Del marco, el borde de dentro: y, z, para el lado +X
+constexpr float kPane[][2] = {{-60.4f, -47.2f}, {-60.4f, -18.6f}, {-59.4f, -10.7f}, {-56.4f, -3.3f}, {-51.1f, 1.9f}, {-44.1f, 4.8f}, {-36.4f, 4.8f}, {-29.4f, 1.9f}, {-24.2f, -3.3f}, {-21.1f, -10.8f},
+                              {-20.1f, -18.6f}, {-20.1f, -47.2f}, {-21.1f, -55.0f}, {-24.2f, -62.4f}, {-29.4f, -67.6f}, {-36.4f, -70.5f}, {-44.1f, -70.5f}, {-51.1f, -67.6f}, {-56.4f, -62.4f}, {-59.4f, -55.0f}};
+constexpr float kPaneIn = 147.4f, kPaneOut = 156;  // entre qué dos planos va el canto
+constexpr float kCream[2] = {0.78f, 0.70f};        // un trozo liso de la chapa clara de las paredes, en su textura
+
+bool inPane(const std::vector<Corner>& g) {
+    return std::all_of(g.begin(), g.end(), [](const Corner& c) {
+        if (std::fabs(c.p[0]) < kPaneIn - 0.3f) return false;
+        bool in = false;
+        constexpr size_t n = std::size(kPane);
+        for (size_t i = 0, j = n - 1; i < n; j = i++) {
+            const float *a = kPane[i], *b = kPane[j];
+            if (std::hypot(c.p[1] - a[0], c.p[2] - a[1]) < 0.6f) return true;  // en el mismo borde
+            if ((a[1] > c.p[2]) != (b[1] > c.p[2]) && c.p[1] < (b[0] - a[0]) * (c.p[2] - a[1]) / (b[1] - a[1]) + a[0]) in = !in;
+        }
+        return in;
+    });
+}
+
+// Un polígono plano, que se ve desde el lado al que apunta n
+void plate(std::vector<std::vector<Corner>>& out, std::vector<Corner> g, std::array<float, 3> n) {
+    const float *a = g[0].p, *b = g[1].p, *d = g[2].p;
+    const float x[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, y[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+    const float face = (x[1] * y[2] - x[2] * y[1]) * n[0] + (x[2] * y[0] - x[0] * y[2]) * n[1] + (x[0] * y[1] - x[1] * y[0]) * n[2];
+    for (Corner& c : g) std::copy(n.begin(), n.end(), c.n);
+    if (face < 0) std::reverse(g.begin(), g.end());
+    out.push_back(std::move(g));
+}
+
 void openCockpit(NifModel& cabin) {
     const auto soft = [](float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return x * x * (3 - 2 * x); };
     for (size_t si = 0; si < cabin.shapes.size(); ++si) {
@@ -507,6 +554,7 @@ void openCockpit(NifModel& cabin) {
                 }
                 for (int q = 0; q < 3; ++q) mid[q] += g[k].p[q] / 3;
             }
+            if (!si && inPane(g)) continue;
             if (g[0].p[1] > kArch && g[1].p[1] > kArch && g[2].p[1] > kArch) { keep.push_back(g); continue; }
             // El cajón de las pantallas, entre los dos asientos, asoma algo más
             const bool box = si == 1 && std::fabs(mid[0]) < 22.5f && mid[1] < -185;
@@ -516,10 +564,31 @@ void openCockpit(NifModel& cabin) {
             split(high, 1, kArch, front, back);
             if (back.size() > 2) keep.push_back(back);
         }
+        if (si == 0) {
+            const auto cream = [](float x, float y, float z, float u, float v) { return Corner{{x, y, z}, {0, 0, 0}, {kCream[0] + u, kCream[1] + v}}; };
+            for (const float side : {1.0f, -1.0f})
+                for (size_t i = 0; i < std::size(kPane); ++i) {  // el canto de cada ventana
+                    const float *a = kPane[i], *b = kPane[(i + 1) % std::size(kPane)];
+                    const float ny = -(a[0] + b[0]) / 2 - 40.3f, nz = -(a[1] + b[1]) / 2 - 32.9f, l = std::hypot(ny, nz * 0.5f);
+                    plate(keep, {cream(side * kPaneIn, a[0], a[1], 0, 0), cream(side * kPaneIn, b[0], b[1], 0.01f, 0), cream(side * kPaneOut, b[0], b[1], 0.01f, 0.02f), cream(side * kPaneOut, a[0], a[1], 0, 0.02f)},
+                          {0, ny / l, nz * 0.5f / l});
+                }
+            // La repisa, que no llegaba al arco: entre ella y la pared se veía el suelo
+            for (const float side : {1.0f, -1.0f})
+                plate(keep, {cream(side * 87, kArch, kWallSill - 0.4f, 0, 0), cream(side * 91, kArch, kWallSill - 0.4f, 0.003f, 0), cream(side * 105, -124, kWallSill - 0.4f, 0.012f, 0.01f), cream(side * 112, -140, kWallSill - 0.4f, 0.015f, 0.02f), cream(side * 87, -145, kWallSill - 0.4f, 0, 0.02f)}, {0, 0, 1});
+            // El mamparo del arco: cierra, visto desde los mandos, lo que quedó al aire entre el arco y las paredes de atrás
+            for (const float side : {1.0f, -1.0f})
+                plate(keep, {cream(side * 88, kArch, -92, 0, -0.03f), cream(side * 128, kArch, -92, 0.02f, -0.03f), cream(side * 128, kArch, 26, 0.02f, 0.03f), cream(side * 88, kArch, 26, 0, 0.03f)}, {0, -1, 0});
+            plate(keep, {cream(-88, kArch, -19, 0, 0), cream(88, kArch, -19, 0.02f, 0), cream(88, kArch, 32, 0.02f, 0.03f), cream(-88, kArch, 32, 0, 0.03f)}, {0, -1, 0});
+        }
         if (si == 1) {
-            rib(keep, {{0, -204, -62}, {0, -197, -36}, {0, -178, -15}, {0, -148, -4}, {0, -108, 0}}, 1.8f);
+            // El marco del arco, por donde acaba la pared, y el del alféizar, que sigue el borde de la repisa hasta el salpicadero
+            rib(keep, {{89, -110, -80}, {89, -110, -21}, {83, -110, -16}, {-83, -110, -16}, {-89, -110, -21}, {-89, -110, -80}}, 3.2f);
+            for (const float x : {1.0f, -1.0f})
+                rib(keep, {{x * 90, -111, -78}, {x * 97, -117, -78}, {x * 104, -123, -78}, {x * 112, -140, -78}, {x * 112, -157, -78}, {x * 105.5f, -169, -78}, {x * 97, -179, -77}, {x * 87, -187, -74}}, 2.4f);
+            rib(keep, {{0, -204, -62}, {0, -197, -36}, {0, -178, -15}, {0, -148, -4}, {0, -109, 0}}, 1.8f);
             for (const float x : {1.0f, -1.0f}) rib(keep, {{x * 88, -189, -70}, {x * 86, -178, -38}, {x * 80, -160, -14}, {x * 73, -136, -4}, {x * 66, -108, -1}}, 1.8f);
-            rib(keep, {{104, -150, -72}, {101, -152, -44}, {82, -157, -13}, {40, -159, -7}, {0, -160, -6}, {-40, -159, -7}, {-82, -157, -13}, {-101, -152, -44}, {-104, -150, -72}}, 1.8f);
+            rib(keep, {{111, -150, -77}, {103, -152, -44}, {82, -157, -13}, {40, -159, -7}, {0, -160, -6}, {-40, -159, -7}, {-82, -157, -13}, {-103, -152, -44}, {-111, -150, -77}}, 1.8f);
             // La tapa del cajón
             std::vector<Corner> lid;
             for (const auto& q : {std::pair<float, float>{-22, -207}, {22, -207}, {22, -193}, {-22, -193}})

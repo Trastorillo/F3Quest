@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "net/cabin.h"
 #include "net/deal.h"
 #include "net/link.h"
 #include "net/scene.h"
@@ -44,6 +45,12 @@ public:
     // El invitado es Port Dev y solo mira: ni coge, ni deja, ni brinda. Lo saben los dos
     void onlyLook(bool on) { lookOnly_ = on; }
     bool lookOnly() const override { return lookOnly_; }
+    // El armario del Vertibird (kLockerRef): si este invitado es amigo guardado del anfitrión
+    void openLocker(bool yes) { lockerOpen_ = yes; }
+    std::function<void()> wantsLocker;           // lo ha querido abrir y no lo es
+    // Los asientos del Vertibird (cabin_crew.h), por el mismo camino
+    void tellCabin(const f3net::Cabin& c) { if (side_ != kNobody) out_.push_back(f3net::packCabin(c)); }
+    std::function<void(const f3net::Cabin&)> heardCabin;
     std::function<void()> wants;                 // ha querido algo de eso y no se le ha dejado
 
     std::function<void(const std::string&)> tell, log;
@@ -105,7 +112,7 @@ private:
     uint32_t shop_ = 0;                          // y de qué comerciante es, si está comprando
     bool askedShop_ = false;                     // asked_ es un comerciante
     std::vector<Deal> pending_;                  // tratos pedidos sin contestar: sus chapas y sus cosas ya están comprometidas
-    bool askFirst_ = false, lookOnly_ = false;
+    bool askFirst_ = false, lookOnly_ = false, lockerOpen_ = false;
     bool boxNews_ = false, refused_ = false, changed_ = false;
 };
 

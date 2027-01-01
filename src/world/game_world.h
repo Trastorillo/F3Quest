@@ -238,6 +238,7 @@ public:
     void putBack(uint32_t id, int count, float condition);
     uint32_t putDown(uint32_t id, uint32_t form, int count, float condition, uint32_t cell, const float pos[3]);  // id: 0, uno nuevo
     void openBox(uint32_t id);
+    void openLocker();  // el armario del Vertibird. De visita se le pide al anfitrión
     bool canLend() const { return canSave() && !inCharGen_; }  // y para que entre otro en esta
     void visitMove(uint32_t space, const float pos[3], float yaw);  // detrás del amigo, a otro mundo o celda
     uint32_t bodySlots[4] = {0, 0, 0, 0};            // armas en la cadera y la espalda (vr_hands.h): van con la partida

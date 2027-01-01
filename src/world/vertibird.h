@@ -99,7 +99,8 @@ public:
     void leave() { *this = Vertibird(); }
     void park(const ParkedVertibird& p);  // otra vez donde se dejó, parado
     // En las gafas de un invitado: donde lo lleva el anfitrión
-    void follow(const float at[3], float heading, bool inAir, float props, float engines, float dt);
+    void follow(const float at[3], float heading, bool inAir, float props, float engines, float dt, int who = 0);  // who: qué amigo lo lleva. Al cambiar de manos, lo que dice el
+    // nuevo va un poco por detrás, y se llega a ello poco a poco
     // Cada fotograma, con alguien a bordo o sin nadie. Devuelve lo que acaba de pasar
     Note update(const VertibirdInput& in, float dt, const VertibirdWorld& w);
     // ¿Se puede subir desde ahí, mirando hacia dir (horizontal)?
@@ -118,6 +119,8 @@ public:
     bool landable(const VertibirdWorld& w, float x, float y, float z, float& rest) const;
 
 private:
+    int led_ = 0;  // quién lo llevaba; -1: estas gafas (update)
+    float slip_[3] = {0, 0, 0}, slipYaw_ = 0;
     // Hasta dónde puede bajar en (x, y): lo que tiene debajo el casco, las alas y la cola. ceiling: y subir
     bool floorAt(float x, float y, float z, const VertibirdWorld& w, float& floor, float* ceiling = nullptr) const;
     bool comeBack(VertibirdInput& in, const VertibirdWorld& w);

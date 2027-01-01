@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "data/own_records.h"
 #include "script/bytecode.h"
 #include "world/game_world.h"
 #include "world/esm_text.h"
@@ -330,6 +331,11 @@ void GameWorld::openBox(uint32_t id) {
     if (!menuOpen() && !hookMenu_) openHookMenu(GameMenu::kContainer, int(id), refName(id), "");
 }
 
+void GameWorld::openLocker() {
+    if (!visiting_) openBox(kLockerRef);
+    else if (trade) trade->ask(kLockerRef, true);
+}
+
 bool GameWorld::takeFromFriend(uint32_t box, uint32_t form, int n) {
     if (!visiting_ || !trade) return visiting_;
     if (lendable(form)) trade->takeFrom(box, form, n);
@@ -394,6 +400,10 @@ void FriendItems::update(GameWorld& w, f3net::Link& link) {
         if (f3net::Use u; f3net::unpackUse(m, u)) {
             if (side_ == kGuest) w.hostAnswers(u);
             else if (link.friendId() && !lookOnly_) hostUse(w, u);
+            continue;
+        }
+        if (f3net::Cabin c; f3net::unpackCabin(m, c)) {
+            if (heardCabin && link.friendId()) heardCabin(c);
             continue;
         }
         if (!f3net::unpackDeal(m, d)) continue;
@@ -561,7 +571,7 @@ void FriendItems::asGuest(GameWorld& w, const Deal& d) {
             if (d.why == Deal::Why::kGone && w.isLoose(d.ref)) w.liftUp(d.ref);
             else if (d.why == Deal::Why::kLocked && tell) tell("Locked");
             else if (d.why == Deal::Why::kNotYours) refused_ = true;
-            else if (d.why == Deal::Why::kNotAllowed && tell) tell(help_text::kAskFirst);
+            else if (d.why == Deal::Why::kNotAllowed && tell) tell(d.ref == kLockerRef ? help_text::kLockerFriends : help_text::kAskFirst);
             return;
         case Deal::What::kInside: {
             inside_.insert(inside_.end(), d.items.begin(), d.items.end());
@@ -725,7 +735,13 @@ void FriendItems::asHost(GameWorld& w, const Deal& d) {
     ActorHooks& a = w.actorHooks();
     const W kind = w.lendKind(d.ref);
     if (lookOnly_) return;
-    if (askFirst_ && (d.what == Deal::What::kTake || d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom ||
+    // El armario del Vertibird, solo para los amigos guardados; ellos, sin más permiso. Lo que se deja no se rechaza, que se perdería
+    const bool locker = d.ref == kLockerRef;
+    if (locker && !lockerOpen_ && (d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom)) {
+        if (wantsLocker) wantsLocker();
+        return send(Deal::What::kNo, d.ref, Deal::Why::kNotAllowed);
+    }
+    if (askFirst_ && !locker && (d.what == Deal::What::kTake || d.what == Deal::What::kOpen || d.what == Deal::What::kTakeFrom ||
                      d.what == Deal::What::kShop || d.what == Deal::What::kBuy || d.what == Deal::What::kSell)) {
         if (wants) wants();
         Deal no;

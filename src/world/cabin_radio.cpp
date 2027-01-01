@@ -85,7 +85,7 @@ bool CabinRadio::adopt(const f3net::Radio& r) {
 }
 
 void CabinRadio::scroll(int rows) {
-    const int last = std::max(0, int(items_.size()) - 1) / kRows * kRows, was = first_;
+    const int last = std::max(0, int(items_.size()) - 1) / this->rows() * this->rows(), was = first_;
     first_ = std::clamp(first_ + rows, 0, last);
     dirty_ = dirty_ || first_ != was;
 }
@@ -101,6 +101,7 @@ bool CabinRadio::press(const MenuHit& hit) {
     }
     if (hit.kind != MenuHit::kButton) return false;
     dirty_ = true;
+    if (hit.index == kMore && more) return more(), true;
     switch (hit.index) {
         case kPlace:
             if (code_ == "?") open("", "WORLD TOP");
@@ -110,8 +111,8 @@ bool CabinRadio::press(const MenuHit& hit) {
             if (!tuned_.on()) return false;
             tune("", "");
             break;
-        case kPrev: scroll(-kRows); break;
-        case kNext: scroll(kRows); break;
+        case kPrev: scroll(-this->rows()); break;
+        case kNext: scroll(this->rows()); break;
         case kQuieter: volume_ = std::max(0, volume_ - 1); break;
         case kLouder: volume_ = std::min(10, volume_ + 1); break;
         default: return false;
@@ -150,7 +151,7 @@ bool CabinRadio::draw(vrtext::Canvas& c, MenuHits& hits, const MenuHit* over) {
         c.text(14, kRowTop + 50, waiting_ ? "SEARCHING THE WORLD..." : "NO INTERNET. TRYING AGAIN SOON", waiting_ ? kFaint : kRed);
     } else {
         const std::string on = tuned_.id();
-        for (int r = 0; r < kRows && size_t(first_ + r) < items_.size(); ++r) {
+        for (int r = 0; r < rows() && size_t(first_ + r) < items_.size(); ++r) {
             const Item& i = items_[size_t(first_ + r)];
             const int y = kRowTop + r * kRowStep;
             const bool mine = !on.empty() && i.id == on;
@@ -162,10 +163,11 @@ bool CabinRadio::draw(vrtext::Canvas& c, MenuHits& hits, const MenuHit* over) {
             hit(6, y, kWide - 6, y + kRowStep, MenuHit::kRow, first_ + r);
         }
     }
+    if (more) button(6, kRowTop + rows() * kRowStep + 1, kWide - 6, kFoot - 5, "SEATS AND LOCKER", kMore);
     button(6, kFoot, 50, kHigh - 6, "<", kPrev);
     button(56, kFoot, 100, kHigh - 6, ">", kNext);
-    const int pages = std::max(1, (int(items_.size()) + kRows - 1) / kRows);
-    c.text(110, kFoot + 9, std::to_string(first_ / kRows + 1) + "/" + std::to_string(pages), kFaint);
+    const int pages = std::max(1, (int(items_.size()) + rows() - 1) / rows());
+    c.text(110, kFoot + 9, std::to_string(first_ / rows() + 1) + "/" + std::to_string(pages), kFaint);
     button(kWide - 218, kFoot, kWide - 170, kHigh - 6, "-", kQuieter);
     for (int k = 0; k < 10; ++k) c.fill(kWide - 162 + k * 10, kFoot + 9, kWide - 155 + k * 10, kHigh - 15, k < volume_ ? kInk : kBar);
     button(kWide - 54, kFoot, kWide - 6, kHigh - 6, "+", kLouder);

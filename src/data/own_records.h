@@ -14,6 +14,9 @@ constexpr uint32_t kWandererBase = 0xF3000810;  // Trastorillo (world/wanderer.h
 constexpr uint32_t kWandererWalk = 0xF3000811;  // y su paseo
 constexpr uint32_t kMegatonBomb = 0x00014BC8;   // la bomba, en medio de Megaton: su paseo es alrededor
 
+// El armario del Vertibird: uno para todos, de esta partida. Está en una celda a la que no se va; se abre desde los asientos
+constexpr uint32_t kLockerCell = 0xF3000F00, kLockerBase = 0xF3000F01, kLockerRef = 0xF3000F02;
+
 // El museo de origami (world/whale.h): una trampilla entre las rocas, bajo el tren parado al oeste de Shalebridge, escondida hasta
 // que Trastorillo dice dónde está, y una galería hecha con las piezas de los refugios. Las figuras, en world/origami.cpp
 constexpr uint32_t kMuseumCell = 0xF3001000;

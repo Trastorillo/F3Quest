@@ -208,6 +208,7 @@ int placed(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
             CabinRadio r;
             vrtext::Canvas c;
             MenuHits hits;
+            r.more = [] {};
             r.aboard(true), r.give(radioList("", 40)), r.press({0, 0, 0, 0, MenuHit::kRow, 2}), r.hear(CabinRadio::kOn, "Radio Paradise");
             const MenuHit over{0, 0, 0, 0, MenuHit::kRow, 4};
             r.draw(c, hits, &over);
@@ -868,6 +869,20 @@ int radio() {
             out += p.update(1.0f / 72, away, panel).on;
         }
     check(!wrong && clicks == 6 * int(hits.all.size()) && !out, "desde los dos asientos se pulsa justo lo que se señala");
+    {
+        CabinRadio m;
+        MenuHits h;
+        int opened = 0;
+        m.more = [&] { ++opened; };
+        m.aboard(true), m.give(radioList("", 9)), m.draw(c, h, nullptr);
+        const auto last = [&] { int n = -1; for (const MenuHit& x : h.all) if (x.kind == MenuHit::kRow) n = std::max(n, x.index); return n; };
+        int over = 0;
+        for (const MenuHit& x : h.all) for (const MenuHit& y : h.all) over += &x != &y && x.x0 < y.x1 - 1e-4f && y.x0 < x.x1 - 1e-4f && x.y0 < y.y1 - 1e-4f && y.y0 < x.y1 - 1e-4f;
+        const int first = last();
+        for (const MenuHit& x : h.all) if (x.kind == MenuHit::kButton && x.index == CabinRadio::kMore) m.press(x);
+        m.scroll(1000), m.draw(c, h, nullptr);
+        check(first == CabinRadio::kRows - 2 && last() == 8 && opened == 1 && !over, "con el botón de asientos y armario, una emisora menos por página, y se llega a todas");
+    }
     const auto row = [&](int i) { return r.press({0, 0, 0, 0, MenuHit::kRow, i}); };
     const auto button = [&](int i) { return r.press({0, 0, 0, 0, MenuHit::kButton, i}); };
     row(3);

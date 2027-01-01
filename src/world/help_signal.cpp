@@ -136,6 +136,12 @@ void HelpSignal::attach(CharacterSystem& cs) {
             seats_[i].wantedAt = now_;
             say(help_text::wants(friendName(i)));
         };
+        at(i).items().wantsLocker = [this, i] {
+            if (now_ - lockerAt_[i] < 60) return;
+            lockerAt_[i] = now_;
+            say(help_text::wantsLocker(friendName(i)));
+        };
+        at(i).items().heardCabin = [this, i](const f3net::Cabin& c) { crew_.hear(i, c, now_); };
     }
 }
 
@@ -148,6 +154,21 @@ std::string HelpSignal::friendName(int i) const {
 
 bool HelpSignal::friendPose(int i, f3net::Pose& out) const { return i && visit_.away() ? otherHere_ && visit_.otherPose(out) : at(i).friendPose(out); }
 bool HelpSignal::friendPlace(int i, f3net::Pose& out) const { return i && visit_.away() ? otherHere_ && visit_.otherPlace(out) : at(i).friendPlace(out); }
+
+void HelpSignal::updateCabin(double now, bool aboard) {
+    const bool guest = visit_.away();
+    CabinCrew::Mate mates[2];
+    for (int i = 0; i < 2; ++i) {
+        f3net::Pose p;
+        mates[i].here = !friendName(i).empty();
+        mates[i].aboard = mates[i].here && friendPlace(i, p) && p.ride.on && p.ride.seat != f3net::Ride::kNone;
+        mates[i].look = at(guest ? 0 : i).items().lookOnly();
+        at(i).items().openLocker(!guest && at(i).guestHere() && at(i).link().friendRelayed() && room(i).friendHere() && saved(room(i).friendWho()));
+    }
+    crew_.send = [this](int to, const f3net::Cabin& c) { at(to).items().tellCabin(c); };
+    crew_.wants = [this](int who) { say(help_text::wantsControls(friendName(who))); };
+    crew_.update(guest, aboard, mates, now);
+}
 
 // El anfitrión le cuenta a cada invitado quién es el otro, cómo es y si tiene puesto el chat de voz. Dónde está va por su lado (heardFrom)
 void HelpSignal::passOther() {

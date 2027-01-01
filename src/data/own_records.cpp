@@ -148,6 +148,26 @@ void addMuseum(EsmFile& esm) {
     for (const auto& r : rocks) b.put(r.base, kMuseumAt[0] + r.x, kMuseumAt[1] + r.y, kMuseumAt[2] + r.z, r.yaw, r.scale, kGalleryCell, 0, r.pitch, r.roll);
 }
 
+void addLocker(EsmFile& esm) {
+    Fields c;
+    c.text("EDID", "F3QVertibirdHold");
+    const uint8_t interior = 1;
+    c.raw("DATA", &interior, 1);
+    esm.addOwn(fourcc("CELL"), kLockerCell, c.out);
+    Fields f;
+    f.text("EDID", "F3QVertibirdLocker");
+    f.text("FULL", "Vertibird Locker");
+    f.text("MODL", "Clutter\\Footlocker\\Footlocker01.NIF");  // el que se ve en la cabina
+    const uint8_t keeps[5] = {};  // sin vaciarse con los días
+    f.raw("DATA", keeps, sizeof keeps);
+    esm.addOwn(fourcc("CONT"), kLockerBase, f.out);
+    Fields r;
+    r.raw("NAME", &kLockerBase, 4);
+    const float at[6] = {};
+    r.raw("DATA", at, sizeof at);
+    esm.addOwn(fourcc("REFR"), kLockerRef, r.out, kLockerCell);
+}
+
 }  // namespace
 
 MuseumStand museumStand(int i) {
@@ -177,6 +197,7 @@ void addOwnRecords(EsmFile& esm) {
     esm.addOwn(fourcc("ALCH"), kRepairKit, f.out);
     addWanderer(esm);
     addMuseum(esm);
+    addLocker(esm);
 }
 
 }  // namespace f3
