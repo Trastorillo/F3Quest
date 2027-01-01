@@ -181,20 +181,20 @@ bool unpackVoiceOn(const std::vector<uint8_t>& bytes, bool& on) {
 }
 
 std::vector<uint8_t> packOther(const Other& o) {
-    std::vector<uint8_t> out{kOtherTag, uint8_t(o.what)};
+    std::vector<uint8_t> out{kOtherTag, uint8_t(o.what + 4 * o.who)};  // las versiones de antes tiran los del segundo
     out.insert(out.end(), o.bytes.begin(), o.bytes.end());
     return out;
 }
 
 bool unpackOther(const std::vector<uint8_t>& b, Other& o) {
-    if (b.size() < 2 || b[0] != kOtherTag || b[1] < Other::Here || b[1] > Other::Voice) return false;
-    o.what = Other::What(b[1]);
+    if (b.size() < 2 || b[0] != kOtherTag || b[1] < Other::Here || b[1] > Other::Voice + 4 * (kGuests - 2)) return false;
+    o.who = (b[1] - 1) / 4, o.what = Other::What((b[1] - 1) % 4 + 1);
     o.bytes.assign(b.begin() + 2, b.end());
     return o.what != Other::Voice || (o.bytes.size() == 1 && o.bytes[0] <= 1);
 }
 
-std::vector<uint8_t> packFromOther(uint32_t from, const std::vector<uint8_t>& packet) {
-    Writer w = start(Kind::kOther, from);
+std::vector<uint8_t> packFromOther(uint32_t from, const std::vector<uint8_t>& packet, int other) {
+    Writer w = start(other ? Kind::kOther2 : Kind::kOther, from);
     if (packet.empty() || packet.size() + w.out.size() > kMaxPacket) return {};
     w.out.insert(w.out.end(), packet.begin(), packet.end());
     return w.out;
@@ -473,6 +473,8 @@ Packet unpack(const uint8_t* data, size_t size) {
             break;
         }
         case uint32_t(Kind::kOther):
+        case uint32_t(Kind::kOther2):
+            k.other = kind == uint32_t(Kind::kOther2);
             k.kind = Kind::kOther;
             if (!r.left) return bad;
             k.inner.assign(r.p, r.p + r.left);

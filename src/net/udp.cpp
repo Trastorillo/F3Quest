@@ -96,10 +96,19 @@ bool Address::parse(std::string host, Address& out) {
 }
 
 Address Address::relay(int seat) {
-    static const std::array<Address, 2> at = [] { std::array<Address, 2> a; parse("240.0.0.1", a[0]), parse("240.0.0.2", a[1]); return a; }();
+    static const std::array<Address, kGuests> at = [] {
+        std::array<Address, kGuests> a;
+        for (int i = 0; i < kGuests; ++i) parse("240.0.0." + std::to_string(1 + i), a[size_t(i)]);
+        return a;
+    }();
     return at[size_t(seat)];
 }
-bool Address::relayed() const { return ip == relay(0).ip || ip == relay(1).ip; }
+int Address::seat() const {
+    for (int i = 0; i < kGuests; ++i)
+        if (ip == relay(i).ip) return i;
+    return -1;
+}
+bool Address::relayed() const { return seat() >= 0; }
 
 bool Udp::friendOnline(int seat) const { return relay_[seat] && relay_[seat]->friendHere(); }
 
@@ -157,7 +166,7 @@ void Udp::close() {
 size_t Udp::send(const Address& to, const std::vector<uint8_t>& data, bool sure) {
     if (socket_ == kNone || !to.ip) return 0;
     if (to.relayed()) {
-        Relay* r = relay_[to.ip == Address::relay(1).ip];
+        Relay* r = relay_[to.seat()];
         return r ? r->send(channel_, data, sure) : 0;
     }
     sockaddr_in at{};
@@ -174,7 +183,7 @@ size_t Udp::send(const Address& to, const std::vector<uint8_t>& data, bool sure)
 
 Udp::Got Udp::receive(uint8_t* buf, size_t size, size_t& got, Address& from, int* error) {
     if (socket_ == kNone) return Got::kNothing;
-    for (int seat = 0; seat < 2; ++seat) {
+    for (int seat = 0; seat < kGuests; ++seat) {
         std::vector<uint8_t> m;
         if (!relay_[seat] || !relay_[seat]->receive(channel_, m)) continue;
         if (m.size() > size) return Got::kSkip;

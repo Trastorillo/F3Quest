@@ -64,7 +64,8 @@ void Link::drop() {
     fightIn_.clear();
     metaIn_.clear(), debugIn_.clear(), lookIn_.clear();
     voiceIn_.clear(), voiceOn_ = -1;
-    other_.clear(), otherId_ = 0, otherVoice_.clear(), otherIn_.clear();
+    for (OtherGuest& o : others_) o.track.clear(), o.id = 0, o.voice.clear();
+    otherIn_.clear();
     version_.clear(), name_.clear();
     forgetWorld();
     for (auto& m : mailOut_) unheard_.push_back(std::move(m));
@@ -163,7 +164,7 @@ void Link::take(const Packet& k, const Address& from, double now) {
         if (voiceIn_.size() < 100) voiceIn_.insert(voiceIn_.end(), k.voice.begin(), k.voice.end());
         return;
     }
-    if (k.kind == Kind::kOther) return takeOtherPacket(k.inner, now);
+    if (k.kind == Kind::kOther) return takeOtherPacket(k.inner, k.other, now);
     if (k.kind == Kind::kHands) return track_.addFingers(k.pose.time, k.pose.fingers);
     if (k.kind == Kind::kRadio) return track_.addRadio(k.pose.radio);
     if (k.kind == Kind::kRide) return track_.addRide(k.pose.time, k.pose.ride);
@@ -172,21 +173,22 @@ void Link::take(const Packet& k, const Address& from, double now) {
     track_.add(k.seq, k.pose, now);
 }
 
-void Link::passOn(const std::vector<uint8_t>& packet) {
+void Link::passOn(const std::vector<uint8_t>& packet, int who) {
     if (!peer_ || cfg_.role != Role::kHost) return;
-    if (const auto bytes = packFromOther(id_, packet); !bytes.empty()) send(peerAt_, bytes);
+    if (const auto bytes = packFromOther(id_, packet, who); !bytes.empty()) send(peerAt_, bytes);
 }
 
-void Link::takeOtherPacket(const std::vector<uint8_t>& inner, double now) {
+void Link::takeOtherPacket(const std::vector<uint8_t>& inner, int who, double now) {
     if (cfg_.role != Role::kGuest) return;
     const Packet k = unpack(inner.data(), inner.size());
     if (k.protocol != kProtocol || (k.kind != Kind::kPose && k.kind != Kind::kHands && k.kind != Kind::kRide && k.kind != Kind::kRadio && k.kind != Kind::kVoice)) return;
-    if (k.from != otherId_) otherId_ = k.from, other_.clear(), otherVoice_.clear();
-    if (k.kind == Kind::kPose) other_.add(k.seq, k.pose, now);
-    else if (k.kind == Kind::kHands) other_.addFingers(k.pose.time, k.pose.fingers);
-    else if (k.kind == Kind::kRadio) other_.addRadio(k.pose.radio);
-    else if (k.kind == Kind::kRide) other_.addRide(k.pose.time, k.pose.ride);
-    else if (otherVoice_.size() < 100) otherVoice_.insert(otherVoice_.end(), k.voice.begin(), k.voice.end());
+    OtherGuest& o = others_[who];
+    if (k.from != o.id) o.id = k.from, o.track.clear(), o.voice.clear();
+    if (k.kind == Kind::kPose) o.track.add(k.seq, k.pose, now);
+    else if (k.kind == Kind::kHands) o.track.addFingers(k.pose.time, k.pose.fingers);
+    else if (k.kind == Kind::kRadio) o.track.addRadio(k.pose.radio);
+    else if (k.kind == Kind::kRide) o.track.addRide(k.pose.time, k.pose.ride);
+    else if (o.voice.size() < 100) o.voice.insert(o.voice.end(), k.voice.begin(), k.voice.end());
 }
 
 // ------------------------------------------------------------------ el mundo del anfitrión

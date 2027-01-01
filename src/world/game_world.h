@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "net/protocol.h"
 #include "net/scene.h"
 #include "net/use.h"
 #include "script/quest_runtime.h"
@@ -211,7 +212,7 @@ public:
     void whaleTogether(float dt, float apart, int seat = 0);  // apart: unidades entre los dos. seat: cuál de los invitados
     void friendDrinks(int seat, bool on) { friendDrunk_[seat] = on; }  // lo cuenta el invitado
     bool guestDrunk(int seat) const { return friendDrunk_[seat]; }
-    void guestSeat(int seat) { guestSeat_ = seat; }  // el anfitrión: de cuál de los dos invitados es lo que viene ahora
+    void guestSeat(int seat) { guestSeat_ = seat; }  // el anfitrión: de cuál de los invitados es lo que viene ahora
     const WhaleFlight& whale() const { return whale_; }
     const WhaleFlight* whaleHere() { return whale_.on && player().world == kWasteland ? &whale_ : nullptr; }  // para pintarla
     const WhaleSecret& whaleSecret() const { return whaleSecret_; }
@@ -1106,7 +1107,7 @@ private:
     void visitScreenOff();
     void tickAsked();
     // El anfitrión:
-    struct GuestTerm { uint32_t ref = 0, base = 0; std::vector<uint32_t> path; } guestTerms_[2];  // la pantalla que ve el invitado. base 0: cerrado
+    struct GuestTerm { uint32_t ref = 0, base = 0; std::vector<uint32_t> path; } guestTerms_[f3net::kGuests];  // la pantalla que ve el invitado. base 0: cerrado
     int guestSeat_ = 0;
     GuestTerm& guestTerm() { return guestTerms_[guestSeat_]; }
     bool guestTold_ = false;                            // y le han sacado una caja a él
@@ -1225,7 +1226,7 @@ private:
     WhaleSecret whaleTaken_;              // de visita: lo que el invitado se lleva a su partida
     int whaleGuess_ = -1;                 // la cifra que ha dicho el jugador, hasta que diga la de su amigo
     float whaleWait_ = 0;
-    bool friendDrunk_[2] = {}, toast_ = false;  // toast_: a los dos les hace efecto y han estado juntos
+    bool friendDrunk_[f3net::kGuests] = {}, toast_ = false;  // toast_: a los dos les hace efecto y han estado juntos
     int saidDrunk_ = 0;                   // de visita: lo último que se le ha contado al anfitrión
     void whaleComes(const f3net::SceneNews& n, bool host);
     void runWhale(float dt);

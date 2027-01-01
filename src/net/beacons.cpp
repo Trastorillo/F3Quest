@@ -44,7 +44,7 @@ void Beacons::forgetOnline() {
 }
 
 void Beacons::toAll(const std::vector<uint8_t>& data) {
-    for (int seat = 0; seat < 2; ++seat)
+    for (int seat = 0; seat < kGuests; ++seat)
         if (udp_.friendOnline(seat)) udp_.send(Address::relay(seat), data);
     toNearby(data);
 }
@@ -58,7 +58,7 @@ void Beacons::toNearby(const std::vector<uint8_t>& data) {
 
 std::vector<uint8_t> Beacons::mineFor(const Address& to) const {
     Beacon b = mine_;
-    if (to.relayed()) b.door = online_[to == Address::relay(1)];
+    if (to.relayed()) b.door = online_[to.seat()];
     return packBeacon(id_, b);
 }
 
@@ -171,7 +171,7 @@ void Beacons::update(double now) {
         followers_.erase(std::remove_if(followers_.begin(), followers_.end(), [&](const Follower& f) { return now - f.heard > kFollower; }), followers_.end());
         if (now >= shoutAt_) {
             shoutAt_ = now + kShout;
-            for (int seat = 0; seat < 2; ++seat)
+            for (int seat = 0; seat < kGuests; ++seat)
                 if (udp_.friendOnline(seat)) udp_.send(Address::relay(seat), mineFor(Address::relay(seat)));
             toNearby(packBeacon(id_, mine_));
         }

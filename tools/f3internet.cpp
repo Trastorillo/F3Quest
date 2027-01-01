@@ -41,7 +41,7 @@ void online(Friend& p, std::unique_ptr<f3net::Pipe> pipe, const std::string& ser
     Beacons::Config k;
     k.port = 0, k.broadcast = false, k.data = 77;
     p.help.setup(k, "0.9");
-    p.help.online(std::move(pipe), server, std::move(net), std::move(list), f3net::kStunHost, std::move(desk), std::move(second));
+    p.help.online(std::move(pipe), server, std::move(net), std::move(list), f3net::kStunHost, std::move(desk), {std::move(second), nullptr});
     p.help.attach(p.cs);
 }
 std::string pauseValue(Friend& p, const char* line) {

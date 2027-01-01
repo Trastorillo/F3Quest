@@ -2,8 +2,10 @@
 //
 //   wss://<servidor>/room/<CÓDIGO>     cinco letras, sin vocales (no salen palabras) y en mayúsculas
 //   wss://<servidor>/room/<CÓDIGO>/third   la tercera plaza (desde la 2.8.1): otra pareja en la misma sala
+//   wss://<servidor>/room/<CÓDIGO>/fourth  y la cuarta (desde la 4.0), igual
 //   wss://<servidor>/public/<LISTA>    las balizas públicas: un mensaje de texto con una por línea, y se cierra
 //   wss://<servidor>/public/<LISTA>/3  y también las que ya tienen a uno y aún admiten a otro (desde la 2.8.1)
+//   wss://<servidor>/public/<LISTA>/4  todas en las que queda sitio, con cuántos hay, para cuántos es y si es una campaña (desde la 4.0)
 //   wss://<servidor>/friends           quién de los amigos está jugando (Room.presence)
 //   X-F3-Role: host | guest            quien ha puesto la baliza, o quien ha escrito el código
 //   X-F3-Key: 64 cifras hexadecimales  32 al azar en cada arranque (quien vuelve de un corte ocupa su propio sitio) y 32 que
@@ -22,6 +24,9 @@
 // prueba la sala, y si le dicen 409, /third: 404, no la hay (ningún anfitrión de antes de la 2.8.1 la abre); 409, ocupada, o no se le
 // quiere; 403, quiere abrirla quien no es el anfitrión. En /public/<LISTA>/3 esas balizas llevan un sexto campo: third.
 // Las versiones de antes no notan nada: ni ven la plaza ni cambia lo que reciben.
+// La cuarta es lo mismo en /fourth: quien recibe 409 en /third la prueba. En /public/<LISTA>/4 cada línea lleva siempre nueve campos: los
+// seis de /3 (el quinto y el sexto, vacíos si no hay), cuántos jugadores hay, para cuántos es y el modo ("campaign", o vacío). Las campañas
+// (la línea "*campaign" de la ficha) no salen en las otras dos listas: las versiones de antes no saben jugarlas.
 //
 // Baliza pública: el que abre envía su ficha, un mensaje binario que empieza por CARD y no se le pasa al otro. Líneas: lista
 // (huella de los datos y protocolo: solo se ven los que pueden jugar juntos), nombre, nivel, sitio, 1 si no puede entrar nadie, y
@@ -36,10 +41,12 @@
 
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
-const ROOM = /^\/room\/([BCDFGHJKLMNPQRSTVWXYZ]{5})(\/third)?$/;
-const PUBLIC = /^\/public\/([0-9a-f]{8}-\d{1,3})(\/3)?$/;
+const ROOM = /^\/room\/([BCDFGHJKLMNPQRSTVWXYZ]{5})(\/third|\/fourth)?$/;
+const PUBLIC = /^\/public\/([0-9a-f]{8}-\d{1,3})(\/3|\/4)?$/;
 const LIST = /^[0-9a-f]{8}-\d{1,3}$/;
-const FACING = { host: "guest", guest: "host", host3: "guest3", guest3: "host3" };  // con quién habla cada uno
+const FACING = { host: "guest", guest: "host", host3: "guest3", guest3: "host3", host4: "guest4", guest4: "host4" };  // con quién habla cada uno
+const GUESTS = ["guest", "guest3", "guest4"];
+const MORE = { "/third": "3", "/fourth": "4" };  // las plazas de más, y cómo acaba su papel
 const BIGGEST = 16384;       // bytes por mensaje
 const SILENT = 15000;        // ms: un invitado habla cada segundo; callado tanto tiempo, ya no está
 const CARD = 3, REPORT = 4;
@@ -77,7 +84,7 @@ export default {
       return isDev(request, env) ? theDesk(env).fetch(request) : new Response("key\n", { status: 403 });
 
     const viewer = whoIs(request);
-    const all = await (await (desk ? tellDesk(env, "status", { viewer }) : board(env, list[1], "list", { viewer, third: !!list[2] }))).text();
+    const all = await (await (desk ? tellDesk(env, "status", { viewer }) : board(env, list[1], "list", { viewer, seats: list[2] ? Number(list[2].slice(1)) : 2 }))).text();
     const [client, server] = Object.values(new WebSocketPair());
     server.accept();
     say(server, all);
@@ -119,19 +126,24 @@ export class Room {
     return this.ctx.getWebSockets(role).filter((ws) => ws.readyState === OPEN);
   }
 
+  // Las conexiones del anfitrión para las plazas de más
+  extra() {
+    return Object.values(MORE).flatMap((more) => this.in("host" + more));
+  }
+
   async fetch(request) {
     if (new URL(request.url).pathname === "/told") return this.told(await request.text());  // solo la llama Desk
     const path = new URL(request.url).pathname;
     if (path === "/friends") return this.friend(request);
-    const third = !!path.match(ROOM)[2];
-    const role = request.headers.get("X-F3-Role") + (third ? "3" : ""), guest = role.startsWith("guest");
+    const more = MORE[path.match(ROOM)[2]] || "";
+    const role = request.headers.get("X-F3-Role") + more, guest = role.startsWith("guest");
     const key = request.headers.get("X-F3-Key").slice(0, 32);
     const who = whoIs(request), dev = isDev(request, this.env);
-    if (third) {
+    if (more) {
       const owner = this.in("host")[0]?.deserializeAttachment();
-      if (!owner || (guest && (owner.report || !this.in("host3").length))) return new Response("nobody\n", { status: 404 });
+      if (!owner || (guest && (owner.report || !this.in("host" + more).length))) return new Response("nobody\n", { status: 404 });
       if (!guest && (owner.key !== key || owner.who !== who)) return new Response("owner\n", { status: 403 });
-      const twice = guest && [owner, ...this.in("guest").map((ws) => ws.deserializeAttachment())].some((o) => o.who === who);
+      const twice = guest && [owner, ...GUESTS.filter((r) => r !== role).flatMap((r) => this.in(r)).map((ws) => ws.deserializeAttachment())].some((o) => o.who === who);
       if (twice || (guest && owner.not.includes(who))) return new Response("taken\n", { status: 409 });
     }
     const other = FACING[role];
@@ -151,7 +163,7 @@ export class Room {
     server.serializeAttachment(me);
     this.heard.set(server, Date.now());
     for (const ws of [...mine, ...gone]) shut(ws, 4000, "replaced");
-    if (role === "host") for (const ws of this.in("host3")) if (ws.deserializeAttachment().key !== key) shut(ws, 4000, "replaced");
+    if (role === "host") for (const ws of this.extra()) if (ws.deserializeAttachment().key !== key) shut(ws, 4000, "replaced");
     for (const ws of others) {
       const o = ws.deserializeAttachment();
       say(ws, "here " + who + (dev ? " dev" : ""));
@@ -242,7 +254,7 @@ export class Room {
     if (word !== "ok") ws.serializeAttachment({ ...ws.deserializeAttachment(), report: false });
     if (word === "ok" && was) return;  // lo ha repetido
     if (word === "ok") {
-      for (const guest of [...this.in("guest"), ...this.in("guest3")]) if (!guest.deserializeAttachment().dev) shut(guest, 4001, "report");
+      for (const guest of GUESTS.flatMap((r) => this.in(r))) if (!guest.deserializeAttachment().dev) shut(guest, 4001, "report");
     }
     say(ws, "report " + word);
   }
@@ -264,6 +276,7 @@ export class Room {
     const me = ws.deserializeAttachment();
     if (me.report || (me.list && me.list !== list) || !spend(me)) return;
     Object.assign(me, { list, name: nameOf(name), level: levelOf(level), place: clean(place), busy: busy !== "0" });
+    me.mode = not.includes("*campaign") ? "campaign" : "";
     me.not = not.filter((w) => /^[0-9a-f]{16}$/.test(w)).slice(0, MOST_BLOCKED);
     me.contacts = not.filter((w) => /^\+[0-9a-f]{16}$/.test(w) && !me.not.includes(w.slice(1))).slice(0, 50).map(w => w.slice(1));
     ws.serializeAttachment(me);
@@ -272,11 +285,12 @@ export class Room {
       shut(guest, 4001, "blocked");
       say(ws, "gone");  // ya: él puede no contestar al cierre
     }
-    for (const guest of this.in("guest3")) {
-      if (!me.not.includes(guest.deserializeAttachment().who)) continue;
-      shut(guest, 4001, "blocked");
-      for (const to of this.in("host3")) say(to, "gone");
-    }
+    for (const more of Object.values(MORE))
+      for (const guest of this.in("guest" + more)) {
+        if (!me.not.includes(guest.deserializeAttachment().who)) continue;
+        shut(guest, 4001, "blocked");
+        for (const to of this.in("host" + more)) say(to, "gone");
+      }
     await this.list();
   }
 
@@ -286,7 +300,9 @@ export class Room {
       const me = ws.deserializeAttachment();
       if (!me.list) continue;
       const card = { code: me.room, owner: me.who, contacts: me.contacts || [], name: me.name, level: me.level, place: me.place, busy: me.busy || this.in("guest").length > 0, home: me.home };
-      card.third = !me.busy && this.in("guest").length > 0 && this.in("host3").length > 0 && !this.in("guest3").length;
+      const room = (more) => !me.busy && this.in("guest").length > 0 && this.in("host" + more).length > 0 && !this.in("guest" + more).length;
+      card.third = room("3"), card.fourth = room("4");
+      card.taken = 1 + GUESTS.filter((r) => this.in(r).length > 0).length, card.size = 2 + this.extra().length, card.mode = me.mode || "";
       const now = JSON.stringify(card);
       if (now === me.told && Date.now() - me.toldAt < REPEAT) continue;
       Object.assign(me, { told: now, toldAt: Date.now() });
@@ -318,8 +334,8 @@ export class Room {
     if (this.in(role).some((o) => o !== ws)) return;  // ya ha vuelto por otra conexión
     const others = this.in(FACING[role]);
     for (const to of others) say(to, "gone");
-    if (role === "host3" || role === "guest3") return this.list();
-    if (role === "host") for (const to of this.in("host3")) shut(to, 4000, "ended");  // sin la baliza no hay plaza
+    if (/\d$/.test(role)) return this.list();
+    if (role === "host") for (const to of this.extra()) shut(to, 4000, "ended");  // sin la baliza no hay plaza
     if (role === "guest" && me?.dev && others.some((o) => o.deserializeAttachment().report)) await this.desk("out", { code: me.room });
     if (role === "host" && me?.report) await this.desk("lost", { code: me.room });
     if (role === "guest") return this.list();
@@ -468,6 +484,7 @@ export class Board {
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS beacons (code TEXT PRIMARY KEY, name TEXT, level INTEGER, place TEXT, busy INTEGER, home TEXT, since INTEGER, seen INTEGER) WITHOUT ROWID");
     this.sql.exec("CREATE TABLE IF NOT EXISTS audience (code TEXT PRIMARY KEY, owner TEXT, contacts TEXT) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS seats (code TEXT PRIMARY KEY, taken INTEGER, size INTEGER, mode TEXT) WITHOUT ROWID");
     this.sql.exec("CREATE TABLE IF NOT EXISTS salt (salt TEXT)");
     if (!this.sql.exec("SELECT salt FROM salt").toArray().length) this.sql.exec("INSERT INTO salt VALUES (?)", randomUUID());
     this.salt = this.sql.exec("SELECT salt FROM salt").toArray()[0].salt;
@@ -477,14 +494,14 @@ export class Board {
     const what = new URL(request.url).pathname;
     const b = await request.json();
     const now = Date.now();
-    if (what === "/drop" || what === "/put") this.sql.exec("DELETE FROM audience WHERE code = ?", b.code);
+    if (what === "/drop" || what === "/put") for (const table of ["audience", "seats"]) this.sql.exec("DELETE FROM " + table + " WHERE code = ?", b.code);
     if (what === "/drop") {
       this.sql.exec("DELETE FROM beacons WHERE code = ?", b.code);
       return new Response();
     }
     if (what === "/put") {
       this.sql.exec("DELETE FROM beacons WHERE seen < ?", now - FORGET);
-      this.sql.exec("DELETE FROM audience WHERE code NOT IN (SELECT code FROM beacons)");
+      for (const table of ["audience", "seats"]) this.sql.exec("DELETE FROM " + table + " WHERE code NOT IN (SELECT code FROM beacons)");
       // De la conexión solo se apunta un resumen que no se puede deshacer, y se borra con la baliza
       const from = hash(this.salt + b.home);
       const [{ total, same }] = this.sql.exec("SELECT COUNT(*) AS total, COALESCE(SUM(home = ?), 0) AS same FROM beacons WHERE code != ?", from, b.code).toArray();
@@ -493,11 +510,13 @@ export class Board {
         return new Response("full\n", { status: 429 });
       }
       this.sql.exec("INSERT INTO beacons VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (code) DO UPDATE SET name = excluded.name, level = excluded.level, place = excluded.place, busy = excluded.busy, home = excluded.home, seen = excluded.seen",
-        b.code, b.name, b.level, b.place, b.third ? 2 : b.busy ? 1 : 0, from, now, now);
+        b.code, b.name, b.level, b.place, b.third ? 2 : b.fourth ? 3 : b.busy ? 1 : 0, from, now, now);
+      this.sql.exec("INSERT INTO seats VALUES (?, ?, ?, ?)", b.code, b.taken || 1, b.size || 2, b.mode || "");
       if (b.contacts?.length) this.sql.exec("INSERT INTO audience VALUES (?, ?, ?)", b.code, b.owner, "|" + b.contacts.join("|") + "|");
       return new Response();
     }
-    const all = this.sql.exec("SELECT code, level, name, place, busy, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) WHERE (busy = 0 OR busy = ?) AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", b.third ? 2 : 0, now - FORGET, SHOWN).toArray();
+    const all = this.sql.exec("SELECT code, level, name, place, busy, taken, size, mode, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) LEFT JOIN seats USING(code) WHERE (busy = 0 OR (busy > 1 AND busy < ?)) AND (? OR COALESCE(mode, '') = '') AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", b.seats || 2, b.seats === 4 ? 1 : 0, now - FORGET, SHOWN).toArray();
+    if (b.seats === 4) return new Response(all.map((r) => [r.code, r.level, r.name, r.place, r.contact || "", r.busy > 1 ? "third" : "", r.taken || 1, r.size || 2, r.mode || ""].join("\t")).join("\n"));
     return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t") + (r.busy === 2 ? "\t" + (r.contact || "") + "\tthird" : r.contact ? "\t" + r.contact : "")).join("\n"));
   }
 }

@@ -26,7 +26,7 @@ public:
     ~FriendVisit() { close(); }
     void setup(const std::string& version, uint32_t data) { version_ = version, data_ = data; }
     void via(f3net::Relay* r) { link_.via(r); }  // también por internet
-    // La puerta del segundo invitado (seat 1), que comparte partida con la del primero
+    // La puerta de otro invitado (seat 1 o 2), que comparte partida con la del primero
     void share(FriendTrades* all, int seat) { all_ = all, seat_ = seat, items_.share(all, seat); }
     void close();                           // sin avisos (se cierra la app). No devuelve a la partida propia
 
@@ -65,16 +65,17 @@ public:
     // Dónde está el otro, aunque sea en otro sitio o esté cargando (lo último que se supo)
     bool friendPlace(f3net::Pose& out) const { return together() && last_.place ? (out = last_, true) : false; }
     const f3net::Link& link() const { return link_; }
-    // Con dos invitados. El anfitrión: heardFrom, lo que llega de este y tiene que ver el otro, y pasarle lo del otro. El invitado: dónde
-    // está el otro, si se le ve, y lo que se cuenta de él
+    // Con varios invitados. El anfitrión: heardFrom, lo que llega de este y tienen que ver los otros, y pasarle lo de ellos. El invitado:
+    // dónde está cada uno de los otros (who: 0 o 1), si se le ve, y lo que se cuenta de él
     void heardFrom(std::function<void(f3net::Kind, const std::vector<uint8_t>&)> f) { link_.heardFrom = std::move(f); }
-    void passOn(const std::vector<uint8_t>& packet) { if (guestHere()) link_.passOn(packet); }
+    void passOn(const std::vector<uint8_t>& packet, int who) { if (guestHere()) link_.passOn(packet, who); }
     void sendOther(const f3net::Other& o) { if (guestHere()) link_.post(f3net::packOther(o)); }
     std::vector<f3net::Other> takeOther() { return link_.takeOther(); }
-    std::vector<f3net::VoiceFrame> takeOtherVoice() { return link_.takeOtherVoice(); }
-    bool otherPlace(f3net::Pose& out) const { return away() && other_.place ? (out = other_, true) : false; }
-    bool otherPose(f3net::Pose& out) const { return otherSeen_ ? (out = other_, true) : false; }
-    // Que lo de estar los dos juntos lo cuente este
+    static constexpr int kOthers = f3net::Link::kOthers;
+    std::vector<f3net::VoiceFrame> takeOtherVoice(int who) { return link_.takeOtherVoice(who); }
+    bool otherPlace(f3net::Pose& out, int who) const { return away() && other_[who].place ? (out = other_[who], true) : false; }
+    bool otherPose(f3net::Pose& out, int who) const { return otherSeen_[who] ? (out = other_[who], true) : false; }
+    // Que lo de estar juntos lo cuente este
     void leads(bool on) { leads_ = on; }
     std::vector<f3net::Debug> takeDebug() { return link_.takeDebug(); }
     void sendDebug(const f3net::Debug& d) { if (together()) link_.post(f3net::packDebug(d)); }
@@ -131,8 +132,8 @@ private:
     std::string alias_;                     // cómo se llama el personaje del otro: callFriend
     bool guestFell_ = false;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
-    f3net::Pose pose_, last_, other_;
-    bool otherSeen_ = false, leads_ = true;
+    f3net::Pose pose_, last_, other_[kOthers];
+    bool otherSeen_[kOthers] = {}, leads_ = true;
     FriendTrades* all_ = nullptr;
     int seat_ = 0;
     bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;

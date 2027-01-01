@@ -1,5 +1,6 @@
 // Salas de tres (world/help_signal, con sitio para dos invitados), sin gafas y con un servidor de mentira:
 //   red tres salas <Data>           la pregunta, la lista pública hasta que se llena, verse, la voz, irse, volver y echar a uno
+//   red tres cuatro <Data>          lo mismo con cuatro, y los asientos del Vertibird
 //   red tres mundo <Data>           lo que hace un invitado con los objetos, los contenedores y las puertas lo ve el otro
 //   red tres pelea <Data> <celda>   los dos invitados contra los mismos enemigos
 //   red tres vertibird <Data>       Alice pilota y los otros dos van con ella
@@ -28,42 +29,45 @@ struct Room {
     FakeRooms rooms;
     FakeInternet net;
     std::unique_ptr<Table> t;
-    FakeRooms::Client* line[3] = {};   // la conexión con la sala de cada uno
+    FakeRooms::Client* line[4] = {};   // la conexión con la sala de cada uno
     FakeRooms::Client* second = nullptr;  // y la de la segunda plaza de Alice
+    int n = 3;                         // cuántos juegan
 
-    bool open(const std::string& dir) {
+    bool open(const std::string& dir, bool four = false) {
+        n = four ? 4 : 3;
         std::string err;
         if (!loadGame(esm, dir, &err) || !db.load(esm, &err)) return std::printf("%s\n", err.c_str()), false;
-        t = std::make_unique<Table>(esm, db);
+        t = std::make_unique<Table>(esm, db, four);
         return true;
     }
-    Friend& p(int i) { return i == 0 ? t->a : i == 1 ? t->b : t->c; }
+    Friend& p(int i) { return i == 0 ? t->a : i == 1 ? t->b : i == 2 ? t->c : *t->d; }
     bool start(bool online = true) {
         if (!t->start()) return false;
-        if (std::getenv("F3_TRAZA")) for (int i = 0; i < 3; ++i) p(i).help.log = [this, i](const std::string& s) { std::printf("  [%.2f %s] %s\n", t->now, p(i).name.c_str(), s.c_str()); };
+        if (std::getenv("F3_TRAZA")) for (int i = 0; i < n; ++i) p(i).help.log = [this, i](const std::string& s) { std::printf("  [%.2f %s] %s\n", t->now, p(i).name.c_str(), s.c_str()); };
         t->before = [this](double now) { rooms.now = net.now = now; };
         if (!online) return true;
         t->napMs = 0;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < n; ++i) {
             Beacons::Config k;
             k.port = 0, k.broadcast = false, k.data = 77;
             p(i).help.setup(k, "0.9");
             auto x = std::make_unique<FakeRooms::Client>(rooms), y = std::make_unique<FakeRooms::Client>(rooms);
             line[i] = x.get();
             if (!i) second = y.get();
-            auto box = [&](int n) { return std::make_unique<FakeInternet::Box>(net, FakeInternet::kNormal, "192.168.1.2:500" + std::to_string(n), std::to_string(80 + i) + ".1.1.1:1"); };
-            p(i).help.online(std::move(x), "wss://prueba", box(0), std::make_unique<FakeRooms::Client>(rooms), f3net::kStunHost, nullptr, std::move(y), box(1));
+            auto box = [&](int k) { return std::make_unique<FakeInternet::Box>(net, FakeInternet::kNormal, "192.168.1.2:500" + std::to_string(k), std::to_string(80 + i) + ".1.1.1:1"); };
+            p(i).help.online(std::move(x), "wss://prueba", box(0), std::make_unique<FakeRooms::Client>(rooms), f3net::kStunHost, nullptr, {std::move(y), box(1)}, {std::make_unique<FakeRooms::Client>(rooms), box(2)});
             p(i).help.attach(p(i).cs);
         }
         return true;
     }
+    std::string seats;                 // y cuántos dice que hay
     // La página de las públicas: lo que pone de Alice, o nada
     std::string listed(Friend& q) {
         q.pause(help_text::kPublicList);
         t->until(8, [&] { return q.help.publicList().state() != f3net::PublicList::State::kLooking; });
         std::string out;
         for (const auto& b : q.help.publicList().all())
-            if (b.name == "Alice") out = b.third ? "sitio para otro" : "libre";
+            if (b.name == "Alice") out = b.third ? "sitio para otro" : "libre", seats = std::to_string(b.taken) + " de " + std::to_string(b.size);
         q.cs.closeMenu();
         return out;
     }
@@ -91,13 +95,13 @@ struct Room {
     // q ve a o, en la plaza que sea
     static bool sees(const Friend& q, const Friend& o) {
         f3net::Pose at;
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < HelpSignal::kFriends; ++i)
             if (q.help.friendName(i) == o.name && q.help.friendPose(i, at) && near(at, o)) return true;
         return false;
     }
     bool allSee() {
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
                 if (i != j && !sees(p(i), p(j))) return false;
         return true;
     }
@@ -160,10 +164,10 @@ int rooms(const std::string& dir) {
     std::puts("Para cuántos es");
     a.guests = 0;
     a.pause(help_text::kSendPublic);
-    CHECK(a.askedHowMany() && a.w->menu().buttons.size() == 3 && !a.help.busy(), "pregunta antes de lanzarla: " + a.w->menu().text);
-    a.w->pressButton(2), t.run(0.5);
+    CHECK(a.askedHowMany() && a.w->menu().buttons.size() == 4 && !a.help.busy(), "pregunta antes de lanzarla: " + a.w->menu().text);
+    a.w->pressButton(3), t.run(0.5);
     CHECK(!a.w->menuOpen() && !a.help.net().raised(), "Cancel no la lanza");
-    CHECK(r.raise(1) && !a.help.forTwo() && r.listed(c) == "libre", "para uno, sale en la lista");
+    CHECK(r.raise(1) && a.help.guests() == 1 && r.listed(c) == "libre", "para uno, sale en la lista");
     CHECK(r.come(b), "viene Bob: " + b.last());
     t.run(2);
     CHECK(r.listed(c).empty(), "y la baliza para uno ya no está en la lista");
@@ -173,18 +177,18 @@ int rooms(const std::string& dir) {
 
     std::puts("Para dos");
     a.told.clear(), b.told.clear(), c.told.clear();
-    CHECK(r.raise(2) && a.help.forTwo(), "la lanza para dos");
+    CHECK(r.raise(2) && a.help.guests() == 2, "la lanza para dos");
     CHECK(r.listed(c) == "libre", "sale en la lista");
     CHECK(r.come(b), "viene Bob: " + b.last());
-    CHECK(a.said(help_text::kStillOpen), a.last());
+    CHECK(a.said(help_text::stillOpen(1)), a.last());
     t.run(2);
     CHECK(r.listed(c) == "sitio para otro", "la baliza sigue en la lista, con sitio para otro: " + r.listed(c));
     CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "").empty(), "las versiones de antes, que solo saben de dos, no la ven");
-    CHECK(value(a, help_text::kRoomLeft) != "(no está)", "en la pausa de Alice pone que cabe otro: " + value(a, help_text::kRoomLeft));
+    CHECK(value(a, help_text::roomLeft(1)) != "(no está)", "en la pausa de Alice pone que cabe otro: " + value(a, help_text::roomLeft(1)));
     b.told.clear();
     CHECK(r.come(c), "viene Carol: " + c.last());
     t.run(3);
-    CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "", true).empty() && value(a, help_text::kRoomLeft) == "(no está)", "llena: ya no está en la lista");
+    CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "", 4).empty() && value(a, help_text::roomLeft(1)) == "(no está)", "llena: ya no está en la lista");
     CHECK(b.said(help_text::alsoHere("Carol")) && c.said(help_text::alsoHere("Bob")), "cada invitado sabe del otro");
     r.shift(b, 300, 0), r.shift(c, 0, 300), t.run(1);
     CHECK(r.allSee(), "se ven los tres");
@@ -218,7 +222,7 @@ int rooms(const std::string& dir) {
     CHECK(t.until(8, [&] { return r.allSee() && c.help.visit().link().silence(t.now) < 0.5; }) && c.help.visit().away() && b.help.visit().away(), "se corta la segunda plaza 4 s: vuelve, y no se va nadie");
     r.line[0]->cable = false, t.run(4);
     r.line[0]->cable = true;
-    CHECK(t.until(12, [&] { return a.help.visit().link().silence(t.now) < 0.5 && a.help.secondVisit().link().silence(t.now) < 0.5 && r.allSee(); }) && b.help.visit().away() && c.help.visit().away(), "y también cuando se corta la primera, que se lleva las dos");
+    CHECK(t.until(12, [&] { return a.help.visit().link().silence(t.now) < 0.5 && a.help.visitAt(1).link().silence(t.now) < 0.5 && r.allSee(); }) && b.help.visit().away() && c.help.visit().away(), "y también cuando se corta la primera, que se lleva las dos");
 
     std::puts("Irse y volver");
     a.told.clear(), c.told.clear();
@@ -232,7 +236,7 @@ int rooms(const std::string& dir) {
         const auto& room = r.rooms.rooms[a.help.relay().code()];
         std::string card;
         if (room.host) for (const auto& x : room.host->card) card += x + "/";
-        CHECK(ok, "vuelve a estar en la lista: " + how + ", " + std::to_string(int(b.help.publicList().state())) + ", ficha " + card + (room.guest ? " con " + room.guest->who : " vacía") + (room.guest3 ? " y " + room.guest3->who : ""));
+        CHECK(ok, "vuelve a estar en la lista: " + how + ", " + std::to_string(int(b.help.publicList().state())) + ", ficha " + card + (room.guest ? " con " + room.guest->who : " vacía") + (room.guests[1] ? " y " + room.guests[1]->who : ""));
     }
     a.told.clear();
     CHECK(r.come(b), "Bob vuelve: " + b.last());
@@ -257,6 +261,120 @@ int rooms(const std::string& dir) {
     a.pause(help_text::kBack);
     CHECK(t.until(8, [&] { return !b.help.visit().away() && !c.help.visit().away() && !a.help.busy(); }) && !a.help.net().raised(), "el anfitrión acaba la visita: los dos vuelven a su partida: " + a.last());
     for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+// Los cuatro: entran, se ven, se oyen, va cada uno en su asiento, y se van y vuelven sin que los demás lo noten
+int four(const std::string& dir) {
+    Room r;
+    if (!r.open(dir, true)) return 1;
+    bool open[4] = {};
+    size_t heard[4][3] = {};
+    double due[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        r.p(i).help.microphone = [&open, i](bool want) { return (open[i] = want) ? HelpSignal::Mic::kOn : HelpSignal::Mic::kOff; };
+        r.p(i).help.hearMic = [&due, i, k = 0.0](int16_t* o, size_t n, int& rate) mutable {
+            rate = 16000;
+            size_t j = 0;
+            for (; j < n && due[i] >= 1; ++j, --due[i]) k += (300 + 200 * i) * 6.2831853 / 16000, o[j] = int16_t(9000 * std::sin(k) * (0.6 + 0.4 * std::sin(k / 90)));
+            return j;
+        };
+    }
+    if (!r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c, &d = *t.d;
+    std::vector<int16_t> pcm(800);
+    t.before = [&](double now) {
+        r.rooms.now = r.net.now = now;
+        for (int i = 0; i < 4; ++i) {
+            due[i] = std::min(due[i] + 800, 4000.0);
+            for (int s = 0; s < 3; ++s) {
+                r.p(i).help.friendVoice(s)->pull(pcm.data(), 800);
+                double sum = 0;
+                for (int16_t x : pcm) sum += double(x) * x;
+                heard[i][s] += std::sqrt(sum / 800) > 300;
+            }
+        }
+    };
+    a.go(t.form("MegatonWorld"));
+    for (Friend* q : {&b, &c, &d}) q->go(t.form("Vault101a"));
+    t.run(0.5);
+    std::puts("Una sala de cuatro");
+    CHECK(r.raise(3) && a.help.guests() == 3, "la lanza para cuatro");
+    CHECK(r.listed(d) == "libre" && r.seats == "1 de 4", "en la lista: " + r.seats);
+    CHECK(r.come(b) && a.said(help_text::stillOpen(2)), "viene Bob, y caben dos más: " + a.last());
+    t.run(2), a.told.clear();
+    CHECK(r.listed(d) == "sitio para otro" && r.seats == "2 de 4", "en la lista: " + r.seats);
+    CHECK(r.come(c) && a.said(help_text::stillOpen(1)), "viene Carol, y cabe uno: " + a.last());
+    t.run(2), a.told.clear();
+    CHECK(r.listed(d) == "sitio para otro" && r.seats == "3 de 4", "en la lista: " + r.seats);
+    CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "", 3).empty(), "las versiones que solo saben de tres ya no la ven");
+    CHECK(r.come(d), "viene Dave: " + d.last());
+    t.run(3);
+    CHECK(r.rooms.listOf(r.rooms.rooms[a.help.relay().code()].host->card[0], "", 4).empty() && value(a, help_text::roomLeft(1)) == "(no está)", "llena: ya no sale en la lista");
+    r.shift(b, 300, 0), r.shift(c, 0, 300), r.shift(d, -300, 0), t.run(1.5);
+    CHECK(r.allSee(), "se ven los cuatro");
+    const auto looks = [&] {
+        for (int i = 0; i < 4; ++i)
+            for (int s = 0; s < 3; ++s)
+                if (const f3net::Look* l = r.p(i).help.friendLook(s); !l || l->name != r.p(i).help.friendName(s)) return false;
+        return true;
+    };
+    CHECK(t.until(5, looks), "cada uno sabe cómo son los otros tres");
+    const auto marks = [&](Friend& q) { std::set<std::string> s; for (const auto& m : q.w->friendMarks(true)) if (m.here && m.onMap) s.insert(m.name); return s.size(); };
+    CHECK(marks(a) == 3 && marks(b) == 3 && marks(c) == 3 && marks(d) == 3, "los otros tres, en el mapa de cada uno");
+
+    std::puts("La voz");
+    for (Friend* q : t.all()) q->pause(help_text::kVoice), q->cs.closeMenu();
+    t.run(1), std::memset(heard, 0, sizeof heard), t.run(2);
+    size_t least = 99;
+    for (auto& h : heard) for (size_t n : h) least = std::min(least, n);
+    CHECK(least > 20, "todos oyen a los otros tres: " + std::to_string(least));
+
+    std::puts("El Vertibird");
+    for (Friend* q : t.all()) q->dress = [&, q](f3net::Pose& p) {
+        q->help.updateCabin(t.now, true);
+        p.ride.on = true, p.ride.flying = true, p.ride.seat = q->help.crew().mine() > 0 ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
+    };
+    t.run(4);
+    const auto agree = [&] {
+        std::set<int> used;
+        for (int i = 0; i < 4; ++i) {
+            used.insert(r.p(i).help.crew().mine());
+            for (int j = 0; j < 4; ++j)
+                for (int s = 0; s < 3; ++s)
+                    if (r.p(i).help.friendName(s) == r.p(j).name && r.p(i).help.crew().seatOf(s) != r.p(j).help.crew().mine()) return false;
+        }
+        return used == std::set<int>{0, 1, 2, 3};
+    };
+    CHECK(agree(), "un asiento para cada uno, y los cuatro ven lo mismo");
+    d.help.crew().want(1), t.run(1);
+    CHECK(agree() && d.help.crew().mine() == 1, "Dave se cambia al de delante");
+    c.told.clear(), a.help.crew().want(a.help.crew().seatOf(a.help.friendName(0) == "Carol" ? 0 : a.help.friendName(1) == "Carol" ? 1 : 2)), t.run(1);
+    CHECK(agree() && c.help.crew().flies(), "Alice le da los mandos a Carol");
+    d.help.crew().want(0), t.run(1);
+    CHECK(agree() && c.help.crew().flies() && c.said(help_text::wantsControls("Dave")), "Dave se los pide, y ella sabe quién es: " + c.last());
+    for (Friend* q : t.all()) q->dress = nullptr;
+
+    std::puts("Irse, volver y echar");
+    for (Friend* q : t.all()) q->told.clear();
+    c.pause(help_text::kBack);
+    CHECK(t.until(6, [&] { return a.said(help_text::left("Carol")) && b.said(help_text::otherLeft("Carol")) && d.said(help_text::otherLeft("Carol")); }) && a.help.net().raised(), "se va Carol, y lo saben todos");
+    t.run(2);
+    CHECK(Room::sees(a, b) && Room::sees(a, d) && Room::sees(b, d) && Room::sees(d, b), "los demás siguen viéndose");
+    CHECK(t.until(20, [&] { return r.listed(c) == "sitio para otro"; }) && r.seats == "3 de 4", "y vuelve a la lista: " + r.seats);
+    a.told.clear();
+    CHECK(r.come(c), "Carol vuelve: " + c.last());
+    t.run(2);
+    CHECK(r.allSee(), "y se ven los cuatro");
+    for (int i = 0; i < 3; ++i)
+        if (a.help.friendName(i) == "Bob") { a.help.block(i); break; }
+    CHECK(t.until(10, [&] { return !b.help.visit().away(); }) && c.help.visit().away() && d.help.visit().away(), "BLOCK echa a Bob y a nadie más");
+    t.run(3);
+    CHECK(Room::sees(c, d) && Room::sees(a, c) && Room::sees(a, d), "y los otros siguen");
+    a.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !c.help.visit().away() && !d.help.visit().away() && !a.help.busy(); }), "el anfitrión acaba la visita: " + a.last());
+    for (Friend* q : t.all()) q->help.close();
     return 0;
 }
 
@@ -358,22 +476,22 @@ int flight(const std::string& dir) {
 void seats() {
     std::puts("El reparto de asientos");
     std::mt19937 rng(7);
-    CabinCrew crew[3];  // el anfitrión y los dos invitados
-    bool here[3] = {true, true, true}, aboard[3] = {};
+    CabinCrew crew[4];  // el anfitrión y los invitados
+    bool here[4] = {true, true, true, true}, aboard[4] = {};
     double now = 0;
     struct Mail { int to, from; f3net::Cabin c; };
     std::vector<Mail> post;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         crew[i].send = [&, i](int to, const f3net::Cabin& c) {
             f3net::Cabin back;
             if (f3net::unpackCabin(f3net::packCabin(c), back)) post.push_back({i ? 0 : 1 + to, i, back});
         };
     const auto step = [&] {
         now += 0.1;
-        for (int i = 0; i < 3; ++i) {
-            CabinCrew::Mate m[2];
-            for (int k = 0; k < 2; ++k) {
-                const int o = !i ? 1 + k : !k ? 0 : 3 - i;
+        for (int i = 0; i < 4; ++i) {
+            CabinCrew::Mate m[3];
+            for (int k = 0; k < 3; ++k) {
+                const int o = !i ? 1 + k : !k ? 0 : k < i ? k : k + 1;  // a un invitado le salen los otros en orden
                 m[k].here = here[o], m[k].aboard = here[o] && aboard[o];
             }
             if (!i || here[i]) crew[i].update(i != 0, aboard[i] && here[i], m, now);
@@ -385,13 +503,13 @@ void seats() {
     };
     const auto settle = [&] { for (int i = 0; i < 30; ++i) step(); };
     // El asiento de o según q
-    const auto at = [&](int q, int o) { return q == o ? crew[q].mine() : crew[q].seatOf(!q ? o - 1 : !o ? 0 : 1); };
+    const auto at = [&](int q, int o) { return q == o ? crew[q].mine() : crew[q].seatOf(!q ? o - 1 : !o ? 0 : o < q ? o : o - 1); };
     const auto agree = [&] {
         std::set<int> used;
-        for (int o = 0; o < 3; ++o) {
+        for (int o = 0; o < 4; ++o) {
             if (!here[o] || !aboard[o]) continue;
             if (at(o, o) < 0 || !used.insert(at(o, o)).second) return false;
-            for (int q = 0; q < 3; ++q)
+            for (int q = 0; q < 4; ++q)
                 if (here[q] && aboard[q] && at(q, o) != at(o, o)) return false;
             if (o && at(o, o) == 0 && !aboard[0]) return false;  // un invitado, sin el anfitrión, no pilota
         }
@@ -413,35 +531,35 @@ void seats() {
     CHECK(agree() && !crew[2].flies(), "y si se baja el anfitrión, no se queda un invitado con ellos");
     std::string bad;
     for (int i = 0; i < 4000 && bad.empty(); ++i) {
-        const int who = int(rng() % 3);
+        const int who = int(rng() % 4);
         switch (rng() % 8) {
             case 0: aboard[who] = !aboard[who]; break;
             case 1: if (who) here[who] = !here[who], aboard[who] = false; break;
-            default: if (here[who]) crew[who].want(int(rng() % 5) - 1);
+            default: if (here[who]) crew[who].want(int(rng() % 6) - 1);
         }
         for (int n = int(rng() % 4); n--;) step();
         if (i % 4) continue;
         settle();
         if (!agree()) bad = "en la vuelta " + std::to_string(i);
-        for (int q = 0; q < 3; ++q) {
-            const std::string names[2] = {"A", "B"};
+        for (int q = 0; q < 4; ++q) {
+            const std::string names[3] = {"A", "B", "C"};
             const auto all = crew[q].choices(names, true);
             std::set<std::string> labels;
             for (const CabinChoice& c : all) if (!labels.insert(c.label).second) bad = "dos veces " + c.label;
-            if (here[q] && aboard[q] && (all.size() < 3 || all.size() > 6)) bad = "un menú de " + std::to_string(all.size());
+            if (here[q] && aboard[q] && (all.size() < 3 || all.size() > 7)) bad = "un menú de " + std::to_string(all.size());
         }
     }
-    CHECK(bad.empty(), "4.000 cambios al azar: nunca dos en el mismo sitio, y los tres ven lo mismo " + bad);
+    CHECK(bad.empty(), "4.000 cambios al azar: nunca dos en el mismo sitio, y los cuatro ven lo mismo " + bad);
     long wrong = 0;
     for (int i = 0; i < 200000; ++i) {
         std::vector<uint8_t> d(rng() % 9);
-        for (uint8_t& v : d) v = uint8_t(rng() % 3 ? rng() % 5 : rng());
+        for (uint8_t& v : d) v = uint8_t(rng() % 3 ? rng() % 6 : rng());
         if (!d.empty() && rng() % 2) d[0] = f3net::kCabinTag;
         f3net::Cabin c;
         if (!f3net::unpackCabin(d, c)) continue;
         std::set<int> used;
-        for (uint8_t w : c.who) wrong += w > 3 || (w && !used.insert(w).second);
-        wrong += c.seat > 2 && c.seat != f3net::Cabin::kAny;
+        for (uint8_t w : c.who) wrong += w > (c.wide ? 4 : 3) || (w && !used.insert(w).second);
+        wrong += c.seat > (c.wide ? 3 : 2) && c.seat != f3net::Cabin::kAny;
     }
     CHECK(!wrong, "recados estropeados: ninguno trae un reparto imposible");
 }
@@ -504,7 +622,7 @@ int cabin(const std::string& dir) {
         v.toWorld(kVertibirdSeats[seat].eye, p.eye);
         p.feetZ = p.eye[2] - 87, p.headYaw = v.yaw + kVertibirdSeats[seat].turn;
         p.ride.seat = seat ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
-        if (seat == 2) moveSeat(p, v, 2, 1);
+        if (seat >= 2) moveSeat(p, v, seat, 1);
     };
     // Cada uno ve a los otros dos en su asiento, y el aparato en el mismo sitio (con lo que tarda la red)
     const auto fine = [&](std::string& why) {
@@ -540,7 +658,7 @@ int cabin(const std::string& dir) {
         CHECK(ok && fine(why) && most < 2600 && moved > 1500, what + ": " + why + ", sin saltos (" + std::to_string(int(most)) + " u/s), y sigue volando");
     };
     const auto pick = [&](Friend& q, const std::string& label) {
-        const std::string names[2] = {q.help.friendName(0), q.help.friendName(1)};
+        const std::string names[3] = {q.help.friendName(0), q.help.friendName(1), q.help.friendName(2)};
         for (const CabinChoice& x : q.help.crew().choices(names, false))
             if (x.label == label) return q.help.crew().want(x.seat), true;
         std::printf("     no está: %s\n", label.c_str());
@@ -879,7 +997,7 @@ int local(const std::string& dir) {
     };
     a.guests = 2;
     a.pause(help_text::kSend), t.run(1);
-    CHECK(a.help.net().raised() && a.help.forTwo(), "sin internet, para dos");
+    CHECK(a.help.net().raised() && a.help.guests() == 2, "sin internet, para dos");
     CHECK(come(b), "Bob, por la red local: " + b.last());
     CHECK(come(c), "Carol también: " + c.last());
     r.shift(b, 300, 0), r.shift(c, 0, 300), t.run(1.5);
@@ -914,7 +1032,7 @@ int hosting(const std::string& dir, const std::string& server, const std::string
     Beacons::Config k;
     k.port = 0, k.broadcast = false, k.data = data ? data : 1;
     me.help.setup(k, "3.3");
-    me.help.online(makeWebPipe(), server, f3net::makeDatagrams(), makeWebPipe(), f3net::kStunHost, nullptr, makeWebPipe(), f3net::makeDatagrams());
+    me.help.online(makeWebPipe(), server, f3net::makeDatagrams(), makeWebPipe(), f3net::kStunHost, nullptr, {makeWebPipe(), f3net::makeDatagrams()}, {makeWebPipe(), f3net::makeDatagrams()});
     me.help.attach(me.cs);
     me.guests = two ? 2 : 1;
     size_t told = 0, both = 0;
@@ -938,6 +1056,7 @@ int tresCommand(int argc, char** argv) {
     const std::string mode = argc > 3 ? argv[3] : "";
     int bad = 2;
     if (mode == "salas" && argc > 4) bad = rooms(argv[4]);
+    if (mode == "cuatro" && argc > 4) bad = four(argv[4]);
     if (mode == "mundo" && argc > 4) bad = world(argv[4]);
     if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
     if (mode == "vertibird" && argc > 4) bad = flight(argv[4]);

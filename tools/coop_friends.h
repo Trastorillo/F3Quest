@@ -130,17 +130,19 @@ struct Bridge {
     }
 };
 
-// Alice, Bob y Carol, cada uno con su partida, y el tiempo que pasa para los tres
+// Alice, Bob y Carol, cada uno con su partida, y el tiempo que pasa para todos. Con four, también Dave
 struct Table {
     const EsmFile& esm;
     Friend a, b, c;
+    std::unique_ptr<Friend> d;
+    std::vector<Friend*> all() { return d ? std::vector<Friend*>{&a, &b, &c, d.get()} : std::vector<Friend*>{&a, &b, &c}; }
     double now = 100;
     int napMs = 1;                       // por cada vuelta
     double stride = 0.05;                // s de juego en cada vuelta: más, para que pasen minutos sin que haga falta mirar
     std::function<void(double)> before;  // antes de cada vuelta
-    Table(const EsmFile& e, const QuestDb& db) : esm(e), a(e, db, "Alice"), b(e, db, "Bob"), c(e, db, "Carol") {}
+    Table(const EsmFile& e, const QuestDb& db, bool four = false) : esm(e), a(e, db, "Alice"), b(e, db, "Bob"), c(e, db, "Carol"), d(four ? std::make_unique<Friend>(e, db, "Dave") : nullptr) {}
     bool start() {
-        for (Friend* p : {&a, &b, &c}) {
+        for (Friend* p : all()) {
             if (!p->as([&] { return p->start(); })) { std::puts("no empieza la partida"); return false; }
             p->baptize();
             p->cs.equipItem(P, form("PipBoy"), true, true);
@@ -152,6 +154,7 @@ struct Table {
             return k;
         };
         a.help.setup(config(pa), "0.9"), b.help.setup(config(0), "0.9"), c.help.setup(config(0), "0.9");
+        if (d) d->help.setup(config(0), "0.9");
         return true;
     }
     uint32_t form(const char* edid) const {
@@ -162,7 +165,7 @@ struct Table {
     void run(double time) {
         for (double end = now + time; now < end; now += stride) {
             if (before) before(now);
-            a.step(now, float(stride)), b.step(now, float(stride)), c.step(now, float(stride));
+            for (Friend* p : all()) p->step(now, float(stride));
             nap(napMs);
         }
     }

@@ -572,7 +572,7 @@ public:
     };
     // Solo se usa al apuntar. El objetivo persistente sigue siendo el grupo del jugador.
     static constexpr uint32_t kVisitor = 0xFFFFFFFEu;  // el primer invitado, y el segundo, el número de antes
-    static constexpr int kGuests = 2;
+    static constexpr int kGuests = f3net::kGuests;
     static constexpr uint32_t visitorRef(int seat) { return kVisitor - uint32_t(seat); }
     static constexpr bool isVisitor(uint32_t ref) { return ref <= kVisitor && ref > kVisitor - uint32_t(kGuests); }
     static constexpr uint32_t groupOf(uint32_t ref) { return isVisitor(ref) ? 0x14u : ref; }  // para los demás son del grupo del jugador
@@ -684,7 +684,7 @@ private:
     void noteShot(uint32_t who, const WeaponStats& w, const float from[3], const float to[3], int except = -1);
     const WeaponStats* weaponOf(uint32_t form);
     struct Projectile {
-        int seat = 0;                // de cuál de los dos invitados
+        int seat = 0;                // de cuál de los invitados
         bool visitor = false;        // del invitado. En su copia, del anfitrión o de los enemigos: solo se ve
         bool crit = false;
         float power = 1;             // del invitado: por cuánto multiplica el daño

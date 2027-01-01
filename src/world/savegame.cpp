@@ -906,7 +906,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     termItems_.clear();
     termPath_.clear();
     termBack_ = termPage_ = termDeeper_ = false;
-    waits_ = {}, guestTerms_[0] = guestTerms_[1] = {};
+    waits_ = {}, std::fill(std::begin(guestTerms_), std::end(guestTerms_), GuestTerm{});
     activating_.clear();
     waitingLines_.clear();
     activateControls_ = true;
@@ -940,7 +940,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     vertibirds = {};
     pcBase = 0;
     whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
-    whaleGuess_ = -1, whaleWait_ = 0, friendDrunk_[0] = friendDrunk_[1] = toast_ = false, saidDrunk_ = 0;
+    whaleGuess_ = -1, whaleWait_ = 0, toast_ = false, std::fill(std::begin(friendDrunk_), std::end(friendDrunk_), false), saidDrunk_ = 0;
     wandererWait_ = 0, clueAt_ = 0;
     paused_.clear();
     lateIdle_.clear();

@@ -780,7 +780,7 @@ struct App {
     f3net::Pose coopPose;
     vrtext::Panel badge;                          // PORT DEV, sobre su cabeza
     // Los otros jugadores, hasta dos: en la sala o, de visita, en la partida
-    static constexpr int kFriends = 2;
+    static constexpr int kFriends = f3::HelpSignal::kFriends;
     FriendBody friendBody[kFriends];
     std::vector<std::vector<float>> coopPalette[kFriends];  // como bodyPalette
     // Su aspecto (net/look.h): se monta en un hilo y se sube poco a poco. Sin body, se le pinta con el cuerpo propio
@@ -3076,7 +3076,7 @@ void openCabin(App& app) {
     f3::GameWorld* w = app.game.active() ? app.game.world() : nullptr;
     VertibirdView& v = app.vertibird;
     if (!w || !v.craft.aboard || menuInFront(app)) return;
-    const std::string names[2] = {app.help.friendName(0), app.help.friendName(1)};
+    const std::string names[App::kFriends] = {app.help.friendName(0), app.help.friendName(1), app.help.friendName(2)};
     const std::vector<f3::CabinChoice> all = app.help.crew().choices(names, !v.craft.flying);
     std::vector<std::string> labels;
     for (const f3::CabinChoice& c : all) labels.push_back(c.label);
@@ -4276,7 +4276,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
             q.on = true, q.flying = v.craft.flying, q.yaw = v.craft.yaw, q.power = v.craft.power, q.tilt = v.craft.tilt;
             q.seat = !v.craft.aboard ? f3net::Ride::kNone : v.seat ? f3net::Ride::kPassenger : f3net::Ride::kPilot;
             std::memcpy(q.pos, v.craft.pos, sizeof q.pos);
-            if (v.craft.aboard && v.seat == 2) f3::moveSeat(app.coopPose, v.craft, 2, 1);
+            if (v.craft.aboard && v.seat >= 2) f3::moveSeat(app.coopPose, v.craft, v.seat, 1);
         }
         radioPlace(app);
         app.coopPose.radio = app.radio.desk.tuned();
@@ -4688,7 +4688,7 @@ void initHelp(App& app) {
     app.help.setup(c, F3_VERSION);
     if (const char* p = app.android->activity->internalDataPath) app.help.remember(std::string(p) + "/cooperativo.txt");
     if (*F3_RELAY) app.help.online(makeRelayPipe(app.env, app.android->activity->clazz), F3_RELAY, f3net::makeDatagrams(), makeRelayPipe(app.env, app.android->activity->clazz), f3net::kStunHost, makeRelayPipe(app.env, app.android->activity->clazz),
-                                   makeRelayPipe(app.env, app.android->activity->clazz), f3net::makeDatagrams());
+                                   {makeRelayPipe(app.env, app.android->activity->clazz), f3net::makeDatagrams()}, {makeRelayPipe(app.env, app.android->activity->clazz), f3net::makeDatagrams()});
     app.help.askCode = [&app](std::function<void(const std::string&)> done) {
         app.game.askCode([done](const std::string& code) { if (!code.empty()) done(code); });
     };
@@ -4851,7 +4851,7 @@ void updateHelp(App& app, float dt) {
     if (here && app.game.active() && !placeLoading(app) && !menuInFront(app) && app.noTextures.exchange(false)) app.game.notify("Own Textures is on, but there is no Textures folder in your Data folder.");
     for (int i = 0; i < App::kFriends; ++i) updateFriendModel(app, i);
     if (app.coop.active()) return;
-    bool taken = false;  // el asiento de al lado del piloto
+    int next = app.vertibird.craft.aboard && app.vertibird.seat ? 2 : 1;  // el primero libre de los pasajeros
     for (int i = 0; i < App::kFriends; ++i) {
         f3net::Pose p;
         // La voz viene de su cabeza, y de lejos se sigue oyendo; si está en otro sitio, en los dos oídos
@@ -4862,8 +4862,8 @@ void updateHelp(App& app, float dt) {
             const bool pilot = p.ride.seat == f3net::Ride::kPilot;
             // Si el anfitrión reparte los asientos, cada uno va en el suyo
             const int his = app.help.crew().known() ? app.help.crew().seatOf(i) : -1;
-            f3::seatFriend(p, v.craft, his >= 0 ? his : pilot ? 0 : taken || (v.craft.aboard && v.seat) ? 2 : 1);
-            taken = taken || !pilot;
+            f3::seatFriend(p, v.craft, his >= 0 ? his : pilot ? 0 : std::min(next, 3));
+            next += !pilot;
         }
         f3a::talker(i, app.help.friendVoice(i), near ? p.eye : nullptr, near ? f3::voiceGain(p.eye, app.player) : 1.0f);
         poseFriend(app, i, near ? &p : nullptr, dt);
@@ -4879,7 +4879,7 @@ void updateCoop(App& app, const XrVector3f& headPos, float dt) {
     if (!app.coop.active()) return;
     const double now = steadySeconds();
     app.coop.update(now, app.coopMine ? &app.coopPose : nullptr, coopPlace(app), placeLoading(app));
-    poseFriend(app, 0, app.coop.seen(), dt), poseFriend(app, 1, nullptr, dt);
+    for (int i = 0; i < App::kFriends; ++i) poseFriend(app, i, i ? nullptr : app.coop.seen(), dt);
     if (app.coop.follow() == f3net::Follow::Do::kLoad) {
         // A la celda del anfitrión, donde está él. La carga empieza en applyMove, como al cruzar una puerta
         const f3net::Pose& h = app.coop.host();

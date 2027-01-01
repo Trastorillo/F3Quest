@@ -53,6 +53,7 @@ void CabinCrew::ask(Who w, int seat) {
         if (owner) {
             Cabin c;
             c.what = Cabin::What::kWants;
+            c.who[0] = seenBy(owner - kFriend, w), c.wide = c.who[0] > Cabin::kOther;
             if (send) send(owner - kFriend, c);
             return;
         }
@@ -67,39 +68,52 @@ void CabinCrew::ask(Who w, int seat) {
 void CabinCrew::want(int seat) {
     if (!aboard_) return;
     if (!guest_) return ask(kMe, seat);
-    if (!known_ || seat < 0 || seat >= kSeats) return;
+    if (!known_ || seat < 0 || seat >= seats()) return;
     Cabin c;
-    c.seat = uint8_t(seat);
+    c.seat = uint8_t(seat), c.wide = seat > 2;
     if (send) send(0, c);
+}
+
+// Quién es w para el invitado i: los otros van en orden
+uint8_t CabinCrew::seenBy(int i, Who w) const {
+    if (w == kNobody) return Cabin::kNobody;
+    if (w == kMe) return Cabin::kHost;
+    const int j = w - kFriend;
+    return uint8_t(j == i ? Cabin::kYou : Cabin::kOther + (j < i ? j : j - 1));
 }
 
 void CabinCrew::tellAll() {
     changed_ = false;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < kMates; ++i) {
         if (!here_[i] || !knows_[i] || !send) continue;
         Cabin c;
         c.what = Cabin::What::kSeats;
-        for (int s = 0; s < kSeats; ++s) c.who[s] = at_[s] == kNobody ? Cabin::kNobody : at_[s] == kMe ? Cabin::kHost : at_[s] == kFriend + i ? Cabin::kYou : Cabin::kOther;
+        // Primero como lo entienden las versiones de antes, con lo que les cabe
+        for (int s = 0; s < 3; ++s)
+            if (const uint8_t w = seenBy(i, at_[s]); w <= Cabin::kOther) c.who[s] = w;
+        send(i, c);
+        c.wide = true;
+        for (int s = 0; s < kSeats; ++s) c.who[s] = seenBy(i, at_[s]);
         send(i, c);
     }
 }
 
-void CabinCrew::update(bool guest, bool aboard, const Mate mates[2], double now) {
+void CabinCrew::update(bool guest, bool aboard, const Mate mates[kMates], double now) {
     if (guest != guest_) {
-        guest_ = guest, aboard_ = known_ = changed_ = false;
-        for (int i = 0; i < 2; ++i) knows_[i] = look_[i] = here_[i] = false, boarded_[i] = -100;
+        guest_ = guest, aboard_ = known_ = changed_ = wide_ = false;
+        for (int i = 0; i < kMates; ++i) knows_[i] = look_[i] = here_[i] = false, boarded_[i] = -100;
         std::fill(at_, at_ + kSeats, kNobody);
     }
     const bool was = std::exchange(aboard_, aboard);
     if (guest_) {
         if (aboard == was) return;
-        known_ = false;
+        known_ = wide_ = false;
         std::fill(at_, at_ + kSeats, kNobody);
         if (aboard && send && !mates[0].look) send(0, Cabin());
         return;
     }
     if (aboard != was) aboard ? board(kMe) : leave(kMe);
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < kMates; ++i) {
         here_[i] = mates[i].here, look_[i] = mates[i].look;
         if (!here_[i]) knows_[i] = false, boarded_[i] = -100;
         const Who w = Who(kFriend + i);
@@ -110,17 +124,17 @@ void CabinCrew::update(bool guest, bool aboard, const Mate mates[2], double now)
 }
 
 void CabinCrew::hear(int from, const Cabin& c, double now) {
-    if (from < 0 || from > 1) return;
+    if (from < 0 || from >= kMates) return;
     using W = Cabin::What;
     if (guest_) {
         if (from || !aboard_) return;
-        if (c.what == W::kWants) { if (wants) wants(1); }
+        if (c.what == W::kWants) { if (wants) wants(c.who[0] == Cabin::kOther2 ? 2 : 1); }
         else if (c.what == W::kSeats) {
             // Todavía no sabía que se ha subido: ya llegará otro
-            if (std::find(c.who, c.who + kSeats, uint8_t(Cabin::kYou)) == c.who + kSeats) return;
-            constexpr Who kHere[] = {kNobody, kFriend, kMe, kOther};
+            if ((wide_ && !c.wide) || std::find(c.who, c.who + kSeats, uint8_t(Cabin::kYou)) == c.who + kSeats) return;
+            constexpr Who kHere[] = {kNobody, kFriend, kMe, kOther, kOther2};
             for (int i = 0; i < kSeats; ++i) at_[i] = kHere[c.who[i]];
-            known_ = true;
+            known_ = true, wide_ = c.wide;
         }
         return;
     }
@@ -131,17 +145,17 @@ void CabinCrew::hear(int from, const Cabin& c, double now) {
     else ask(w, c.seat);
 }
 
-std::vector<CabinChoice> CabinCrew::choices(const std::string names[2], bool landed) const {
+std::vector<CabinChoice> CabinCrew::choices(const std::string names[kMates], bool landed) const {
     std::vector<CabinChoice> out;
     const int me = mine();
     if (me < 0) return out;
     if (known()) {
         out.push_back({CabinChoice::kLocker, 0, "Open the locker"});
-        constexpr const char* const kMove[kSeats] = {"Take the controls", "Move to the front passenger seat", "Move to the back seat"};
-        for (int s = 0; s < kSeats; ++s) {
+        constexpr const char* const kMove[kSeats] = {"Take the controls", "Move to the front passenger seat", "Move to the right back seat", "Move to the left back seat"};
+        for (int s = 0; s < seats(); ++s) {
             if (s == me) continue;
             const Who w = at_[s];
-            const std::string name = w == kFriend || w == kOther ? names[w - kFriend] : std::string();
+            const std::string name = w >= kFriend ? names[w - kFriend] : std::string();
             if (!w || w == kMe) {
                 if (s || !guest_) out.push_back({CabinChoice::kSeat, s, kMove[s]});
             } else if (me == 0) {
@@ -159,8 +173,8 @@ std::vector<CabinChoice> CabinCrew::choices(const std::string names[2], bool lan
     return out;
 }
 
-std::string CabinCrew::list(const std::string names[2]) const {
-    constexpr const char* const kNames[kSeats] = {"Pilot", "Front seat", "Back seat"};
+std::string CabinCrew::list(const std::string names[kMates]) const {
+    constexpr const char* const kNames[kSeats] = {"Pilot", "Front seat", "Right back seat", "Left back seat"};
     std::string s;
     for (int i = 0; i < kSeats; ++i) {
         const Who w = known() ? at_[i] : i == mine() ? kMe : kNobody;

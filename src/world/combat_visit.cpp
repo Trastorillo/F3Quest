@@ -29,7 +29,7 @@ float dist3(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[1
 
 void CombatWorld::resetVisitFight(int seat) {
     guests_[seat] = {};
-    if (seat || guests_[1].place) return;  // lo demás es de los dos
+    if (seat || std::any_of(guests_ + 1, guests_ + kGuests, [](const Guest& g) { return g.place != 0; })) return;  // lo demás es de todos
     busy_ = fell_ = visitorActs_ = lookOnly_ = false;
     shown_.clear(), askedFor_.clear();
 }
@@ -56,7 +56,7 @@ void CombatWorld::visitFight(int seat, const f3net::Pose* peer, bool guest, bool
     if (g.place != peer->place) {
         g.place = peer->place;
         g.out.clear(), g.later.clear(), g.seen.clear();
-        if (!guests_[1 - seat].place) shown_.clear();
+        if (std::count_if(guests_, guests_ + kGuests, [](const Guest& o) { return o.place != 0; }) == 1) shown_.clear();  // ninguno más
         askedFor_.clear();
         g.away = g.told = false;
     }
@@ -117,7 +117,7 @@ void CombatWorld::noteThrow(const Projectile& p) {
 void CombatWorld::projectileBlast(const Projectile& p, const float at[3]) {
     if (!p.visitor) return explodeAt(p.explosion, at, p.owner, p.weapon);
     if (frozen_) return;  // la del anfitrión llega cuando le explota a él
-    act(p.seat, p.power), quietBlast_ = true;  // el invitado ya ha visto la suya; el otro, no
+    act(p.seat, p.power), quietBlast_ = true;  // el invitado ya ha visto la suya; los otros, no
     explodeAt(p.explosion, at, visitorRef(p.seat), p.weapon);
     visitorActs_ = quietBlast_ = false;
 }

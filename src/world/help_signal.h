@@ -8,6 +8,7 @@
 // bloquear: los bloqueados se guardan en estas gafas (remember).
 // Lo mismo en las gafas (android/main.cpp) y en el PC (f3info red baliza).
 #pragma once
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
@@ -139,14 +140,17 @@ constexpr const char* kBadKey = "The server does not recognise this Port Dev key
 inline std::string reportFrom(const std::string& name, int level, const std::string& place) {
     return "Live Report from " + name + ", level " + std::to_string(level) + (place.empty() ? "" : ", " + place) + ". Answer it from PORT DEV in the pause menu, or from your World Map.";
 }
-// Sitio para uno o para dos
-constexpr const char* kHowMany = "How many players can join your game at the same time?\n\nYour help beacon stays active until your game is full.";
-constexpr const char* kOne = "One player";
-constexpr const char* kTwo = "Two players";
-constexpr const char* kRoomLeft = "ROOM FOR ONE MORE PLAYER";  // en la pausa, y al lado, el código
-constexpr const char* kStillOpen = "Your help beacon is still active. One more player can join you.";
-constexpr const char* kThirdThere = "One player is already there. There is room for you too.";  // en la lista de públicas
-inline std::string both(const std::string& a, const std::string& b) { return a.empty() ? b : b.empty() ? a : a + " and " + b; }
+// Salas de 2, 3 o 4 jugadores
+constexpr const char* kHowMany = "How many players will be in your game, counting yourself?\n\nYour help beacon stays active until your game is full.";
+inline std::string players(int n) { return std::to_string(n) + " players"; }
+inline std::string roomLeft(int n) { return n == 1 ? "ROOM FOR ONE MORE PLAYER" : n == 2 ? "ROOM FOR TWO MORE PLAYERS" : "ROOM FOR THREE MORE PLAYERS"; }  // en la pausa, y al lado, el código
+inline std::string stillOpen(int n) { return std::string("Your help beacon is still active. ") + (n == 1 ? "One more player" : n == 2 ? "Two more players" : "Three more players") + " can join you."; }
+inline std::string seatsTaken(int n, int size) { return std::to_string(n) + " of " + std::to_string(size) + " players"; }  // en la lista de públicas
+inline std::string all(const std::vector<std::string>& names) {  // "A, B and C"
+    std::string s;
+    for (size_t i = 0; i < names.size(); ++i) s += (!i ? "" : i + 1 < names.size() ? ", " : " and ") + names[i];
+    return s;
+}
 inline std::string alsoHere(const std::string& name) { return name + " is in this game too. Your compass and map show where they are."; }
 inline std::string otherLeft(const std::string& name) { return name + " has left this game."; }
 inline std::string voiceNew(const std::string& name) { return "Voice chat is now off, because " + name + " has joined. You can turn it on again from the pause menu."; }
@@ -208,14 +212,19 @@ class HelpSignal {
 public:
     // Pone las dos líneas en la pausa
     void attach(CharacterSystem& cs);
-    void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, version_ = version, net_.setup(c), visit_.setup(version, c.data), visit2_.setup(version, c.data); }
+    void setup(const f3net::Beacons::Config& c, const std::string& version = "") { data_ = c.data, version_ = version, net_.setup(c);
+        for (FriendVisit& v : visits_) v.setup(version, c.data);
+    }
 
     // Por internet. server: "wss://...", o vacío: solo la red local, y en la pausa no sale nada de esto. Antes que attach()
     // list: otra conexión, para ver las balizas públicas; nullptr, sin ellas. net: para hablarse sin pasar por él cuando los routers dejan; nullptr, siempre por él
-    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, const std::string& stun = f3net::kStunHost, std::unique_ptr<f3net::Pipe> desk = nullptr,
-                // y para la segunda plaza de la sala, otras dos; sin ellas, por internet solo viene uno
-                std::unique_ptr<f3net::Pipe> second = nullptr, std::unique_ptr<f3net::Datagrams> secondNet = nullptr) {
-        relay2_.setup(std::move(second), server), relay2_.direct(std::move(secondNet), stun);
+    struct Line { std::unique_ptr<f3net::Pipe> pipe; std::unique_ptr<f3net::Datagrams> net; };
+    void online(std::unique_ptr<f3net::Pipe> pipe, const std::string& server, std::unique_ptr<f3net::Datagrams> net = nullptr, std::unique_ptr<f3net::Pipe> list = nullptr, const std::string& stun = f3net::kStunHost,
+                std::unique_ptr<f3net::Pipe> desk = nullptr,
+                // y para las otras plazas de la sala, una para cada una; sin ellas, por internet solo viene uno
+                Line second = {}, Line third = {}) {
+        rooms_[1].setup(std::move(second.pipe), server), rooms_[1].direct(std::move(second.net), stun);
+        rooms_[2].setup(std::move(third.pipe), server), rooms_[2].direct(std::move(third.net), stun);
         relay_.setup(std::move(pipe), server), relay_.direct(std::move(net), stun), list_.setup(std::move(list), server);
         desk_.setup(std::move(desk), server);
     }
@@ -242,17 +251,19 @@ public:
     // Dónde se guarda quién son estas gafas (un número al azar) y a quién se ha bloqueado
     void remember(const std::string& file);
     bool isPublic() const { return public_; }
-    void togglePublic(bool two = false);         // como toggle(), a la vista de cualquiera
+    void togglePublic(int guests = 1);           // como toggle(), a la vista de cualquiera
     void askGuests(bool open);                   // las de la pausa: pregunta para cuántos es, y la lanza; o la quita
-    bool forTwo() const { return two_; }
+    int guests() const { return guests_; }       // para cuántos es la baliza, además de uno mismo
+    int freeSeats() const { return guests_ - int(std::count_if(visits_, visits_ + guests_, [](const FriendVisit& v) { return v.guestHere(); })); }
     void lookPublic() { list_.look(f3net::publicList(data_), relay_.key()); }
     void answerPublic(size_t i);                 // al código de esa
     const f3net::PublicList& publicList() const { return list_; }
-    // Los que están con uno son el 0 y, si hay otro, el 1. El anfitrión: cada uno en su plaza; un invitado: el anfitrión y el otro invitado
+    static constexpr int kFriends = f3net::kGuests;
+    // Los que están con uno: del 0 al 2. El anfitrión: cada uno en su plaza; un invitado: el anfitrión, y luego los otros invitados
     bool isStranger(int i = 0) const { return (public_ || reporting_) && at(i).guestHere(); }
-    bool together() const { return visit_.together() || visit2_.together(); }
-    bool guestHere() const { return visit_.guestHere() || visit2_.guestHere(); }
-    bool linked() const { return visit_.link().friendId() || visit2_.link().friendId(); }  // hay con quién hablar
+    bool together() const { return std::any_of(visits_, visits_ + kFriends, [](const FriendVisit& v) { return v.together(); }); }
+    bool guestHere() const { return std::any_of(visits_, visits_ + kFriends, [](const FriendVisit& v) { return v.guestHere(); }); }
+    bool linked() const { return std::any_of(visits_, visits_ + kFriends, [](const FriendVisit& v) { return v.link().friendId() != 0; }); }  // hay con quién hablar
     std::string friendName(int i) const;                      // vacío: no hay nadie
     bool friendPose(int i, f3net::Pose& out) const;           // si está a la vista
     bool friendPlace(int i, f3net::Pose& out) const;          // aunque no lo esté
@@ -279,19 +290,25 @@ public:
     void toggleVoice();
     void toggleMic() { micOn_ = !micOn_; }
     bool voiceOn() const { return voice_; }        // el propio
-    bool voiceLinked() const { return hears(0) || hears(1); }  // con alguno
+    bool voiceLinked() const { return hears(0) || hears(1) || hears(2); }  // con alguno
     bool micLive() const { return mic_ == Mic::kOn; }
     bool talking() const { return sender_.talking(); }
     const std::shared_ptr<f3net::VoicePlayer>& friendVoice(int i = 0) const { return seats_[i].player; }  // lo que dice, para el sonido
 
-    void toggle(bool two = false);  // lanza la baliza, para uno o para dos, o la quita
+    void toggle(int guests = 1);  // lanza la baliza, para tantos, o la quita
     void detect();       // busca las de los amigos
     // En cada fotograma, también con la pausa o el Pip-Boy abiertos. w: nullptr mientras no hay partida (cargando): la
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
     // ready y mine, como en FriendVisit::update
     void update(double now, GameWorld* w, bool ready = true, const f3net::Pose* mine = nullptr);
-    void close() { visit_.close(); visit2_.close(); net_.close(); relay2_.leave(); relay_.leave(); two_ = otherHere_ = false; wantBeacon_ = 0; list_.stop(); desk_.stop(); debug_ = reporting_ = wantReport_ = false; friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; if (microphone) microphone(false); }
-    bool busy() const { return net_.busy() || visit_.busy() || visit2_.busy() || relay_.active() || desk_.serving(); }
+    void close() {
+        for (FriendVisit& v : visits_) v.close();
+        net_.close();
+        for (int i = kFriends; i--;) rooms_[i].leave();
+        guests_ = 1;
+        for (Third& o : others_) o.here = false;
+        wantBeacon_ = 0; list_.stop(); desk_.stop(); debug_ = reporting_ = wantReport_ = false; friends_ = 0; public_ = stranger_ = asking_ = false, goUntil_ = -1; if (microphone) microphone(false); }
+    bool busy() const { return net_.busy() || anyBusy() || relay_.active() || desk_.serving(); }
     bool travelTo(uint32_t id);  // a la partida de ese amigo (FriendMark::id): pregunta con qué personaje. false: no se puede, y ya se ha dicho
     void goBack();               // cada uno a lo suyo: el invitado vuelve, o el anfitrión se queda solo
     // Quién va en cada asiento del Vertibird. aboard: el jugador. En cada fotograma, también jugando solo
@@ -299,7 +316,7 @@ public:
     CabinCrew& crew() { return crew_; }
     FriendVisit& visit() { return visit_; }
     const FriendVisit& visit() const { return visit_; }
-    const FriendVisit& secondVisit() const { return visit2_; }
+    const FriendVisit& visitAt(int i) const { return visits_[i]; }
     // Cómo es el otro, para pintarlo: nullptr si no lo ha dicho (una versión de antes) o no hay nadie. lookNumber cambia con cada uno
     const f3net::Look* friendLook(int i = 0) const { return !friendName(i).empty() && seats_[i].lookNumber ? &seats_[i].look : nullptr; }
     uint32_t lookNumber(int i = 0) const { return seats_[i].lookNumber; }
@@ -313,11 +330,15 @@ private:
     bool mine(GameWorld& w, f3net::Beacon& out) const;
     void say(const std::string& s) const { if (tell) tell(s); }
     void news(int i, FriendVisit::News n, const std::string& why);
-    FriendVisit& at(int i) { return i ? visit2_ : visit_; }
-    const FriendVisit& at(int i) const { return i ? visit2_ : visit_; }
-    f3net::Relay& room(int i) { return i ? relay2_ : relay_; }
-    const f3net::Relay& room(int i) const { return i ? relay2_ : relay_; }
-    std::string everyone() const { return help_text::both(friendName(0), friendName(1)); }
+    FriendVisit& at(int i) { return visits_[i]; }
+    const FriendVisit& at(int i) const { return visits_[i]; }
+    f3net::Relay& room(int i) { return rooms_[i]; }
+    const f3net::Relay& room(int i) const { return rooms_[i]; }
+    std::string everyone() const;
+    bool anyBusy() const { return std::any_of(visits_, visits_ + kFriends, [](const FriendVisit& v) { return v.busy(); }); }
+    bool othersHere(int i) const;                 // hay más invitados que ese
+    static constexpr int kOthers = FriendVisit::kOthers;
+    static int among(int i, int j) { return i < j ? i : i - 1; }  // cuál es el invitado i para el invitado j
     // Lo de cada uno
     struct Seat {
         f3net::Look look;
@@ -335,26 +356,24 @@ private:
         double toldAt = -100;
         std::string allowed;                      // el desconocido que puede coger cosas
         double idleAt = 0, wantedAt = -100;
-        // Lo que se le ha contado a este del otro invitado
-        uint32_t self = 0, other = 0, otherLook = 0;
-        int otherVoice = -1;
-    } seats_[2];
+        // Lo que se le ha contado a este de los otros invitados
+        uint32_t self = 0;
+        struct Told { uint32_t id = 0, look = 0; int voice = -1; } told[kOthers];
+    } seats_[kFriends];
     CabinCrew crew_;
-    double lockerAt_[2] = {-100, -100};
+    double lockerAt_[kFriends] = {-100, -100, -100};
     void hearComing(int i);
     void passOther();                             // el anfitrión, a cada invitado
     void hearOther();                             // el invitado
     bool hears(int i) const;                      // su voz y la propia, puestas
     void askHowMany(double now);
-    void closeDoors() { visit_.closeDoor(), visit2_.closeDoor(); }
+    void closeDoors() { for (FriendVisit& v : visits_) v.closeDoor(); }
     int wantBeacon_ = 0;                          // 1, de ayuda; 2, pública: falta preguntar para cuántos
     double beaconUntil_ = -1;
-    bool two_ = false;                            // la baliza propia es para dos
-    std::string secondOf_;                        // el código de la sala en la que está abierta la segunda plaza
+    int guests_ = 1;                              // para cuántos es la baliza propia
+    std::string seatOf_[kFriends];                // el código de la sala en la que está abierta cada plaza de más
     std::vector<std::string> kicked_;             // han ocupado un sitio sin venir
-    bool otherHere_ = false;                      // el invitado: hay otro
-    std::string otherName_;
-    int otherVoice_ = 0;
+    struct Third { bool here = false; std::string name; int voice = 0; } others_[kOthers];  // el invitado: los otros que hay
 
     void updateOnline(double now);
     void goToBeacon(double now);
@@ -364,7 +383,7 @@ private:
     uint32_t askFor_ = 0;
     std::string askName_;
     double askUntil_ = -1;
-    void send(bool open, bool two);
+    void send(bool open, int guests);
     void join(const std::string& code);
     std::string card(GameWorld& w, const f3net::Beacon& b) const;
     void write() const;
@@ -415,13 +434,15 @@ private:
     std::string answered_;                        // el de la lista al que se va
     bool public_ = false, stranger_ = false;      // la baliza propia; y la del amigo
     bool unlisted_ = false;                       // ya se ha dicho que no cabe
-    double cardAt_ = -100, secondAt_ = -100;      // secondAt_: la última vez que estaba abierta la segunda plaza
+    double cardAt_ = -100, secondAt_ = -100;      // secondAt_: la última vez que estaba abierta alguna plaza de más
     double homeAt_ = -1;                          // ha vuelto a su partida: la sala se deja al poco, que llegue la despedida
 
-    f3net::Relay relay_, relay2_;  // antes que quien los usa: se cierran después. relay2_ y visit2_: la segunda plaza, solo del anfitrión
+    f3net::Relay rooms_[kFriends];  // antes que quien los usa: se cierran después. Las plazas de más, solo del anfitrión
+    f3net::Relay& relay_ = rooms_[0];
     f3net::Beacons net_;
-    FriendVisit visit_, visit2_;
-    FriendTrades trades_{visit_.items(), visit2_.items()};
+    FriendVisit visits_[kFriends];
+    FriendVisit& visit_ = visits_[0];
+    FriendTrades trades_{visits_[0].items(), visits_[1].items(), visits_[2].items()};
     std::string typed_;
     double usedAt_ = 0;   // la última vez que hizo falta la sala del amigo
     GameWorld* world_ = nullptr;

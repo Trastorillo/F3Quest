@@ -16,6 +16,7 @@ namespace f3net {
 constexpr uint8_t kProtocol = 7;     // 2: anfitrión e invitado, y place es el formID; 3: nombres, y viajar a la partida del
                                      // amigo; 4: objetos (deal.h); 5: cogerlos con permiso; 6: combate de visita;
                                      // 7: golpes, granadas, minas y explosivos del visitante, lo que se ve disparar y los que aparecen
+constexpr int kGuests = 3;                   // los que caben a la vez en una partida, además del anfitrión
 constexpr size_t kMaxPacket = 1200;
 constexpr float kPoseHz = 30, kFingersHz = 15;
 
@@ -121,10 +122,11 @@ struct Mail {
 
 // kSeek: alguien busca balizas, o sigue la que ha encontrado
 enum class Kind : uint8_t { kBad = 0, kHello = 1, kPose = 2, kBye = 3, kSeek = 4, kBeacon = 5, kWant = 6, kWorld = 7, kPiece = 8,
-                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13, kOther = 14, kRide = 15, kRadio = 16 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
+                            kMail = 9, kMailGot = 10, kActors = 11, kVoice = 12, kHands = 13, kOther = 14, kRide = 15, kRadio = 16, kOther2 = 17 };  // kVoice: desde la 1.8, y kHands, de la 3.2; las de antes los tiran
 
 // kOther: con dos invitados, el anfitrión le pasa a cada uno la postura, los dedos y la voz del otro, tal como le llegan (Packet::inner).
-// Una versión de antes lo tira, y a él no lo ve
+// Una versión de antes lo tira, y a él no lo ve. kOther2: los del segundo de los otros, con tres invitados (desde la 4.0); quien no lo conoce
+// solo ve al primero. En unpack() los dos son kOther, y other dice cuál
 
 // Estado absoluto: el siguiente paquete corrige las pérdidas sin retrasar las posturas ni los objetos.
 constexpr size_t kMaxActors = 36, kMaxSeen = 7;
@@ -187,6 +189,7 @@ struct Other {
         Voice      // su chat de voz. bytes: un 0 o un 1
     } what = Here;
     std::vector<uint8_t> bytes;
+    int who = 0;       // de cuál de los otros dos
 };
 std::vector<uint8_t> packOther(const Other& o);
 bool unpackOther(const std::vector<uint8_t>& bytes, Other& o);
@@ -230,6 +233,7 @@ struct Packet {
     Mail mail;
     std::vector<VoiceFrame> voice;
     std::vector<uint8_t> inner;        // kOther: el paquete del otro, entero
+    int other = 0;                     // y cuál de los otros dos es
 };
 
 std::vector<uint8_t> packHello(uint32_t from, const Hello& h);
@@ -247,7 +251,7 @@ std::vector<uint8_t> packWorld(uint32_t from, uint32_t id, uint32_t size);
 std::vector<uint8_t> packPiece(uint32_t from, uint32_t id, uint16_t index, const uint8_t* data, size_t size);
 std::vector<uint8_t> packMail(uint32_t from, uint32_t box, uint32_t seq, const std::vector<uint8_t>& bytes);
 std::vector<uint8_t> packVoice(uint32_t from, const std::vector<VoiceFrame>& frames);  // seguidos, hasta kVoicePacket
-std::vector<uint8_t> packFromOther(uint32_t from, const std::vector<uint8_t>& packet);
+std::vector<uint8_t> packFromOther(uint32_t from, const std::vector<uint8_t>& packet, int other = 0);
 std::vector<uint8_t> packMailGot(uint32_t from, uint32_t box, uint32_t seq);
 // Kind::kBad si no es nuestro, está cortado, sobra algo o trae números imposibles. Con otra versión del protocolo da
 // kHello con solo protocol y from

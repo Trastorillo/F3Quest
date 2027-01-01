@@ -39,7 +39,7 @@ public:
     Beacons() = default;
     ~Beacons() { close(); }
     void setup(const Config& c) { cfg_ = c; }
-    void via(Relay* r, Relay* second = nullptr) { udp_.via(r, 0, second); }  // también por internet
+    void via(Relay* r, int seat = 0) { udp_.via(r, 0, seat); }  // también por internet
     void close();                 // quita la propia y deja de seguir a las demás
 
     // La baliza propia. false: no hay red, y no se pone
@@ -48,7 +48,7 @@ public:
     bool raised() const { return raised_; }
     void move(const Beacon& mine) { if (raised_) mine_ = mine; }
     // Con sitio para dos, cada uno entra por su puerta: las de quien viene por internet, según su plaza. Beacon::door es la de la red local
-    void doors(uint16_t first, uint16_t second) { online_[0] = first, online_[1] = second; }
+    void door(int seat, uint16_t port) { online_[seat] = port; }
 
     // Buscar: el resultado llega en takeEvents(), kFound por cada una y, si al acabar no hay ninguna, el porqué
     void scan(double now);
@@ -78,7 +78,7 @@ private:
     uint32_t id_ = 0;
     bool raised_ = false, onlineOnly_ = false;
     Beacon mine_;
-    uint16_t online_[2] = {};
+    uint16_t online_[kGuests] = {};
     std::vector<Follower> followers_;
     std::vector<Found> found_;
     std::vector<uint32_t> told_;   // las que ya se han dicho en esta búsqueda

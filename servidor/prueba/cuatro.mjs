@@ -1,0 +1,51 @@
+// La cuarta plaza y las campañas: node servidor/prueba/cuatro.mjs ws://localhost:8787
+import { bench } from "./cliente.mjs";
+
+const { nap, check, hex, code, list, end, Client, all } = bench(process.argv[2] || "ws://localhost:8787");
+const enter = (path, role, key) => new Client(path, role, key).ready;
+const rows = async (which, key) => (await all(list + which, key)).rows;
+const text = (c) => c.got.filter((m) => typeof m === "string");
+const raw = (c) => c.got.filter((m) => typeof m !== "string").map(String);
+
+const room = "/room/" + code(), third = room + "/third", fourth = room + "/fourth";
+const ha = hex() + hex(), kb = hex() + hex(), kc = hex() + hex(), kd = hex() + hex(), ke = hex() + hex();
+check((await enter(fourth, "guest", kd)).code === 404, "sin nadie en la sala no hay cuarta plaza");
+const a = await enter(room, "host", ha);
+check((await enter(fourth, "host", hex() + hex())).code === 403, "otro no puede abrirla");
+const a3 = await enter(third, "host", ha), a4 = await enter(fourth, "host", ha);
+await a.card("Alice");
+let l = await rows("/4");
+check(l.length === 1 && l[0].length === 9 && l[0][5] === "" && l[0].slice(6).join() === "1,4,", "vacía, en la lista nueva: uno de cuatro " + l);
+check((await rows("")).length === 1 && (await rows("/3")).length === 1, "y en las de antes");
+const b = await enter(room, "guest", kb); await nap(100);
+l = await rows("/4");
+check(l.length === 1 && l[0][5] === "third" && l[0].slice(6).join() === "2,4,", "con uno, dos de cuatro " + l);
+check((await rows("")).length === 0 && (await rows("/3")).length === 1, "las de dos ya no la ven, y las de tres sí");
+check((await enter(fourth, "guest", kb)).code === 409 && (await enter(fourth, "guest", hex() + ha.slice(32))).code === 409, "quien ya está no ocupa otra, ni el propio anfitrión");
+const c = await enter(third, "guest", kc); await nap(100);
+check((await rows("/3")).length === 0, "con dos, las de tres ya no la ven");
+l = await rows("/4");
+check(l.length === 1 && l[0].slice(6).join() === "3,4,", "y las nuevas, tres de cuatro " + l);
+check((await enter(third, "guest", kd)).code === 409, "la tercera está ocupada");
+const d = await enter(fourth, "guest", kd); await nap(100);
+check(d.open && (await rows("/4")).length === 0, "entra el cuarto, y ya no sale en ninguna");
+check((await enter(fourth, "guest", ke)).code === 409, "un quinto no cabe");
+a.send("a b"), a3.send("a c"), a4.send("a d"), b.send("de b"), c.send("de c"), d.send("de d"); await nap(150);
+check(raw(b).join() === "a b" && raw(c).join() === "a c" && raw(d).join() === "a d" && raw(a).join() === "de b" && raw(a3).join() === "de c" && raw(a4).join() === "de d", "cada pareja, lo suyo");
+await c.close();
+check(text(a3).at(-1) === "gone" && !text(a4).includes("gone") && (await rows("/4")).length === 1, "se va el tercero: los demás siguen, y vuelve a la lista");
+const dave = text(a4).filter((m) => m.startsWith("here ")).at(-1).slice(5);
+await a.card("Alice", { not: [dave] });
+check(!d.open && text(a4).at(-1) === "gone" && (await enter(fourth, "guest", hex() + kd.slice(32))).code === 409, "bloquear al cuarto lo echa, y no vuelve");
+check((await enter(third, "guest", hex() + kd.slice(32))).code === 409, "tampoco por la tercera");
+await a.close();
+check(!a3.open && !a4.open && (await rows("/4")).length === 0, "sin el anfitrión se cierran todas las plazas");
+
+const r2 = "/room/" + code(), hk = hex() + hex(), h = await enter(r2, "host", hk);
+await enter(r2 + "/third", "host", hk);
+await h.card("Alice", { not: ["*campaign"] });
+l = await rows("/4");
+check(l.length === 1 && l[0].slice(6).join() === "1,3,campaign", "una campaña para tres " + l);
+check((await rows("")).length === 0 && (await rows("/3")).length === 0, "que las versiones de antes no ven");
+await h.close();
+end();

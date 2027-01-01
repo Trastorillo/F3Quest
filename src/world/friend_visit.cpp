@@ -17,7 +17,8 @@ void FriendVisit::stop() {
     actorsAt_ = 0, fellAt_ = -1, guestFell_ = making_ = false;
     alias_.clear();
     role_ = kOff;
-    follow_ = {}, last_ = {}, other_ = {}, otherSeen_ = false;
+    follow_ = {}, last_ = {};
+    for (int i = 0; i < kOthers; ++i) other_[i] = {}, otherSeen_[i] = false;
     world_.clear();
     heard_ = seen_ = met_ = back_ = told_ = false;
     since_ = stuck_ = backAt_ = -1;
@@ -257,8 +258,10 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     float at[3];
     seen_ = heard_ && ready && w && together() && pose_.place && pose_.place == w->playerSpace(at);
     if (role_ == kHost && seen_ && !look_ && leads_) w->whaleTogether(whaleAt_ > 0 ? float(now - whaleAt_) : 0, std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]), seat_);
-    otherSeen_ = false;
-    if (f3net::Pose o; role_ == kThere && link_.otherPose(now, o)) other_ = o, otherSeen_ = ready && w && o.place && o.place == w->playerSpace(at);
+    for (int i = 0; i < kOthers; ++i) {
+        otherSeen_[i] = false;
+        if (f3net::Pose o; role_ == kThere && link_.otherPose(now, o, i)) other_[i] = o, otherSeen_[i] = ready && w && o.place && o.place == w->playerSpace(at);
+    }
     whaleAt_ = now;
     auto events = link_.takeFight();
     if (w) {

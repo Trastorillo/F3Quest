@@ -437,7 +437,7 @@ public:
     virtual void collectActors(int seat, const float*, f3net::Actors&) { (void)seat; }
     virtual void applyActors(const f3net::Actors&) {}
     // Los recados: entran los del otro, salen los propios. peer: el otro, si está a la vista. busy: con un menú delante
-    // seat: cuál de los dos invitados (el invitado, siempre 0)
+    // seat: cuál de los invitados (el invitado, siempre 0)
     virtual void visitFight(int seat, const f3net::Pose* peer, bool guest, bool busy, std::vector<f3net::Fight>& mail) { (void)seat; (void)peer; (void)guest; (void)busy; (void)mail; }
     virtual void visitLook(bool only) { (void)only; }     // el invitado solo mira: ni pelea, ni le ven, ni le pueden dar
     virtual bool visitorArmed() const { return false; }   // el invitado puede pelear, y le pueden dar

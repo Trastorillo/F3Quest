@@ -1138,8 +1138,9 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && cs_.saves.toggleSeated)
         ADD_ROW((MenuLine{"PLAY", cs_.saves.seated && cs_.saves.seated() ? "SEATED" : "STANDING"}), (Row{kRowPosture, 0, 0}));
     if (together) ADD_ROW((MenuLine{help_text::kBack, ""}), (Row{kRowBack, 0, 0}));
-    if (const std::string code = together && cs_.saves.roomLeft ? cs_.saves.roomLeft() : ""; !code.empty())
-        s.lines.push_back({help_text::kRoomLeft, code, false});
+    int left = 0;
+    if (const std::string code = together && cs_.saves.roomLeft ? cs_.saves.roomLeft(left) : ""; !code.empty())
+        s.lines.push_back({help_text::roomLeft(left), code, false});
     if (std::vector<std::pair<std::string, std::string>> theirs; together && cs_.saves.toggleVoice) {
         const auto chosen = [&] { return std::count_if(s.lines.begin(), s.lines.end(), [](const MenuLine& l) { return l.selectable; }) == sel_; };
         const bool on = cs_.saves.voice(theirs);
@@ -1150,7 +1151,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
             for (const auto& [who, how] : theirs) s.lines.push_back({who, how, false});
         }
     }
-    for (int i = 0; i < 2 && together && cs_.saves.friendAction; ++i)
+    for (int i = 0; i < HelpSignal::kFriends && together && cs_.saves.friendAction; ++i)
         if (const auto action = cs_.saves.friendAction(i); !action.empty()) ADD_ROW(online(action, ""), (Row{kRowSaveFriend, 0, i}));
     if (together && cs_.saves.shareMeta) {
         ADD_ROW(online(help_text::kShareMeta, cs_.saves.metaShared() ? "SENT" : ""), (Row{kRowMeta, 0, 0}));
@@ -1159,7 +1160,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
     if (!dead && !together && cs_.saves.contacts && !cs_.saves.contacts().empty())
         ADD_ROW(online(help_text::kFriends, pad(int(cs_.saves.contacts().size()))), (Row{kRowContacts, 0, 0}));
     bool asked = false;
-    for (int i = 0; i < 2 && together && cs_.saves.stranger; ++i) {
+    for (int i = 0; i < HelpSignal::kFriends && together && cs_.saves.stranger; ++i) {
         const std::string who = cs_.saves.stranger(i);
         if (who.empty()) continue;
         if (!std::exchange(asked, true) && (!cs_.saves.debugVisit || !cs_.saves.debugVisit())) ADD_ROW((MenuLine{help_text::kMayTake, cs_.saves.mayTake() ? "YES" : "NO"}), (Row{kRowMayTake, 0, 0}));

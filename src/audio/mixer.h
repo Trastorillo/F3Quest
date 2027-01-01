@@ -65,7 +65,7 @@ public:
 
     // Las voces de los amigos, en directo (who: cuál, de kLive que caben): pull da siempre las muestras que se le piden (mono, a rate), desde el hilo de audio. Vacío: nadie.
     // No la apagan ni FadeSFX ni el agua. pos: de dónde viene (nullptr: de ningún sitio, en los dos oídos)
-    static constexpr int kLive = 2;
+    static constexpr int kLive = 3;
     void setLive(int who, std::function<void(int16_t* out, size_t n)> pull, int rate);
     void setLivePlace(int who, const float* pos, float gain);
 
