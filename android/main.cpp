@@ -5775,7 +5775,7 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
         float ms = 0;
         if (XR_SUCCEEDED(M.query(app.session, M.counters[size_t(M.gpu)].path, &v)) &&
             (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META)) ms = v.floatValue;
-        R.update(now, ms, budget);
+        R.update(now, ms, budget, gpuMhz(), app.rate.high ? f3::RenderScale::kClockHigh : f3::RenderScale::kClockLow);
         if (app.rate.follow(now, R.load()))
             LOGI("pantalla: la gráfica va al %.0f %%, nivel %s pedido (%d)", 100 * double(R.load()), app.rate.high ? "alto" : "moderado", int(app.rate.gpu));
     }

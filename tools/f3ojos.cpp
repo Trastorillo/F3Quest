@@ -212,6 +212,45 @@ void scale() {
         }
         check(sizes, "con imágenes enteras, solo los tamaños que hay");
         check(settles && fits, "y se queda en el que cabe, sin ir y venir");
+        // Las gafas le dan a la gráfica el reloj más bajo con el que tarda unos 20 ms (medido volando: 19,2 ms a 593 MHz, 17,6 a 529).
+        // work: lo que costaría la imagen entera a 640
+        struct Flight { float last; int moves; double over, mean; };
+        auto fly = [&](const std::function<float(double)>& work, bool clocked, double seconds) {
+            static constexpr float kClocks[] = {285, 317, 350, 421, 456, 492, 545, 599, 640};
+            R w;
+            w.setLeast(R::kMinWhole, R::kWholeSteps);
+            for (double t = 0; t < 10; t += 1 / 36.0)
+                if (w.due(t)) w.update(t, 40, doubled);  // al 80 %, por un sitio cargado
+            Flight f{0, 0, 0, 0};
+            float clock = 640, seen = 20, mhz = 640;
+            for (int i = 0; i < int(seconds * 36); ++i) {
+                const double t = 10 + i / 36.0;
+                const float cost = work(t - 10) * (0.25f + 0.75f * w.value() * w.value());
+                float want = 640;
+                for (float c : kClocks) if (cost * 640 / c <= 20.5f) { want = c; break; }
+                if (i % 4 == 0) clock = want;
+                const float ms = cost * 640 / clock;
+                f.over += t > 14 && ms > doubled ? 1 / 36.0 : 0;
+                f.mean += w.value() / (seconds * 36);
+                seen += (ms - seen) * 0.2f, mhz = clock;  // el tiempo llega con retraso; el reloj, no
+                if (w.due(t)) f.moves += clocked ? w.update(t, seen, doubled, mhz, R::kClockHigh) : w.update(t, seen, doubled);
+            }
+            f.last = w.value();
+            return f;
+        };
+        const auto steady = [](double t) { return 24.0f + 0.8f * float(std::sin(t * 2)); };  // 17,5 ms al 80 %: lo medido
+        const Flight before = fly(steady, false, 90), now = fly(steady, true, 90);
+        std::printf("  volando como se midió: antes se quedaba en %.2f; contando el reloj, %.2f, %d cambios, %.1f s pasada de tiempo\n", before.last, now.last, now.moves, now.over);
+        check(before.last < 0.81f && now.last > 0.89f && now.moves <= 2 && now.over < 0.1, "si el reloj está bajo, sobra más de lo que dicen los ms");
+        int restless = 0;
+        double behind = 0, worse = 0;
+        for (float ms = 14; ms < 40; ms += 0.5f) {
+            const auto load = [&](double t) { return ms * (1 + 0.06f * float(std::sin(t * 1.3)) + 0.05f * float(std::sin(t * 0.21))); };
+            const Flight a = fly(load, false, 120), b = fly(load, true, 120);
+            restless = std::max(restless, b.moves), behind = std::max(behind, b.over - a.over), worse = std::max(worse, a.mean - b.mean);
+        }
+        std::printf("  en 120 s con cualquier carga, %d cambios como mucho, %.1f s más pasada de tiempo y %.3f menos de resolución\n", restless, behind, worse);
+        check(restless <= 8 && behind < 1.5 && worse < 0.01, "y no se pasa el rato subiendo y bajando, ni va peor");
     }
     const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
     check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
