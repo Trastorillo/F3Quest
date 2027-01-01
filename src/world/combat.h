@@ -372,7 +372,9 @@ public:
     // --- Detección y sigilo (detection.cpp). Niveles como GetDetectionLevel: 0 no lo ve, 1 lo nota, 2 lo ha
     // perdido, 3 lo ve.
     enum { kUnseen = 0, kNoticed = 1, kLost = 2, kSeen = 3 };
-    // El indicador del jugador agachado: el más alto de los que le son hostiles (0 OCULTO, 1 ATENCIÓN, 3 PELIGRO)
+    // El indicador del jugador agachado, como los cuatro del juego: DETECTED es que le ve quien no le es hostil (un robo tendría
+    // testigo); CAUTION, que un enemigo lo nota o lo busca; DANGER, que lo ve
+    enum Stealth { kHidden = 0, kDetected = 1, kCaution = 2, kDanger = 3 };
     int playerDetection() const { return playerDetect_; }
     float playerLight() const { return playerLight_; }       // 0-1.5, la luz donde está el jugador
     void overrideLight(float l) { lightOverride_ = l; }

@@ -205,10 +205,10 @@ void CombatWorld::updateDetection(float dt) {
         const Awareness& w = it->second;
         const auto f = fighting_.find(a.ref);
         const bool fightingPlayer = f != fighting_.end() && f->second == kHookPlayerRef;
-        if (hostileTo(a, kHookPlayerRef) || trespassed(a, kHookPlayerRef)) top = std::max(top, w.level == kLost ? 1 : w.level);
-        else if (fightingPlayer) top = std::max(top, w.level == kLost ? 1 : w.level);
+        const bool foe = fightingPlayer || hostileTo(a, kHookPlayerRef) || trespassed(a, kHookPlayerRef);
+        if (w.level == kSeen) top = std::max(top, int(foe ? kDanger : kDetected));
+        else if (w.level != kUnseen && foe) top = std::max(top, int(kCaution));
     }
-    // El indicador: el peor de los que le son hostiles (perdido cuenta como atención)
     playerDetect_ = top;
 }
 

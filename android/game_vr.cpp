@@ -301,13 +301,13 @@ struct GameVr::Impl : public f3::GameView {
     vrtext::Panel subPanel, menuPanel, notePanel, aimPanel, sneakPanel;
     int sneakShown = -2;   // nivel pintado en sneakPanel (-1: no va agachado)
 
-    // Indicador de sigilo (como el del juego, encima de la mira): lo que sabe de él el más atento de los hostiles
+    // Indicador de sigilo (como el del juego, encima de la mira): CombatWorld::Stealth
     void drawSneak(int level) {
         sneakCanvas.resize(kSneakW, kSneakH);
         if (level < 0) return;
         static const uint8_t kWarn[4] = {255, 200, 60, 255}, kDanger[4] = {255, 70, 50, 255};
-        const char* t = level >= 3 ? "[ DANGER ]" : level >= 1 ? "[ CAUTION ]" : "[ HIDDEN ]";
-        const uint8_t* ink = level >= 3 ? kDanger : level >= 1 ? kWarn : hudInk;
+        const char* t = level >= f3::CombatWorld::kDanger ? "[ DANGER ]" : level == f3::CombatWorld::kCaution ? "[ CAUTION ]" : level == f3::CombatWorld::kDetected ? "[ DETECTED ]" : "[ HIDDEN ]";
+        const uint8_t* ink = level >= f3::CombatWorld::kDanger ? kDanger : level >= f3::CombatWorld::kDetected ? kWarn : hudInk;
         const int w = int(std::strlen(t)) * 12 + 20, x = (kSneakW - w) / 2;
         sneakCanvas.fill(x, 0, x + w, kSneakH, kPaper);
         sneakCanvas.text(x + 10, 8, t, ink);

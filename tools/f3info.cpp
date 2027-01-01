@@ -1808,6 +1808,7 @@ int peleasCommand(int argc, char** argv);  // tools/f3peleas.cpp
 int animacionesCommand(int argc, char** argv);  // f3anima.cpp
 int sondaCommand(int argc, char** argv);  // tools/f3sonda.cpp
 int torretasCommand(int argc, char** argv);  // tools/f3torretas.cpp
+int testigosCommand(int argc, char** argv);  // tools/f3testigos.cpp
 int billeteCommand(int argc, char** argv);  // tools/f3billete.cpp
 int anchorageCommand(int argc, char** argv);  // tools/f3anchorage.cpp
 int batallaCommand(int argc, char** argv);  // tools/f3batalla.cpp
@@ -1860,6 +1861,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "sonda") { const int r = sondaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "refugio") { const int r = refugioCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "peleas") { const int r = peleasCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "testigos") { const int r = testigosCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "torretas") { const int r = torretasCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "billete") { const int r = billeteCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "anchorage") { const int r = anchorageCommand(argc, argv); return r == 2 ? usage() : r; }
