@@ -183,6 +183,7 @@ public:
     }
     virtual bool isEssential(uint32_t ref) { (void)ref; return false; }    // cae, pero no muere
     virtual bool questCompleted(uint32_t quest) { (void)quest; return false; }  // acabada, bien o mal
+    virtual bool isDead(uint32_t ref) { (void)ref; return false; }
     virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
     virtual bool isFrozen(uint32_t ref) { (void)ref; return false; }       // IA parada: ni se mueve su animación
@@ -371,6 +372,8 @@ public:
     virtual void resetInventory(uint32_t ref) { items_.erase(ref); equipped_.erase(ref); }
     // El mundo lo ha devuelto a como estaba en los datos (celda restablecida): valores e inventario
     virtual void forget(uint32_t ref) { resetInventory(ref); }
+    // Partida cargada, y ya se sabe quién está muerto: los que han perdido ropa se montan sin ella
+    virtual void dressDead() {}
     // Estado (0-1) de un arma o una ropa que lleva
     virtual float itemCondition(uint32_t ref, uint32_t item) { (void)ref; (void)item; return 1; }
     virtual void setItemCondition(uint32_t ref, uint32_t item, float c) { (void)ref; (void)item; (void)c; }

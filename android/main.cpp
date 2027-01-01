@@ -781,6 +781,16 @@ struct App {
     FriendBody friendBody[kFriends];
     std::vector<std::vector<float>> coopPalette[kFriends];  // como bodyPalette
     // Su aspecto (net/look.h): se monta en un hilo y se sube poco a poco. Sin body, se le pinta con el cuerpo propio
+    // Los muertos a los que les quitan ropa (updateUndressed): el que se está montando sin ella, y los que esperan
+    struct Undress {
+        uint32_t ref = 0;
+        unsigned loads = 0;  // GameWorld::loads: de otra partida ya no vale
+        f3::ActorModel made;
+        bool ok = false;
+        std::atomic<bool> done{false};
+    };
+    std::shared_ptr<Undress> undress;
+    std::set<uint32_t> undressNext;
     struct FriendModel {
         struct Job {
             std::shared_ptr<f3::PlayerBody> body;
@@ -5139,6 +5149,62 @@ void refreshFaces(App& app, const std::vector<uint32_t>& bases) {
     LOGI("caras: %zu modelos montados otra vez", models.size());
 }
 
+// Al muerto al que le han quitado ropa se le ve sin ella. Montarlo tarda unas décimas: en un hilo, y de uno en uno
+void updateUndressed(App& app, bool interior) {
+    f3::GameWorld* w = app.game.world();
+    if (!w) return;
+    for (uint32_t ref : app.character->takeUndressed()) app.undressNext.insert(ref);
+    const auto sceneOf = [&](uint32_t ref) -> const f3::CellScene* {
+        if (const f3::CellScene* s = app.extras.sceneOf(ref)) return s;
+        if (app.exterior.active()) return app.exterior.sceneOf(ref);
+        if (interior)
+            for (const f3::Placement& p : app.loaded->scene.placements)
+                if (p.refId == ref) return &app.loaded->scene;
+        return nullptr;
+    };
+    if (app.undress && app.undress->done) {
+        App::Undress& u = *app.undress;
+        // Si ya no está aquí, al volver a cargar su sitio se monta como ha quedado
+        if (u.ok && u.loads == w->loads() && !app.undressNext.count(u.ref) && !app.extras.swapActor(u.ref, u.made) && !(app.exterior.active() && app.exterior.swapActor(u.ref, u.made)) && interior) {
+            f3::CellScene& sc = app.loaded->scene;
+            for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+                if (sc.placements[pi].refId != u.ref || !sc.placements[pi].actor) continue;
+                const size_t had = sc.textures.size();
+                const int mi = f3::addActorModel(sc, u.made);
+                for (size_t i = had; i < sc.textures.size(); ++i) app.textures.push_back(makeTexture(u.made.images[sc.textures[i]]));
+                const f3::NifModel& m = sc.models[size_t(mi)];
+                std::vector<GpuShape> shapes;
+                for (size_t si = 0; si < m.shapes.size(); ++si) shapes.push_back(makeGpuShape(m.shapes[si], int(si), sc.modelRig[size_t(mi)] >= 0, sc.shapeTexture[size_t(mi)][si], sc.textures));
+                app.models.push_back(std::move(shapes));
+                app.uploadedModels = sc.models.size();
+                sc.placements[pi].model = mi;
+                if (pi < app.palettes.size()) app.palettes[pi].clear();
+                break;
+            }
+        }
+        LOGI("ropa: %08X sin lo que le han quitado%s", u.ref, u.ok ? "" : " (no se ha podido montar)");
+        app.undress = nullptr;
+    }
+    while (!app.undress && !app.undressNext.empty()) {
+        const uint32_t ref = *app.undressNext.begin();
+        app.undressNext.erase(app.undressNext.begin());
+        const f3::CellScene* sc = sceneOf(ref);
+        const uint32_t base = sc ? w->baseOf(ref) : 0;
+        if (!base) continue;
+        app.undress = std::make_shared<App::Undress>();
+        app.undress->ref = ref, app.undress->loads = unsigned(w->loads());
+        ++app.loaders;
+        std::thread([&app, job = app.undress, base, have = sc->textures, esm = app.esm, gd = app.gameData] {
+            struct Leaving {
+                std::atomic<int>& n;
+                ~Leaving() { --n; }
+            } leaving{app.loaders};
+            job->ok = f3::buildClothed(*esm, *gd, job->ref, base, have, job->made);
+            job->done = true;
+        }).detach();
+    }
+}
+
 // Los gestos de este fotograma: guarda y saca armas, y pone el estimulante
 f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip, bool enabled) {
     f3::GameWorld* w = app.game.world();
@@ -5298,6 +5364,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
             app.bodyStale = false;
             rebuildBody(app);
         }
+        if (app.loadDone && app.game.active()) updateUndressed(app, interior);
         // Arma del jugador (EquipItem de los guiones o el Pip-Boy): al combate y, si cambia, el modelo de la mano
         // SEGUIR AQUÍ (menú de la muerte): el personaje ya no está muerto, el combate tampoco
         if (app.combat.combat()->playerDead() && !app.character->playerDead()) app.combat.combat()->revivePlayer();

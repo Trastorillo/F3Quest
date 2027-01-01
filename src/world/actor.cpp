@@ -14,6 +14,7 @@
 #include "world/cell.h"
 #include "world/inventory.h"
 #include "world/leveled.h"
+#include "world/relief.h"
 
 namespace f3 {
 namespace {
@@ -303,6 +304,11 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
             }
             info.faceChanged = true;
         }
+    }
+    // Un muerto al que le han quitado ropa. A los niños no: no se les puede matar
+    if (std::vector<uint32_t> left; LeveledScope::current() && wornBy(LeveledScope::current(), left)) {
+        RaceInfo ri;
+        if (readRace(esm_, info.race, ri) && !ri.child) info.items = left;
     }
     if (onlyExtraItems) info.items.clear();
     if (extraItems) info.items.insert(info.items.begin(), extraItems->begin(), extraItems->end());
@@ -605,7 +611,9 @@ bool ActorBuilder::build(const Record& npc, NifModel& out, std::string& key, flo
                 t = skinOf(s);
                 if (!t.empty()) key += "|piel" + std::to_string(out.shapes.size()) + "#" + lower(t);
             }
-            if (!t.empty()) {
+            // El cuerpo de la raza trae su ropa interior como una forma más, con su textura: esa no es piel
+            const bool underwear = lower(sh.diffuse).find("\\underwear\\") != std::string::npos;
+            if (!t.empty() && !underwear) {
                 if (lower(t).rfind("textures\\", 0) != 0) t = "textures\\" + t;
                 sh.diffuse = t;
                 if (const size_t n = sh.relief.rfind("_n.dds"); closeHands && n != std::string::npos && sh.relief.find("\\hand") != std::string::npos)
@@ -851,6 +859,45 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
     return true;
 }
 
+// Apunta en la escena las texturas de un modelo; devuelve la de cada forma
+static std::vector<int> addTextures(CellScene& scene, const NifModel& m) {
+    std::vector<int> st;
+    for (const NifShape& sh : m.shapes) {
+        addMapTextures(scene.textures, sh);
+        if (sh.diffuse.empty()) { st.push_back(-1); continue; }
+        std::string tk = BsaArchive::normalize(sh.diffuse);
+        if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
+        auto ti = std::find(scene.textures.begin(), scene.textures.end(), tk);
+        st.push_back(int(ti - scene.textures.begin()));
+        if (ti == scene.textures.end()) scene.textures.push_back(tk);
+    }
+    return st;
+}
+
+bool buildClothed(const EsmFile& esm, const GameData& data, uint32_t ref, uint32_t base, const std::vector<std::string>& have, ActorModel& out) {
+    const Record* npc = esm.byFormId(base);
+    if (!npc || npc->type != fourcc("NPC_")) return false;
+    LeveledScope scope(ref);
+    float height = 1;
+    if (!ActorBuilder(esm, data).build(*npc, out.model, out.key, height, out.rig)) return false;
+    CellScene needs;
+    needs.textures = have;
+    addTextures(needs, out.model);
+    std::vector<uint8_t> buf;
+    for (size_t i = have.size(); i < needs.textures.size(); ++i)
+        if (data.read(needs.textures[i], buf)) decodeSceneTexture(needs.textures[i], buf, out.images[needs.textures[i]], 1024);
+    return true;
+}
+
+int addActorModel(CellScene& scene, ActorModel& a) {
+    scene.shapeTexture.push_back(addTextures(scene, a.model));
+    scene.models.push_back(std::move(a.model));
+    scene.modelKeys.push_back(a.key);
+    scene.modelRig.push_back(a.rig.anim ? int(scene.rigs.size()) : -1);
+    if (a.rig.anim) scene.rigs.push_back(a.rig);
+    return int(scene.models.size()) - 1;
+}
+
 std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellScene& scene,
                                const std::vector<uint32_t>& bases, size_t* firstNewTexture) {
     std::vector<int> out;
@@ -865,31 +912,10 @@ std::vector<int> refreshActors(const EsmFile& esm, const GameData& data, CellSce
         if (it == built.end()) {
             const Record* npc = esm.byFormId(p.baseId);
             if (!npc || npc->type != fourcc("NPC_")) continue;
-            NifModel m;
-            std::string key, why;
+            ActorModel a;
             float height = 1;
-            ActorRig rig;
-            if (!ab.build(*npc, m, key, height, rig, &why)) continue;
-            std::vector<int> st;
-            for (const NifShape& sh : m.shapes) {
-                addMapTextures(scene.textures, sh);
-                if (sh.diffuse.empty()) { st.push_back(-1); continue; }
-                std::string tk = BsaArchive::normalize(sh.diffuse);
-                if (tk.rfind("textures\\", 0) != 0) tk = "textures\\" + tk;
-                auto ti = std::find(scene.textures.begin(), scene.textures.end(), tk);
-                st.push_back(int(ti - scene.textures.begin()));
-                if (ti == scene.textures.end()) scene.textures.push_back(tk);
-            }
-            int mi = int(scene.models.size());
-            scene.models.push_back(std::move(m));
-            scene.modelKeys.push_back(key);
-            scene.shapeTexture.push_back(std::move(st));
-            int ri = -1;
-            if (rig.anim) {
-                ri = int(scene.rigs.size());
-                scene.rigs.push_back(rig);
-            }
-            scene.modelRig.push_back(ri);
+            if (!ab.build(*npc, a.model, a.key, height, a.rig)) continue;
+            const int mi = addActorModel(scene, a);
             it = built.emplace(who, mi).first;
             out.push_back(mi);
         }

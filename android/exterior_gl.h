@@ -36,6 +36,8 @@
 #include "stereo.h"
 #include "water_mirror.h"
 
+namespace f3 { struct ActorModel; }
+
 namespace f3x {
 
 class ExteriorView {
@@ -147,6 +149,9 @@ public:
     // ---- Partida (GameWorld): cambios en las referencias de las celdas cargadas. Devuelven false si no está montada.
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
+    // Cambia el modelo de un personaje por otro ya montado (f3::buildClothed)
+    const f3::CellScene* sceneOf(uint32_t ref);
+    bool swapActor(uint32_t ref, f3::ActorModel& a);
     bool setLook(uint32_t ref, int look, float since);  // lo que se rompe (world/destruction.h)
     const std::vector<f3::NifXform>* deltas(const f3::CellScene* scene, int placement) const;
     bool openRef(uint32_t ref, bool open, bool instant = false);
@@ -349,6 +354,7 @@ private:
     void prepare(f3::ExteriorCell& c);  // hilo de carga: decodifica las texturas que aún no están
     void uploadSome();
     bool uploadCell(Cell& c);
+    bool uploadModels(Cell& c);
     // Subidas a la GPU por tiempo, no por número: cada fotograma hasta kUploadMs (siempre al menos una cosa, para
     // que no se atasque con una textura grande). Antes eran 2 texturas y 8 modelos, fuesen como fuesen.
     static constexpr double kUploadMs = 2.0, kHurryMs = 7.0;

@@ -17,6 +17,8 @@
 #include "world/destruction.h"
 #include "world/door_anim.h"
 
+namespace f3 { struct ActorModel; }
+
 class ExtraRefs {
 public:
     struct Batch {
@@ -57,6 +59,8 @@ public:
     // Devuelven false si no la lleva
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
     bool enableRef(uint32_t ref, bool on);
+    const f3::CellScene* sceneOf(uint32_t ref);
+    bool swapActor(uint32_t ref, f3::ActorModel& a);  // por otro ya montado (f3::buildClothed)
     bool setLook(uint32_t ref, int look, float since);  // lo que se rompe (world/destruction.h)
     const std::vector<f3::NifXform>* deltas(const f3::CellScene* scene, int placement) const;
     bool setSolid(uint32_t ref, bool on);      // que choque o no, sin dejar de pintarse

@@ -1269,33 +1269,9 @@ void ExteriorView::uploadSome() {
     }
 }
 
-bool ExteriorView::uploadCell(Cell& c) {
-    f3::ExteriorCell& d = *c.data;
-    if (c.texPaths.empty() && c.texUp == 0) c.texPaths = texturePaths(d);
-    while (c.texUp < c.texPaths.size()) {
-        const f3::Image* img = c.texUp < d.images.size() ? &d.images[c.texUp] : nullptr;
-        bool heavy = img && img->width > 0;
-        if (heavy && !uploadTimeLeft()) return false;
-        acquireTex(d, c.texPaths[c.texUp], img);
-        if (heavy) uploadedAny_ = true;
-        ++c.texUp;
-    }
-    d.images.clear();
-    d.images.shrink_to_fit();
-    if (!c.terrainUp) {
-        if (d.hasLand && !uploadTimeLeft()) return false;
-        if (d.hasLand) uploadTerrain(c), uploadedAny_ = true;
-        c.terrainUp = true;
-        // Luces que tocan al terreno: las más fuertes de la celda (color · radio)
-        std::vector<std::pair<float, int>> cand;
-        for (size_t li = 0; li < d.scene.lights.size(); ++li) {
-            const f3::PointLight& L = d.scene.lights[li];
-            cand.push_back({(L.color[0] + L.color[1] + L.color[2]) * L.radius, int(li)});
-        }
-        std::sort(cand.rbegin(), cand.rend());
-        c.terrainLightCount = int(std::min<size_t>(cand.size(), f3::kMaxLightsPerObject));
-        for (int i = 0; i < c.terrainLightCount; ++i) c.terrainLights[i] = cand[size_t(i)].second;
-    }
+// Los modelos de la celda que aún no están en la GPU. false: no ha dado tiempo a todos
+bool ExteriorView::uploadModels(Cell& c) {
+    const f3::ExteriorCell& d = *c.data;
     const f3::CellScene& sc = d.scene;
     if (d.kind != f3::ExteriorKind::Terrain) {
         c.models.resize(sc.models.size(), nullptr);
@@ -1423,6 +1399,37 @@ bool ExteriorView::uploadCell(Cell& c) {
             ++c.modelUp;
         }
     }
+    return true;
+}
+
+bool ExteriorView::uploadCell(Cell& c) {
+    f3::ExteriorCell& d = *c.data;
+    if (c.texPaths.empty() && c.texUp == 0) c.texPaths = texturePaths(d);
+    while (c.texUp < c.texPaths.size()) {
+        const f3::Image* img = c.texUp < d.images.size() ? &d.images[c.texUp] : nullptr;
+        bool heavy = img && img->width > 0;
+        if (heavy && !uploadTimeLeft()) return false;
+        acquireTex(d, c.texPaths[c.texUp], img);
+        if (heavy) uploadedAny_ = true;
+        ++c.texUp;
+    }
+    d.images.clear();
+    d.images.shrink_to_fit();
+    if (!c.terrainUp) {
+        if (d.hasLand && !uploadTimeLeft()) return false;
+        if (d.hasLand) uploadTerrain(c), uploadedAny_ = true;
+        c.terrainUp = true;
+        // Luces que tocan al terreno: las más fuertes de la celda (color · radio)
+        std::vector<std::pair<float, int>> cand;
+        for (size_t li = 0; li < d.scene.lights.size(); ++li) {
+            const f3::PointLight& L = d.scene.lights[li];
+            cand.push_back({(L.color[0] + L.color[1] + L.color[2]) * L.radius, int(li)});
+        }
+        std::sort(cand.rbegin(), cand.rend());
+        c.terrainLightCount = int(std::min<size_t>(cand.size(), f3::kMaxLightsPerObject));
+        for (int i = 0; i < c.terrainLightCount; ++i) c.terrainLights[i] = cand[size_t(i)].second;
+    }
+    if (!uploadModels(c)) return false;
     uploadWater(c);
     c.uploaded = true;
     c.shownAt = flying_ && !hurry_ ? nowMs() : 0;
@@ -2731,6 +2738,32 @@ bool ExteriorView::enableRef(uint32_t ref, bool on) {
     Cell* c = cellOfRef(ref, pi);
     if (!c) return false;
     f3::showObject(c->data->scene, c->data->collision, pi, on);
+    return true;
+}
+
+const f3::CellScene* ExteriorView::sceneOf(uint32_t ref) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    return c ? &c->data->scene : nullptr;
+}
+
+bool ExteriorView::swapActor(uint32_t ref, f3::ActorModel& a) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    if (!c || !c->data->scene.placements[size_t(pi)].actor) return false;
+    f3::CellScene& sc = c->data->scene;
+    const size_t had = sc.textures.size();
+    const int mi = f3::addActorModel(sc, a);
+    for (size_t i = had; i < sc.textures.size(); ++i) {
+        const auto im = a.images.find(sc.textures[i]);
+        acquireTex(*c->data, sc.textures[i], im == a.images.end() ? nullptr : &im->second);
+        c->texPaths.push_back(sc.textures[i]), c->texUp = c->texPaths.size();
+    }
+    uploadedAny_ = false;  // entra entero en este fotograma
+    uploadModels(*c);
+    sc.placements[size_t(pi)].model = mi;
+    if (size_t(pi) < c->palettes.size()) c->palettes[size_t(pi)].clear();
+    bankStale_ = true;
     return true;
 }
 

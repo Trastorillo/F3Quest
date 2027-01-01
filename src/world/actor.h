@@ -9,6 +9,7 @@
 
 #include <memory>
 
+#include "data/dds.h"
 #include "data/esm.h"
 #include "data/nif.h"
 #include "world/cell.h"
@@ -108,5 +109,17 @@ private:
     uint32_t slots_ = 0;
     std::map<std::string, std::unique_ptr<Skeleton>> skeletons_;  // por ruta y animaciones (vacío si no se pudo)
 };
+
+// Un personaje montado aparte, en otro hilo, para cambiarlo por el que ya está en la escena (el muerto al que le quitan la ropa)
+struct ActorModel {
+    NifModel model;
+    std::string key;
+    ActorRig rig;
+    std::map<std::string, Image> images;  // las texturas que le faltaban a la escena, ya leídas
+};
+// have: las texturas que ya tiene la escena
+bool buildClothed(const EsmFile& esm, const GameData& data, uint32_t ref, uint32_t base, const std::vector<std::string>& have, ActorModel& out);
+// Lo añade al final de la escena, con sus texturas nuevas también al final, y devuelve su número de modelo
+int addActorModel(CellScene& scene, ActorModel& a);
 
 }  // namespace f3

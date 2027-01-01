@@ -244,7 +244,7 @@ void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool si
     Inventory& inv = inventory(ref);
     bool wasEquipped = inv.equipped(item);
     int n = inv.remove(item, count);
-    if (n && wasEquipped && !inv.count(item)) outfitChanged(ref);
+    if (n && wasEquipped && !inv.count(item)) outfitChanged(ref), isWeapon(item) ? void() : clothesTaken(ref);
     if (ref == kPlayerRef && n) {
         if (!silent) notice(formName(item) + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " removed");
         menus_.touch();
@@ -270,7 +270,7 @@ void CharacterSystem::removeAllItems(uint32_t ref, uint32_t dest) {
     actor(ref).locked.clear();
     if (dest)
         for (const InvEntry& e : all) inventory(dest).add(e.form, e.count, e.condition);
-    outfitChanged(ref);
+    outfitChanged(ref), clothesTaken(ref);
     if (ref == kPlayerRef) menus_.touch();
     trace("  (personaje) " + std::string(ref == kPlayerRef ? "el jugador" : formName(baseOf(ref))) + " se queda sin nada");
 }
@@ -362,12 +362,31 @@ void CharacterSystem::resetInventory(uint32_t ref) {
     a.inv = Inventory{};
     a.invInit = false;
     a.locked.clear();
+    dropWorn(ref);
     if (ref == kPlayerRef) a.invInit = true;
     outfitChanged(ref);
 }
 
 void CharacterSystem::forget(uint32_t ref) {
-    if (ref != kPlayerRef) actors_.erase(ref);
+    if (ref != kPlayerRef) actors_.erase(ref), undressed_.erase(ref), dropWorn(ref);
+}
+
+// Solo a los muertos: lo que los guiones ponen y quitan a los vivos no se ve. Se queda con lo que tenía puesto, aunque lleve otra
+// ropa en el bolsillo (la del jugador que se la deja)
+void CharacterSystem::clothesTaken(uint32_t ref) {
+    if (ref == kPlayerRef || !query || !query->isDead(ref)) return;
+    const Record* b = esm_.byFormId(baseOf(ref));
+    if (!b || b->type != fourcc("NPC_")) return;
+    setWorn(ref, inventory(ref).equippedArmor(items_));
+    undressed_.insert(ref);
+}
+
+void CharacterSystem::dressDead() {
+    std::vector<uint32_t> dead;
+    for (const auto& [id, a] : actors_)
+        if (id != kPlayerRef && a.invInit && query && query->isDead(id)) dead.push_back(id);
+    for (uint32_t id : dead) clothesTaken(id);
+    undressed_.clear();  // la escena se monta después
 }
 
 bool CharacterSystem::hasNote(uint32_t note) {
@@ -491,7 +510,9 @@ int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toP
     }
     bool wasEq = !toPlayer && from.equipped(form) && n == have;
     const float condition = from.condition(form);
+    const bool worn = toPlayer && n == have && from.equipped(form) && !isWeapon(form);
     from.remove(form, n);
+    if (worn) clothesTaken(container);
     to.add(form, n, condition);
     if (wasEq) outfitChanged(kPlayerRef);
     if (wasEq) itemEvent(kPlayerRef, form, WorldEvents::kUnequipped);

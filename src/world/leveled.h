@@ -7,6 +7,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <vector>
 #include <memory>
 
 #include "data/esm.h"
@@ -38,6 +39,11 @@ LeveledSpawn currentSpawn();
 // Semilla para repartir al azar lo de esa referencia; distinta para cada 'salt'
 uint32_t spawnSeed(uint32_t salt);
 void forgetSpawn(uint32_t ref);  // la próxima vez le toca otra cosa
+// La ropa (ARMO) que le queda puesta a un muerto al que le han quitado algo, para montarlo así. Va con la partida: no se guarda
+// aparte, sale de su inventario (CharacterSystem::dressDead). wornBy: false si no ha cambiado
+void setWorn(uint32_t ref, const std::vector<uint32_t>& armor);
+bool wornBy(uint32_t ref, std::vector<uint32_t>& armor);
+void dropWorn(uint32_t ref);  // 0: la de todos
 std::map<uint32_t, std::pair<int, uint32_t>> dumpSpawns();
 void restoreSpawns(const std::map<uint32_t, std::pair<int, uint32_t>>& m);
 

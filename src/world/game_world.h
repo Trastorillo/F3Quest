@@ -435,7 +435,7 @@ public:
     bool disarm(uint32_t ref);
     uint32_t mineItem(uint32_t projectile);      // el arma que se guarda al desactivarla (0: no es una mina)
     bool isContainer(uint32_t ref);
-    bool isDead(uint32_t ref) { return hooks_.combat->isDead(ref); }
+    bool isDead(uint32_t ref) override { return hooks_.combat->isDead(ref); }
     std::string refName(uint32_t ref);      // para enseñarlo: el nombre de la base (o el que le ha puesto un guion)
     // Marcadores del mapa del mundo del jugador: descubiertos (2) o solo señalados (1)
     struct MapMarker {

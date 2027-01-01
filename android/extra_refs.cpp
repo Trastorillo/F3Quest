@@ -1,5 +1,7 @@
 #include "log.h"
 #include "extra_refs.h"
+
+#include "world/actor.h"
 #include "world/halo.h"
 #include "world/new_year_decor.h"
 #include "world/relief.h"
@@ -148,6 +150,27 @@ bool ExtraRefs::moveRef(uint32_t ref, const float pos[3], const float rot[3]) {
     f3::movePlacement(*p, to, rot);
     f3::relight(b->scene, *p);
     if (p->actor) b->collision.setActors(b->scene);
+    return true;
+}
+
+const f3::CellScene* ExtraRefs::sceneOf(uint32_t ref) {
+    Batch* b = nullptr;
+    return find(ref, &b) ? &b->scene : nullptr;
+}
+
+bool ExtraRefs::swapActor(uint32_t ref, f3::ActorModel& a) {
+    Batch* b = nullptr;
+    int pi = 0;
+    if (!find(ref, &b, &pi) || !b->scene.placements[size_t(pi)].actor) return false;
+    f3::CellScene& sc = b->scene;
+    const size_t had = sc.textures.size();
+    const int mi = f3::addActorModel(sc, a);
+    for (size_t i = had; i < sc.textures.size(); ++i) b->textures.push_back(makeTexture(a.images[sc.textures[i]]));
+    std::vector<GpuShape> shapes;
+    for (size_t si = 0; si < sc.models[size_t(mi)].shapes.size(); ++si) shapes.push_back(makeShape(sc, size_t(mi), si));
+    b->models.push_back(std::move(shapes));
+    sc.placements[size_t(pi)].model = mi;
+    if (size_t(pi) < b->palettes.size()) b->palettes[size_t(pi)].clear();
     return true;
 }
 

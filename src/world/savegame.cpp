@@ -407,6 +407,7 @@ void CharacterSystem::save(SaveWriter& w) {
 
 bool CharacterSystem::load(SaveReader& r) {
     actors_.clear();
+    undressed_.clear(), dropWorn(0);
     uint32_t n = 0;
     io(r, n);
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
@@ -1045,6 +1046,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     if (!ok) return false;
     for (const auto& [id, s] : refs_)  // leídas antes que la lista de muertos de la partida
         if (s.bornDead) hooks_.combat->markBornDead(id);
+    hooks_.actors->dressDead();
     hooks_.actors->followQuests(followed);
     hooks_.actors->setOrigamiFound(int(origamiFound_.size()));
     if (kitsGiven_ < 0) kitsGiven_ = int(origamiFound_.size()) / 3;  // antes de Trastorillo los daba la propia figura

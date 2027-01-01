@@ -3,6 +3,9 @@
 //     Las criaturas de esas celdas pelean (gastan munición, cambian de arma), mueren y se saquean: que suelten lo que llevaban y
 //     lo de morir, sin repetir ni perder nada, que el arma que se les ve la lleven encima, que lo que forma parte de su cuerpo
 //     no se pueda coger, y que tras guardar y cargar siga igual.
+// f3info botin <Data> --ropa <carpeta de fotos o -> <celda>...
+//     Al quitarle la ropa a un muerto se le deja de ver; lo demás que se le coja o se le deje no cambia nada, y al guardar, cargar y
+//     volver a montar la celda sigue igual. Al reaparecer, vestido.
 // Lo que sueltan los muertos (INAM): sin el mundo, cuántas veces sale vacío cada uno frente a lo que dicen los datos, y la
 // global de Scrounger; y en una celda, con el mundo, el personaje y el combate de verdad, matando a todos, guardando y cargando,
 // y volviendo cuando ya se ha restablecido.
@@ -13,6 +16,7 @@
 #include "world/actor.h"
 #include "world/leveled.h"
 #include "world/weapon.h"
+#include "preview.h"
 
 namespace {
 int total(const std::vector<std::pair<uint32_t, int>>& v) {
@@ -44,6 +48,134 @@ void pose(CombatWorld& w, const CellScene& sc, float t) {
         if (!w.actorPose(&sc, c.placement, world)) rigWorld(sc.rigs[size_t(ri)], t, world);
         w.notePose(&sc, c.placement, world);
     }
+}
+
+// De pie y de cuerpo entero, para verlo
+void portrait(ActorModel& a, const std::string& path) {
+    CellScene sc;
+    addActorModel(sc, a);
+    sc.modelRig[0] = -1, sc.rigs.clear();
+    std::vector<Image> images;
+    for (const std::string& t : sc.textures) images.push_back(a.images[t]);
+    Placement p{};
+    p.model = 0, p.radius = 1e6f;
+    for (int k = 0; k < 16; ++k) p.m[k] = k % 5 == 0 ? 1.0f : 0.0f;
+    sc.placements.push_back(p);
+    for (float& v : sc.ambient) v = 0.9f;
+    for (float& v : sc.directional) v = 1.4f;
+    sc.directionalDir[0] = 0.3f, sc.directionalDir[1] = 1, sc.directionalDir[2] = 0.5f, sc.hasCellLighting = true;
+    renderPreview(sc, images, PreviewCamera{{0, 170, 64}, 3.14159265f, 0, 50}, 300, 480, path);
+}
+
+void undressedBodies(const EsmFile& esm, const QuestDb& db, const GameData& gd, const std::string& cell, const std::string& photos) {
+    std::string err;
+    const Record* room = esm.byEditorId(cell);
+    CellScene sc;
+    if (!room || !buildCell(esm, gd, cell, sc, &err)) return void(check(false, cell + ": " + err));
+    std::printf("== %s\n", cell.c_str());
+    CollisionWorld cw;
+    cw.build(sc);
+    placeActorsOnGround(sc, cw);
+    CombatWorld w(esm, gd);
+    Player p(esm, db, "Alice");
+    GameHooks h;
+    h.actors = &p.cs, h.character = &p.cs, h.combat = &w;
+    p.w->setHooks(h);
+    if (!p.start() || !p.go(room->formId)) return void(check(false, "se llega"));
+    p.tick(0.02f);
+    w.setScene(&sc, &cw);
+    ItemDb items(esm);
+    const auto keyIn = [](const CellScene& s, uint32_t id) {
+        for (const Placement& q : s.placements)
+            if (q.refId == id) return s.modelKeys[size_t(q.model)];
+        return std::string("no está");
+    };
+    std::map<uint32_t, std::string> want;
+    int n = 0, moved = 0, kept = 0, still = 0, unasked = 0, noBody = 0, bones = 0, posed = 0, shots = 0;
+    for (const uint32_t id : p.w->actorsInPlayerCell()) {
+        const Record* b = esm.byFormId(p.w->baseOf(id));
+        if (id == P || !b || b->type != fourcc("NPC_")) continue;
+        // Vivo, lo que le quite un guion no se ve
+        const std::string dressed = keyIn(sc, id);
+        p.w->killActor(id, P);
+        if (!p.w->isDead(id) || dressed == "no está") continue;
+        p.cs.takeUndressed();
+        Inventory& inv = p.cs.inventory(id);
+        const std::vector<uint32_t> worn = inv.equippedArmor(items);
+        ActorModel same;
+        if (!buildClothed(esm, gd, id, b->formId, {}, same) || same.key != dressed) ++moved;
+        if (photos != "-" && shots < 4) portrait(same, photos + "/" + cell + "_" + std::to_string(shots) + "_antes.png");
+        // Una cosa que no es ropa, y dejarle ropa que no es suya
+        std::vector<uint32_t> others;
+        for (const InvEntry& e : inv.items())
+            if (const ItemInfo* in = items.item(e.form); in && in->kind != ItemKind::Apparel) others.push_back(e.form);
+        for (uint32_t f : others) p.cs.transfer(id, f, -1, true);
+        const Record* spare = esm.byEditorId("VaultSuit101");
+        if (spare && !inv.count(spare->formId)) p.cs.addItem(P, spare->formId, 1, true), p.cs.transfer(id, spare->formId, 1, false);
+        unasked += !p.cs.takeUndressed().empty();
+        ++n;
+        if (n % 3 == 0) {  // a uno de cada tres no se le quita nada
+            want[id] = dressed;
+            continue;
+        }
+        uint32_t slots = 0;
+        std::vector<uint32_t> off;
+        for (uint32_t f : worn)
+            if (p.cs.transfer(id, f, -1, true) > 0) off.push_back(f), slots |= items.item(f)->slots;
+        if (off.empty()) { want[id] = dressed, ++kept; continue; }
+        ActorModel bare;
+        if (!p.cs.takeUndressed().count(id) || !buildClothed(esm, gd, id, b->formId, {}, bare)) { ++still; continue; }
+        for (uint32_t f : off) still += bare.key.find("|armor" + std::to_string(f) + ":") != std::string::npos;
+        if (slots & 4) {
+            bool underwear = false;
+            for (const NifShape& s : bare.model.shapes) underwear = underwear || s.diffuse.find("nderwear") != std::string::npos;
+            noBody += bare.key.find("upperbody") == std::string::npos || !underwear;
+        }
+        if (spare) still += bare.key.find("|armor" + std::to_string(spare->formId) + ":") != std::string::npos;
+        std::printf("    %08X %-26s sin", id, p.cs.formName(b->formId).c_str());
+        for (uint32_t f : off) std::printf(" [%s]", p.cs.formName(f).c_str());
+        std::puts("");
+        want[id] = bare.key;
+        if (photos != "-" && shots < 4) {
+            ActorModel shot = bare;
+            portrait(shot, photos + "/" + cell + "_" + std::to_string(shots++) + "_despues.png");
+        }
+        // En la escena, con el cuerpo caído como estaba
+        for (size_t pi = 0; pi < sc.placements.size(); ++pi) {
+            Placement& q = sc.placements[pi];
+            if (q.refId != id) continue;
+            const size_t was = sc.rigs[size_t(sc.modelRig[size_t(q.model)])].skeleton->nodes.size();
+            q.model = addActorModel(sc, bare);
+            bones += sc.rigs[size_t(sc.modelRig[size_t(q.model)])].skeleton->nodes.size() != was;
+        }
+    }
+    for (int i = 0; i < 20; ++i) p.tick(0.05f), w.setAnimTime(i * 0.05f), w.tick(0.05f), pose(w, sc, i * 0.05f);
+    for (size_t pi = 0; pi < sc.placements.size(); ++pi)
+        if (std::vector<NifXform> world; want.count(sc.placements[pi].refId)) posed += w.actorPose(&sc, int(pi), world) && world.size() > 20;
+    std::printf("    %d muertos, %d con ropa que no se puede coger\n", n, kept);
+    check(n > 0, "hay a quien quitarle la ropa");
+    check(!moved, "muerto y sin tocar, se monta igual que en vida (" + std::to_string(moved) + " mal)");
+    check(!unasked, "cogerle otras cosas, o dejarle ropa, no lo cambia");
+    check(!still, "lo que se le quita deja de verse (" + std::to_string(still) + " mal)");
+    check(!noBody, "y debajo está su cuerpo, en ropa interior");
+    check(!bones && posed == int(want.size()), "sigue tirado donde estaba (" + std::to_string(posed) + " de " + std::to_string(want.size()) + ")");
+    const std::vector<uint8_t> save = p.w->saveGame();
+    Player q(esm, db, "Alice");
+    CombatWorld w2(esm, gd);
+    GameHooks h2;
+    h2.actors = &q.cs, h2.character = &q.cs, h2.combat = &w2;
+    q.w->setHooks(h2);
+    restoreSpawns({}), dropWorn(0);  // como al abrir la aplicación
+    const bool ok = q.w->loadGame(save, &err);
+    CellScene sc2;
+    if (!buildCell(esm, gd, cell, sc2, &err)) return void(check(false, err));
+    int differ = 0;
+    for (const auto& [id, key] : want) differ += keyIn(sc2, id) != key;
+    check(ok && !differ, "guardada y cargada, cada uno como se quedó (" + std::to_string(differ) + " mal)");
+    std::vector<uint32_t> left;
+    for (const auto& [id, key] : want) q.cs.forget(id), differ += wornBy(id, left);
+    check(!differ, "y al reaparecer, vestidos");
+    dropWorn(0);
 }
 
 int armedBodies(const EsmFile& esm, const QuestDb& db, const GameData& gd, const std::string& cell) {
@@ -227,6 +359,16 @@ int botinCommand(int argc, char** argv) {
         std::string err;
         if (!loadGame(esm, argv[2], &err) || !db.load(esm, &err) || !openGameData(esm, argv[2], gd, &err)) return std::fprintf(stderr, "error: %s\n", err.c_str()), 1;
         for (int i = 4; i < argc; ++i) armedBodies(esm, db, gd, argv[i]);
+        std::printf("%s (%d fallos)\n", failures ? "MAL" : "bien", failures);
+        return failures ? 1 : 0;
+    }
+    if (argc > 5 && std::string(argv[3]) == "--ropa") {
+        EsmFile esm;
+        GameData gd;
+        QuestDb db;
+        std::string err;
+        if (!loadGame(esm, argv[2], &err) || !db.load(esm, &err) || !openGameData(esm, argv[2], gd, &err)) return std::fprintf(stderr, "error: %s\n", err.c_str()), 1;
+        for (int i = 5; i < argc; ++i) undressedBodies(esm, db, gd, argv[i], argv[4]);
         std::printf("%s (%d fallos)\n", failures ? "MAL" : "bien", failures);
         return failures ? 1 : 0;
     }

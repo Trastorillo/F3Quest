@@ -16,6 +16,7 @@ thread_local uint32_t tlRef = 0;
 struct State {
     std::mutex mutex;
     std::unordered_map<uint32_t, LeveledSpawn> spawns;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> worn;
     int playerLevel = 1;
     std::unordered_map<uint32_t, double> globals;
 };
@@ -69,6 +70,28 @@ void forgetSpawn(uint32_t ref) {
     LeveledSpawn& s = st.spawns[ref];
     s.level = 0;
     ++s.seed;
+}
+
+void setWorn(uint32_t ref, const std::vector<uint32_t>& armor) {
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    st.worn[ref] = armor;
+}
+
+bool wornBy(uint32_t ref, std::vector<uint32_t>& armor) {
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    const auto it = st.worn.find(ref);
+    if (it == st.worn.end()) return false;
+    armor = it->second;
+    return true;
+}
+
+void dropWorn(uint32_t ref) {
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    if (ref) st.worn.erase(ref);
+    else st.worn.clear();
 }
 
 std::map<uint32_t, std::pair<int, uint32_t>> dumpSpawns() {

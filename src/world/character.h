@@ -277,6 +277,8 @@ public:
     void tell(const std::string& s) { notice(s); }
     double random() { return roll(); }
     std::vector<std::string> takeNotices();  // "Pip-Boy 3000 añadido"... se vacía al leerlo
+    void dressDead() override;
+    std::set<uint32_t> takeUndressed() { return std::exchange(undressed_, {}); }  // muertos a los que les han quitado ropa: montarlos otra vez
     bool takeBodyDirty();                    // la ropa del jugador ha cambiado: montar otra vez el cuerpo
     std::vector<uint32_t> playerOutfit();    // ARMO puestas, en orden (para buildPlayerBody)
     uint32_t playerWeapon();
@@ -417,6 +419,8 @@ private:
     std::unordered_map<int, double> misc_;
     std::vector<int> tagOrder_;  // orden de SetPlayerTagSkill (las más antiguas salen primero)
     bool bodyDirty_ = true;
+    std::set<uint32_t> undressed_;
+    void clothesTaken(uint32_t ref);
     void itemEvent(uint32_t ref, uint32_t item, WorldEvents::ItemEvent what);
     bool female_ = false, toddler_ = false, young_ = false;
     bool dead_ = false;
