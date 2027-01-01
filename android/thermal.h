@@ -22,22 +22,27 @@ inline float gpuMhz() {
 
 class Thermal {
 public:
-    // Se puede llamar en cada fotograma: apunta una línea cada 30 s
+    // Se puede llamar en cada fotograma: lo mira cada 10 s y apunta una línea cada 30
     void note(double now) {
         if (now < next_ || busy().exchange(true)) return;
-        next_ = now + 30;
-        std::thread([] {
-            write();
+        next_ = now + 10;
+        std::thread([tell = turn_++ % 3 == 0] {
+            read(tell);
             busy() = false;
         }).detach();
     }
+
+    // Lo último leído: qué parte de lo que aguantan (NAN, no se sabe), qué aviso da el sistema y cuántas lecturas van
+    static std::atomic<float>& used() { static std::atomic<float> v{NAN}; return v; }
+    static std::atomic<int>& warning() { static std::atomic<int> v{-1}; return v; }
+    static std::atomic<int>& reads() { static std::atomic<int> v{0}; return v; }
 
 private:
     static std::atomic<bool>& busy() {
         static std::atomic<bool> b{false};
         return b;
     }
-    static void write() {
+    static void read(bool tell) {
         using Acquire = void* (*)();
         using Status = int (*)(void*);
         using Headroom = float (*)(void*, int);
@@ -48,6 +53,8 @@ private:
         static void* manager = acquire ? acquire() : nullptr;
         const int level = manager && status ? status(manager) : -1;
         const float used = manager && headroom ? headroom(manager, 0) : NAN;
+        Thermal::used() = used, warning() = level, ++reads();
+        if (!tell) return;
         const float mhz = gpuMhz();
         char heat[32] = "sin dato", clock[32] = "sin dato";
         if (std::isfinite(used)) std::snprintf(heat, sizeof heat, "%.0f %%", 100 * double(used));
@@ -55,4 +62,5 @@ private:
         F3LOG(ANDROID_LOG_INFO, "calor: aviso %d (0: ninguno), %s del límite; reloj de la GPU: %s", level, heat, clock);
     }
     double next_ = 0;
+    int turn_ = 0;
 };

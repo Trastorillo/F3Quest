@@ -15,6 +15,36 @@ inline float frameBudget(double periodMs, bool half) {
     return float(half ? screen * 2 : screen);
 }
 
+// El calor pone un tope a la resolución: con menos que pintar, las gafas bajan el reloj y se enfrían. Un tamaño menos cada vez que
+// pasa del límite y no está bajando, hasta el menor; y cuando se ha enfriado, un tamaño más
+class HeatGuard {
+public:
+    // Partes de lo que aguantan antes de frenarse solas (1). En unas 680 lecturas jugando, lo más alto ha sido 0,53
+    static constexpr float kHot = 0.65f, kCool = 0.58f;
+    static constexpr float kDown = 0.1f, kLeast = 0.8f;
+    static constexpr double kWait = 60;  // segundos entre un cambio y otro: el calor va despacio
+
+    float most() const { return most_; }
+    // Con cada lectura. used: NAN si no se sabe; warning: el aviso del sistema (0 o menos, ninguno). true: ha cambiado el tope
+    bool update(double now, float used, int warning) {
+        const bool known = std::isfinite(used) && used >= 0;
+        if (!known && warning <= 0 && most_ >= 1) return false;
+        const bool falling = known && last_ >= 0 && used < last_ - 0.004f;
+        if (known) last_ = used;
+        if (now >= changed_ && now - changed_ < kWait) return false;
+        float want = most_;
+        if (warning > 0 || (known && used >= kHot)) want = falling && most_ < 1 ? most_ : std::max(kLeast, most_ - kDown);
+        else if (known ? used <= kCool : true) want = std::min(1.0f, most_ + kDown);
+        if (std::fabs(want - most_) < 0.01f) return false;
+        most_ = want, changed_ = now;
+        return true;
+    }
+
+private:
+    float most_ = 1, last_ = -1;
+    double changed_ = -1e9;
+};
+
 class RenderScale {
 public:
     static constexpr float kMin = 0.7f, kStep = 0.05f;
@@ -44,9 +74,14 @@ public:
         step_ = std::max(step_, least_);
         step_ = std::min(kTop, kTop - (kTop - step_) / stride_ * stride_);
     }
+    // De ahí no pasa aunque sobre tiempo (HeatGuard). Si estaba más arriba, baja ya
+    void setMost(float most) {
+        most_ = std::clamp(int(std::lround(most / kStep)), kBottom, kTop);
+        if (step_ > most_) step_ = std::max(least_, kTop - (kTop - most_ + stride_ - 1) / stride_ * stride_), calmSince_ = -1;
+    }
     // La última medida: qué parte de su tiempo gasta la gráfica. 0 si no se sabe
     float load() const { return load_; }
-    void reset() { load_ = 0, step_ = kTop, tight_ = 0, calmSince_ = -1, next_ = 0, eased_ = 0, rose_ = -1e9, calm_ = kCalm; }
+    void reset() { load_ = 0, step_ = std::min(kTop, most_), tight_ = 0, calmSince_ = -1, next_ = 0, eased_ = 0, rose_ = -1e9, calm_ = kCalm; }
 
     // gpuMs: lo que ha tardado la gráfica; periodMs: lo que tiene. true: ha cambiado
     // mhz y most: a qué reloj va y hasta cuál puede subir (0, no se sabe). Las gafas se lo bajan cuando le sobra tiempo, así que
@@ -73,7 +108,7 @@ public:
         } else {
             tight_ = 0;
             const float up = float(step_ + stride_) / float(step_);
-            if (step_ == kTop || easy * up * up > kRoom) calmSince_ = -1;
+            if (step_ + stride_ > most_ || easy * up * up > kRoom) calmSince_ = -1;
             else if (calmSince_ < 0) calmSince_ = now;
             else if (now - calmSince_ >= calm_) step_ += stride_, rose_ = now;
         }
@@ -94,7 +129,7 @@ public:
 
 private:
     static constexpr int kTop = 20, kBottom = 14, kMost = 3;  // en pasos: 1, kMin y lo que baja de una vez
-    int step_ = kTop, tight_ = 0, least_ = kBottom, stride_ = 1;
+    int most_ = kTop, step_ = kTop, tight_ = 0, least_ = kBottom, stride_ = 1;
     double next_ = 0, calmSince_ = -1, rose_ = -1e9, calm_ = kCalm;
     float load_ = 0, eased_ = 0;
 };

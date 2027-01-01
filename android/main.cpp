@@ -417,6 +417,8 @@ struct App {
     int activeRenderMode = f3::GameOptions::Custom;
     DisplayRate rate;
     Thermal thermal;
+    f3::HeatGuard heat;
+    int heatRead = 0;
     f3::RenderScale renderScale;
     f3::FarTest farTest;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
@@ -5764,6 +5766,12 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
     if (!half) R.setLeast(f3::RenderScale::kMin);
     else if (app.smaller.empty()) R.setLeast(f3::RenderScale::kMinWarp);
     else R.setLeast(f3::RenderScale::kMinWhole, f3::RenderScale::kWholeSteps);
+    if (const int n = Thermal::reads(); n != app.heatRead) {
+        app.heatRead = n;
+        if (app.heat.update(now, Thermal::used(), Thermal::warning()))
+            LOGI("resolución: las gafas al %.0f %% de su límite de calor (aviso %d), como mucho al %.0f %%", 100 * double(Thermal::used()), Thermal::warning().load(), 100 * double(app.heat.most()));
+        R.setMost(app.heat.most());
+    }
     if ((app.activeRenderMode == f3::GameOptions::Custom && !app.options.dynamicResolution) || !M.on || M.gpu < 0) {
         R.reset();
     } else if (app.farTest.on()) {  // ni la resolución ni el nivel de la gráfica cambian mientras se mide

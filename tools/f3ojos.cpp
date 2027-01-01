@@ -252,6 +252,37 @@ void scale() {
         std::printf("  en 120 s con cualquier carga, %d cambios como mucho, %.1f s más pasada de tiempo y %.3f menos de resolución\n", restless, behind, worse);
         check(restless <= 8 && behind < 1.5 && worse < 0.01, "y no se pasa el rato subiendo y bajando, ni va peor");
     }
+    {
+        // El calor, en unas gafas de mentira: tienden a un calor que sale de lo que se pinta y del sitio, en unos minutos
+        using R = f3::RenderScale;
+        struct Hot { float top, last, least; int moves; };
+        auto play = [](const std::function<float(double)>& room, double minutes) {
+            f3::HeatGuard guard;
+            R r;
+            float heat = 0.35f;
+            Hot h{0, 1, 1, 0};
+            for (double t = 0; t < minutes * 60; t += 0.25) {
+                r.setLeast(R::kMinWhole, R::kWholeSteps);
+                const float s = r.value();
+                heat += (room(t) + 0.45f * s * s - heat) * float(0.25 / 180);
+                if (std::fmod(t, 10.0) < 0.2 && guard.update(t, std::round(heat * 100) / 100, 0)) ++h.moves, r.setMost(guard.most());
+                if (r.due(t)) r.update(t, 12, 27.8f);  // a la gráfica le sobra tiempo: por ella, entera
+                h.top = std::max(h.top, heat), h.last = r.value(), h.least = std::min(h.least, r.value());
+            }
+            return h;
+        };
+        const Hot usual = play([](double) { return 0.08f; }, 60);
+        check(usual.moves == 0 && usual.last > 0.999f, "con el calor de siempre (53 %), la resolución no se toca");
+        const Hot warm = play([](double) { return 0.24f; }, 60);
+        std::printf("  en un sitio caluroso: %.0f %% como mucho (entera llegaría al 69), resolución %.2f, %d cambios en una hora\n", 100 * double(warm.top), warm.last, warm.moves);
+        check(warm.top < 0.67f && warm.least < 0.91f && warm.moves <= 12, "si pasa del límite, baja un tamaño y se enfría");
+        const Hot burning = play([](double) { return 0.5f; }, 60);
+        check(std::fabs(burning.last - 0.8f) < 1e-3f, "si no basta, se queda en el 80 %");
+        const Hot over = play([](double t) { return t < 1200 ? 0.5f : 0.08f; }, 60);
+        check(over.least < 0.81f && over.last > 0.999f, "y al enfriarse vuelve a estar entera");
+        f3::HeatGuard g;
+        check(!g.update(0, NAN, -1) && g.most() == 1 && g.update(10, NAN, 1) && g.most() < 0.91f, "sin termómetro no se toca, y con un aviso del sistema baja");
+    }
     const Run spike = run([](double t) { return t > 9.9 && t < 11.1 ? 18000.0f : 10.0f; }, 30, hz72);
     check(spike.changes == 0, "las medidas absurdas de una carga no la mueven");
     const Run back = run([](double t) { return t < 15 ? 18.0f : 9.0f; }, 60, hz72);
