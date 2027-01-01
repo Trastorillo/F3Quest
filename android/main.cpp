@@ -2338,6 +2338,7 @@ bool gameCrossDoor(App& app, const f3::Door& d, const float center[3]) {
 bool visiting(const App& app) { return app.help.visit().away(); }
 void visitDoor(App& app, uint32_t door) {
     if (app.game.world() && app.game.world()->visitLock(door)) return haptic(app, 0.5f, 60);  // con llave: a abrírsela
+    if (app.game.world() && app.game.world()->partyDoor(door)) return haptic(app, 0.5f, 60);  // en la campaña, se le pregunta al anfitrión
     app.game.notify(f3::help_text::kDoor);
     haptic(app, 0.8f, 250);
 }

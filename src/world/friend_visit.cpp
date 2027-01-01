@@ -1,14 +1,17 @@
 #include "world/friend_visit.h"
 
+#include <algorithm>
 #include <cmath>
 
+#include "net/seal.h"
 #include "world/game_world.h"
+#include "world/help_signal.h"
 
 namespace f3 {
 using f3net::Fight;
 using f3net::Link;
 
-namespace { constexpr int kHealth = 16; }  // av::Health
+namespace { constexpr int kHealth = 16, kRads = 54; }  // av::Health, av::RadiationRads
 
 void FriendVisit::stop() {
     link_.close();
@@ -20,6 +23,7 @@ void FriendVisit::stop() {
     follow_ = {}, last_ = {};
     for (int i = 0; i < kOthers; ++i) other_[i] = {}, otherSeen_[i] = false;
     world_.clear();
+    member_ = picked_ = 0, asked_ = again_ = false, campaign_ = {}, heroIn_ = {}, news_.clear();
     heard_ = seen_ = met_ = back_ = told_ = false;
     since_ = stuck_ = backAt_ = -1;
 }
@@ -50,10 +54,10 @@ void FriendVisit::closeDoor() {
     if (role_ == kHost) stop();
 }
 
-void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own, bool look) {
+void FriendVisit::travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own, bool look, bool party) {
     if (role_ == kCalling || role_ == kThere) return;
     stop();
-    friend_ = friendName, own_ = own || look, look_ = look;
+    friend_ = friendName, own_ = (own || look) && !party, look_ = look, party_ = party;
     Link::Config c;
     c.role = f3net::Role::kGuest, c.version = version_, c.name = myName, c.data = data_;
     c.port = 0, c.broadcast = false, c.address = door.text(true);
@@ -69,6 +73,13 @@ void FriendVisit::host(double now, GameWorld* w) {
     const uint32_t loads = w ? w->loads() : 0;
     const bool other = loads_ && loads != loads_;
     if (loads) loads_ = loads;
+    if (other && party_ && link_.friendId() && link_.silence(now) <= kLost) {  // la campaña sigue, desde donde se guardó esa
+        items_.closed(link_), items_.start(FriendItems::kNobody, nullptr);
+        link_.newWorld();
+        link_.post(f3net::packParty({f3net::Party::What::kReload}));
+        heroIn_ = {}, again_ = true;
+        return;
+    }
     if (!link_.friendId() || other || link_.silence(now) > kLost) {
         const bool was = met_;
         const bool fell = guestFell_;
@@ -83,19 +94,87 @@ void FriendVisit::host(double now, GameWorld* w) {
             loads_ = loads;
         }
         met_ = seen_ = false, last_ = {};
+        if (was && party_ && w) w->autosaveSoon();  // cómo ha quedado su personaje
         if (was) say(fell ? News::kGuestFell : lost ? News::kGuestLost : News::kGuestLeft);
         return;
     }
     if (!met_) alias_.clear();
     friend_ = alias_.empty() ? link_.friendName() : alias_;
     // Desde que se le da el mundo, se le cuenta lo que cambie en el suelo
-    if (link_.worldAsked() && w && w->canLend()) link_.giveWorld(w->saveGame()), w->friendDrinks(seat_, false), items_.start(FriendItems::kHost, w);
-    if (heard_ && w && items_.side() == FriendItems::kNobody) items_.start(FriendItems::kHost, w);  // ha vuelto de un corte
+    if (link_.worldAsked() && w && w->canLend()) {
+        link_.giveWorld(w->worldFor(party_ ? [this](const Campaign::Member& m) { return m.id == member_ || !mayPick || mayPick(m); } : std::function<bool(const Campaign::Member&)>(), party_ && owner ? owner() : ""));
+        w->friendDrinks(seat_, false), items_.start(FriendItems::kHost, w);
+        again_ = false;
+    }
+    if (heard_ && w && !again_ && items_.side() == FriendItems::kNobody) items_.start(FriendItems::kHost, w);  // ha vuelto de un corte
     if (heard_ && !met_) met_ = true, say(News::kGuestHere);  // sus posturas solo llegan cuando ya está en esta partida
+}
+
+// Lo de la campaña que llega
+void FriendVisit::mail(double now, GameWorld* w) {
+    using W = f3net::Party::What;
+    for (f3net::Party& p : link_.takeParty()) {
+        if (!party_) continue;
+        if (role_ == kHost && w && !w->visiting()) {
+            if (p.what == W::kPick) {
+                const Campaign::Member* m = w->campaign.find(p.a);
+                const bool yes = !m || p.a == member_ || !mayPick || mayPick(*m);
+                if (yes) member_ = p.a;
+                link_.post(f3net::packParty({W::kPicked, p.a, uint32_t(yes)}));
+            } else if (p.what == W::kHero) {
+                if (!member_ || p.a != member_ || again_ || !heroIn_.add(p, f3net::kMaxHero)) continue;
+                if (w->keepMember(member_, owner ? owner() : "", heroIn_.bytes)) if (log) log("campaña: guardado " + GameWorld::onlineName(heroIn_.bytes));
+                heroIn_ = {};
+            } else if (met_ && !again_) {
+                if (all_) all_->asking = &items_, w->guestSeat(seat_);
+                w->partyAsks(seat_, friend_, p);
+                if (all_) all_->asking = nullptr;
+            }
+        } else if (role_ == kCalling || role_ == kThere) {
+            if (p.what == W::kPicked) {
+                if (p.a != picked_) continue;
+                picked_ = 0;
+                if (p.b) member_ = p.a;
+                else asked_ = false, campaign_.all.erase(std::remove_if(campaign_.all.begin(), campaign_.all.end(), [&](const auto& m) { return m.id == p.a; }), campaign_.all.end()), say(News::kTaken);
+            } else if (p.what == W::kReload) {
+                if (role_ != kThere) continue;
+                items_.start(FriendItems::kNobody, nullptr);
+                role_ = kCalling, again_ = true, world_.clear(), news_.clear(), since_ = now, stuck_ = -1, fellAt_ = -1, told_ = false;
+                link_.askWorld();
+                say(News::kAgain);
+            } else if (news_.size() < 4096) news_.push_back(std::move(p));
+        }
+    }
+    if (role_ != kThere || !w || !w->visiting()) return;
+    for (const f3net::Party& p : std::exchange(news_, {})) w->partyNews(p);
+}
+
+// Con qué personaje de la campaña se entra: se pregunta en la partida propia, antes de irse
+bool FriendVisit::choose(double now, GameWorld& w) {
+    if (member_) return true;
+    if (picked_) {
+        if (now - pickedAt_ > kNoAnswer) stop(), say(News::kNoAnswer);
+        return false;
+    }
+    if (asked_ || w.menuOpen() || w.hookMenuOpen()) return false;
+    std::vector<std::string> names;
+    for (const Campaign::Member& m : campaign_.all) names.push_back(help_text::own(m.name, m.level));
+    names.push_back(help_text::kNewHero), names.push_back(help_text::kCancel);
+    asked_ = w.ask(help_text::whichHero(friend_), names, [this](int i) {
+        if (role_ != kCalling || member_ || picked_) return;
+        const size_t n = campaign_.all.size();
+        if (i < 0 || size_t(i) > n) return stop(), say(News::kNobody);
+        uint32_t id = size_t(i) < n ? campaign_.all[size_t(i)].id : 0;
+        while (!id) f3net::randomBytes(reinterpret_cast<uint8_t*>(&id), sizeof id);
+        picked_ = id, pickedAt_ = -1;
+        link_.post(f3net::packParty({f3net::Party::What::kPick, id}));
+    });
+    return false;
 }
 
 void FriendVisit::call(double now, GameWorld* w, bool ready) {
     auto give = [&](News n, const std::string& why = "") {
+        if (again_ && w) return home(*w, n);  // ya estaba en la otra partida
         stop();
         say(n, why);
     };
@@ -108,48 +187,67 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
         if (link_.toldToWait() && !told_) told_ = true, say(News::kWait);
         if (!link_.takeWorld(world_)) return;
         stuck_ = now;
+        if (party_) campaign_ = readCampaign(world_);
+        if (party_ && !campaign_.id) return give(News::kFailed);
     }
-    if (!w || !ready || w->menuOpen() || w->hookMenuOpen()) {  // con un menú delante, al cerrarlo
-        if (now - stuck_ > kPatience || !link_.friendId()) give(News::kNoAnswer);
+    if (again_) {  // ya se estaba allí: el mismo personaje, como está en la partida que ha cargado el anfitrión
+        if (!w) return;
+    } else if (party_ && w && ready) {
+        if (!link_.friendId() || link_.silence(now) > kLost) return give(News::kNoAnswer);
+        if (now - stuck_ > kChoosing) return give(News::kNobody);
+        if (picked_ && pickedAt_ < 0) pickedAt_ = now;
+        if (!choose(now, *w)) return;
+    }
+    if (!again_ && (!w || !ready || w->menuOpen() || w->hookMenuOpen())) {  // con un menú delante, al cerrarlo
+        if (now - stuck_ > (party_ ? kChoosing : kPatience) || !link_.friendId()) give(News::kNoAnswer);
         return;
     }
     std::string why;
-    if (!w->canVisit(&why)) return give(News::kBadMoment, why);
-    if (!w->canSave()) {  // un guion a medias: enseguida acaba
+    if (!again_ && !w->canVisit(&why, party_)) return give(News::kBadMoment, why);
+    if (!again_ && !w->canSave()) {  // un guion a medias: enseguida acaba
         if (now - stuck_ > kPatience) give(News::kFailed);
         return;
     }
-    home_ = w->saveGame();
-    if (keep) keep(home_);
+    if (!again_) {
+        home_ = w->saveGame();
+        if (keep) keep(home_);
+    }
     std::string err;
-    std::vector<uint8_t> who = own_ ? w->onlineGame() : hero ? hero() : std::vector<uint8_t>();
+    std::vector<uint8_t> who;
+    if (party_) {
+        const Campaign::Member* m = campaign_.find(member_);
+        who = m ? m->hero : again_ ? keptHero_ : who;
+    } else who = own_ ? w->onlineGame() : hero ? hero() : who;
     making_ = !own_ && GameWorld::onlineName(who).empty();
-    keptHero_ = own_ ? home_ : who;
+    keptHero_ = own_ ? home_ : who, campaign_ = {};
     if (making_) who = w->newcomerGame();
     const bool ok = w->visitGame(home_, who, world_, &err);
     world_.clear();
     if (loaded) loaded();
     if (!ok) {
         if (log) log("no se entra en la partida del amigo: " + err);
-        home_.clear();
+        home_.clear(), again_ = false;
         return give(News::kFailed);
     }
     role_ = kThere;
+    w->together = party_;
+    follow_ = {}, farAt_ = -100;
     loads_ = w->loads();
     stuck_ = -1;
     health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
     if (making_) w->makeHero();
     items_.start(FriendItems::kGuest, w);
-    say(News::kArrived);
+    if (!std::exchange(again_, false)) say(News::kArrived);
 }
 
 // El personaje como está: en su partida, o en su sitio el del online. A medio hacer no se guarda: la próxima vez se empieza otra vez
 void FriendVisit::saveHero(GameWorld& w) {
     const auto& save = own_ ? keep : keepHero;
-    if (!save || making_ || look_ || !w.visiting()) return;
+    if ((party_ ? !link_.friendId() : !save) || making_ || look_ || !w.visiting()) return;
     std::vector<uint8_t> now = own_ ? w.carryHome(home_) : w.onlineGame();
     if (now == keptHero_) return;
-    save(now);
+    if (party_) for (const f3net::Party& p : f3net::cut(f3net::Party::What::kHero, member_, now)) link_.post(f3net::packParty(p));
+    else save(now);
     keptHero_ = std::move(now);
 }
 
@@ -183,8 +281,26 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
         return;
     }
     if (back_) {  // lo último que ha dejado allí, antes de irse
-        if (backAt_ < 0) backAt_ = now;
+        if (backAt_ < 0) {
+            backAt_ = now;
+            if (party_) return saveHero(*w);  // y cómo queda su personaje
+        }
         if (link_.allHeard() || link_.silence(now) > 1 || now - backAt_ > 2) return home(*w, News::kBack);
+    }
+    if (party_ && w->combatHooks().visitorFell()) {  // en la campaña no se va: al rato lo levantan, al lado del anfitrión
+        if (fellAt_ < 0) fellAt_ = now, say(News::kDowned);
+        if (now - fellAt_ <= kDown) return;
+        ActorHooks& a = w->actorHooks();
+        fellAt_ = -1;
+        a.restoreAV(kHookPlayerRef, kHealth, std::max(1.0, a.getPermanentAV(kHookPlayerRef, kHealth) / 2 - a.getAV(kHookPlayerRef, kHealth)));
+        if (const double rads = a.getAV(kHookPlayerRef, kRads); rads > 800) a.restoreAV(kHookPlayerRef, kRads, rads - 800);
+        w->combatHooks().visitorUp();
+        follow_ = {};
+        if (heard_ && ready) {
+            const float to[3] = {pose_.eye[0], pose_.eye[1], pose_.feetZ};
+            w->visitMove(pose_.place, to, pose_.headYaw);
+        }
+        return;
     }
     if (w->combatHooks().visitorFell() && fellAt_ < 0) {
         fellAt_ = now;
@@ -198,7 +314,7 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
     if (!link_.friendId()) return home(*w, News::kEnded);
     if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
     // En cuanto cambia lo que lleva, y a ratos por lo demás: experiencia, habilidades, ventajas
-    if (fellAt_ < 0 && ((now - keptAt_ > 2 && items_.takeChanged()) || now - keptAt_ > 10)) {
+    if (fellAt_ < 0 && ((now - keptAt_ > 2 && items_.takeChanged()) || now - keptAt_ > (party_ ? 3 : 10))) {
         keptAt_ = now;
         saveHero(*w);
     }
@@ -251,6 +367,7 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
     link_.update(now, role_ == kCalling || !ready ? nullptr : mine);
     heard_ = link_.friendPose(now, pose_);
     if (heard_) last_ = pose_;
+    mail(now, w);
     if (w && (role_ == kHost || role_ == kThere)) items_.update(*w, link_), items_.closed(link_);
     if (role_ == kHost) host(now, w);
     else if (role_ == kCalling) call(now, w, ready);

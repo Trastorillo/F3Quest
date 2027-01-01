@@ -33,7 +33,7 @@
 
 namespace f3net { struct Actors; struct Pose; struct Fight; }
 
-namespace f3net { struct SceneNews; struct Use; }
+namespace f3net { struct SceneNews; struct Use; struct Party; }
 
 namespace f3 {
 
@@ -152,6 +152,10 @@ public:
     virtual void said(const f3net::SceneNews& n) = 0;  // alguien empieza una frase, o se calla a medias
     virtual void whale(const f3net::SceneNews& n) = 0;
     virtual void toast(bool drunk) { (void)drunk; }  // el invitado: le hace (o ya no) efecto el alcohol
+    // La campaña entre todos (net/party.h): a quien se esté atendiendo, a todos, o a uno
+    virtual void party(const f3net::Party& p) { (void)p; }
+    virtual void partyAll(const f3net::Party& p) { party(p); }
+    virtual void partyTo(int seat, const f3net::Party& p) { (void)seat, party(p); }
 };
 
 // Lo que los sistemas pueden preguntar al mundo (lo implementa GameWorld)
@@ -442,6 +446,7 @@ public:
     virtual void visitLook(bool only) { (void)only; }     // el invitado solo mira: ni pelea, ni le ven, ni le pueden dar
     virtual bool visitorArmed() const { return false; }   // el invitado puede pelear, y le pueden dar
     virtual bool visitorFell() const { return false; }    // lo han tumbado: que se vuelva a su partida
+    virtual void visitorUp() {}                            // o, en una campaña, que se levante
     virtual void resetVisitFight(int seat) { (void)seat; }
     // De visita en la partida de un amigo: nadie pelea, y al jugador no le pasa nada
     void setFrozen(bool on) {

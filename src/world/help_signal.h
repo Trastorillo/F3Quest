@@ -142,6 +142,22 @@ inline std::string reportFrom(const std::string& name, int level, const std::str
 }
 // Salas de 2, 3 o 4 jugadores
 constexpr const char* kHowMany = "How many players will be in your game, counting yourself?\n\nYour help beacon stays active until your game is full.";
+// La campaña entre todos (world/campaign.h)
+constexpr const char* kMode = "What kind of game will it be?\n\nVisitors bring their own characters and take them home again.\n\nIn a campaign, everyone plays the story of this save together. Their characters live in it, level up in it, and wait here until they come back. A campaign is never public: friends join with its code, and your saved friends also see it in the list of beacons.";
+constexpr const char* kPartySent = "Your campaign is open. Friends can join with its code, or from their list of beacons if you have saved them.";
+constexpr const char* kModeVisit = "Visitors";
+constexpr const char* kModeParty = "Campaign together";
+constexpr const char* kCampaign = "CAMPAIGN";
+constexpr const char* kNewHero = "New character";
+constexpr const char* kTaken = "Someone is already playing that character. Choose another one.";
+constexpr const char* kMakeParty = "Create the character you will play in this campaign.";
+constexpr const char* kDowned = "You are down. You will be back on your feet next to your friends.";
+constexpr const char* kAgain = "The campaign continues from another saved game.";
+constexpr const char* kDoorAsked = "Your friend will decide whether you all go through this door.";
+constexpr const char* kDoorNo = "Your friend does not want to go there yet.";
+inline std::string whichHero(const std::string& name) { return "Which character is yours in " + name + "'s campaign?"; }
+inline std::string doorAsk(const std::string& who, const std::string& place) { return who + " wants to go " + (place.empty() ? "through a door" : "to " + place) + ". Will you all go?"; }
+inline std::string partyHere(const std::string& name) { return name + " has joined the campaign."; }
 inline std::string players(int n) { return std::to_string(n) + " players"; }
 inline std::string roomLeft(int n) { return n == 1 ? "ROOM FOR ONE MORE PLAYER" : n == 2 ? "ROOM FOR TWO MORE PLAYERS" : "ROOM FOR THREE MORE PLAYERS"; }  // en la pausa, y al lado, el código
 inline std::string stillOpen(int n) { return std::string("Your help beacon is still active. ") + (n == 1 ? "One more player" : n == 2 ? "Two more players" : "Three more players") + " can join you."; }
@@ -153,6 +169,7 @@ inline std::string all(const std::vector<std::string>& names) {  // "A, B and C"
 }
 inline std::string alsoHere(const std::string& name) { return name + " is in this game too. Your compass and map show where they are."; }
 inline std::string otherLeft(const std::string& name) { return name + " has left this game."; }
+constexpr const char* kVoiceParty = "Voice chat is on for this campaign. You can turn it off from the pause menu.";
 inline std::string voiceNew(const std::string& name) { return "Voice chat is now off, because " + name + " has joined. You can turn it on again from the pause menu."; }
 // Viajar a su partida. kBack está decidido
 constexpr const char* kBack = "BACK TO MY OWN BUSINESS";
@@ -251,7 +268,7 @@ public:
     // Dónde se guarda quién son estas gafas (un número al azar) y a quién se ha bloqueado
     void remember(const std::string& file);
     bool isPublic() const { return public_; }
-    void togglePublic(int guests = 1);           // como toggle(), a la vista de cualquiera
+    void togglePublic(int guests = 1, bool campaign = false);           // como toggle(), a la vista de cualquiera
     void askGuests(bool open);                   // las de la pausa: pregunta para cuántos es, y la lanza; o la quita
     int guests() const { return guests_; }       // para cuántos es la baliza, además de uno mismo
     int freeSeats() const { return guests_ - int(std::count_if(visits_, visits_ + guests_, [](const FriendVisit& v) { return v.guestHere(); })); }
@@ -295,7 +312,8 @@ public:
     bool talking() const { return sender_.talking(); }
     const std::shared_ptr<f3net::VoicePlayer>& friendVoice(int i = 0) const { return seats_[i].player; }  // lo que dice, para el sonido
 
-    void toggle(int guests = 1);  // lanza la baliza, para tantos, o la quita
+    bool campaign() const { return campaign_; }  // la baliza es para la campaña de esta partida
+    void toggle(int guests = 1, bool campaign = false);  // lanza la baliza, para tantos, o la quita
     void detect();       // busca las de los amigos
     // En cada fotograma, también con la pausa o el Pip-Boy abiertos. w: nullptr mientras no hay partida (cargando): la
     // baliza sigue donde estaba, y lo encontrado se le da a la partida nueva
@@ -378,12 +396,15 @@ private:
     void updateOnline(double now);
     void goToBeacon(double now);
     void askWho(double now);
-    void leaveFor(uint32_t id, const std::string& name, bool own);
+    void leaveFor(uint32_t id, const std::string& name, bool own, bool campaign = false);
     bool asking_ = false;                         // falta preguntar, en cuanto no haya otro menú delante
     uint32_t askFor_ = 0;
     std::string askName_;
     double askUntil_ = -1;
-    void send(bool open, int guests);
+    bool campaign_ = false;
+    int wantMode_ = 0;                            // 1: visitas; 2: campaña
+    bool mayPick(int i, const Campaign::Member& m) const;
+    void send(bool open, int guests, bool campaign);
     void join(const std::string& code);
     std::string card(GameWorld& w, const f3net::Beacon& b) const;
     void write() const;

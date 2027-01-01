@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "net/party.h"
 #include "net/pose_track.h"
 #include "net/protocol.h"
 #include "net/udp.h"
@@ -75,6 +76,8 @@ public:
     void giveWorld(std::vector<uint8_t> bytes);
     // El invitado: pedirlo, si le han dicho que espere, cuánto ha llegado (0-1) y recogerlo entero (una vez)
     void askWorld() { asking_ = true; }
+    void newWorld() { forgetWorld(); }  // el anfitrión: el que dio ya no vale
+    std::vector<Party> takeParty() { return std::exchange(partyIn_, {}); }  // net/party.h
     bool toldToWait() const { return waiting_; }
     float worldProgress() const { return pieces_.empty() ? 0.0f : 1 - float(missing_) / float(pieces_.size()); }
     bool takeWorld(std::vector<uint8_t>& out);
@@ -158,6 +161,7 @@ private:
     std::vector<Fight> fightIn_;
     std::string metaIn_;
     std::vector<Debug> debugIn_;
+    std::vector<Party> partyIn_;
     std::vector<VoiceFrame> voiceIn_;
     int voiceOn_ = -1;
     uint32_t actorsSent_ = 0, actorsSeen_ = 0;

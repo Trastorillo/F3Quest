@@ -355,6 +355,7 @@ bool GameWorld::newGame(const std::string& cellEdid, const std::string& questEdi
     ++loads_;
     vertibirds = {};
     pcBase = 0;
+    campaign = {};
     setCell(player(), cell->formId);
     enterCell(cell->formId);
     rt_.newGame();
@@ -687,6 +688,7 @@ void GameWorld::endConversation(const char* why) {
     if (conversation_ && conversation_ == loggedTalk_) log("diálogo: " + std::string(why) + "; con " + name(conversation_));
     through_.erase(conversation_);
     conversation_ = loggedTalk_ = 0;
+    talkSeat_ = -1;
 }
 
 void GameWorld::cutTalks(uint32_t speaker, const char* why) {
@@ -746,6 +748,7 @@ void GameWorld::tick(float dt) {
         heldHooks_.erase(heldHooks_.begin());
         openHookMenu(m.menu, m.arg, m.title, m.text);
     }
+    tellParty(dt);
     if (visiting_) return tickVisit(dt);
     if (!heldMenus_.empty() && !menuOpen() && !hookMenu_ && !conversation_) {
         MessageBox m = heldMenus_.front();
@@ -850,6 +853,7 @@ void GameWorld::tickVisit(float dt) {
         if (done) friendHushes(who, false);
     }
     if (!menu && cellReady_ && making_ >= 0) runMaking();
+    tickShared();
     tickAsked();
 }
 
@@ -1545,7 +1549,7 @@ void GameWorld::openMenu(const MessageBox& in) {
     m.title = expandText(m.title);
     m.text = expandText(m.text);
     for (std::string& b : m.buttons) b = expandText(b);
-    if (m.kind != MessageBox::kNotification) menu_ = m;
+    if (m.kind != MessageBox::kNotification) menu_ = m, ++menuId_, sharedOn_ = false;
     if (m.kind == MessageBox::kDialogue) {
         noteConversation();
         log("diálogo: menú de " + name(menuSpeaker_) + " con " + std::to_string(m.buttons.size()) + " opciones");
@@ -1596,6 +1600,7 @@ void GameWorld::foundOrigami(const std::string& figure) {
 void GameWorld::pressButton(int index) {
     if (!menuOpen() || hookMenu_) return;
     if (visiting_ && menu_.kind == MessageBox::kTerminal && trade) return visitPress(index);
+    if (visiting_ && pressShared(index)) return;
     MessageBox m = menu_;
     menu_ = MessageBox{};
     menu_.kind = MessageBox::kNotification;
@@ -2278,6 +2283,7 @@ bool GameWorld::openPipBoy() {
 
 // Menú de un enchufe (editor de cara, libro...). Si el enchufe no lo tiene, un cartel con "Continue".
 void GameWorld::openHookMenu(GameMenu menu, int arg, const std::string& title, const std::string& text) {
+    if (menu == GameMenu::kBarter && shopForGuest(uint32_t(arg))) return;
     if (menu == GameMenu::kName && !hookMenu_) {
         hookMenu_ = true;
         if (view_.askName(playerName_, [this](const std::string& n) {
@@ -2589,7 +2595,7 @@ std::string GameWorld::useText(uint32_t id) {
     if (!s) return {};
     std::string what = refName(id);
     const char* verb = "Use";
-    if (s->actor) verb = isDead(id) ? "Search" : visiting_ ? "Trade with" : "Talk to";
+    if (s->actor) verb = isDead(id) ? "Search" : visiting_ && !together ? "Trade with" : "Talk to";
     else if (s->baseType == fourcc("DOOR")) {
         verb = s->open ? "Close" : "Open";
         if (const RefState* to = s->teleport ? ref(s->teleport) : nullptr) {
@@ -4329,8 +4335,16 @@ double GameWorld::call(const ScriptCall& c) {
     }
     if (f == "SetPlayerTagSkill") { A.setPlayerTagSkill(int(argNum(c, 0))); return 0; }
     if (f == "ModPCMiscStat") { A.modMiscStat(int(argNum(c, 0)), argNum(c, 1)); return 0; }
-    if (f == "RewardXP") { A.rewardXP(int(argNum(c, 0))); return 0; }
-    if (f == "RewardKarma") { A.rewardKarma(int(argNum(c, 0))); return 0; }
+    if (f == "RewardXP") {
+        A.rewardXP(int(argNum(c, 0)));
+        if (const int xp = int(argNum(c, 0)); together && trade && xp > 0) trade->partyAll({f3net::Party::What::kXp, uint32_t(xp)});
+        return 0;
+    }
+    if (f == "RewardKarma") {
+        A.rewardKarma(int(argNum(c, 0)));
+        if (together && trade) trade->partyAll({f3net::Party::What::kXp, 0, uint32_t(int32_t(argNum(c, 0)))});
+        return 0;
+    }
     if (f == "AddItem" || f == "AddItemHealthPercent") {
         uint32_t item = argForm(c, 0);
         int n = std::max(1, int(argNum(c, 1)));
@@ -4353,7 +4367,11 @@ double GameWorld::call(const ScriptCall& c) {
         return 0;
     }
     if (f == "UnequipItem") { A.unequipItem(t, argForm(c, 0), argNum(c, 2) != 0); return 0; }
-    if (f == "AddNote") { A.addNote(argForm(c, 0)); return 0; }
+    if (f == "AddNote") {
+        A.addNote(argForm(c, 0));
+        if (together && trade && argForm(c, 0)) trade->partyAll({f3net::Party::What::kNote, argForm(c, 0)});
+        return 0;
+    }
     if (f == "ResetPipboyManager") { A.pipboyReset(); return 0; }
     if (f == "StartCombat") {
         if (T && T->enabled && !C.isDead(t)) {

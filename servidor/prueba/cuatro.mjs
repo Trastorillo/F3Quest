@@ -44,8 +44,13 @@ check(!a3.open && !a4.open && (await rows("/4")).length === 0, "sin el anfitrió
 const r2 = "/room/" + code(), hk = hex() + hex(), h = await enter(r2, "host", hk);
 await enter(r2 + "/third", "host", hk);
 await h.card("Alice", { not: ["*campaign"] });
-l = await rows("/4");
-check(l.length === 1 && l[0].slice(6).join() === "1,3,campaign", "una campaña para tres " + l);
-check((await rows("")).length === 0 && (await rows("/3")).length === 0, "que las versiones de antes no ven");
+check((await rows("/4")).length === 0 && (await rows("/4", kb)).length === 0, "una campaña no sale en la lista");
+const first = await enter(r2, "guest", kb); await nap(100);
+const bob = text(h).filter((m) => m.startsWith("here ")).at(-1).slice(5);
+await first.close(), await h.card("Alice", { not: ["*campaign", "+" + bob] });
+check((await rows("/4")).length === 0 && (await rows("/4", kc)).length === 0 && first.code === 101, "con el código se entra, y aun así los demás no la ven");
+l = await rows("/4", kb);
+check(l.length === 1 && l[0][4] !== "" && l[0].slice(6).join() === "1,3,campaign", "su amigo guardado sí: una campaña para tres " + l);
+check((await rows("", kb)).length === 0 && (await rows("/3", kb)).length === 0, "que las versiones de antes no ven");
 await h.close();
 end();

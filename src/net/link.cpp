@@ -62,7 +62,7 @@ void Link::drop() {
     track_.clear();
     latest_ = {}, actorsSeen_ = actorsSent_ = 0;
     fightIn_.clear();
-    metaIn_.clear(), debugIn_.clear(), lookIn_.clear();
+    metaIn_.clear(), debugIn_.clear(), lookIn_.clear(), partyIn_.clear();
     voiceIn_.clear(), voiceOn_ = -1;
     for (OtherGuest& o : others_) o.track.clear(), o.id = 0, o.voice.clear();
     otherIn_.clear();
@@ -304,6 +304,8 @@ void Link::takeMailPart(const Packet& k, double now) {
             lookIn_ = data;
         } else if (Debug d; unpackDebug(data, d)) {
             if (debugIn_.size() < 64) debugIn_.push_back(std::move(d));
+        } else if (Party p; unpackParty(data, p)) {
+            if (partyIn_.size() < 4096) partyIn_.push_back(std::move(p));
         } else if (Other o; unpackOther(data, o)) {
             if (otherIn_.size() < 64 && cfg_.role == Role::kGuest) otherIn_.push_back(std::move(o));
         } else mailIn_.push_back(std::move(it->second));

@@ -77,6 +77,7 @@ public:
     void whale(const f3net::SceneNews& n) override { send(n); }
     void said(const f3net::SceneNews& n) override { send(n); }
     void toast(bool drunk) override;
+    void party(const f3net::Party& p) override;
 
 private:
     using Deal = f3net::Deal;
@@ -152,6 +153,12 @@ public:
     void megatonGone() override { for (FriendItems* i : each_) i->megatonGone(); }
     void said(const f3net::SceneNews& n) override { for (FriendItems* i : each_) i->said(n); }
     void whale(const f3net::SceneNews& n) override { for (FriendItems* i : each_) i->whale(n); }
+    void party(const f3net::Party& p) override {
+        if (asking) asking->party(p);
+        else for (FriendItems* i : each_) i->party(p);
+    }
+    void partyAll(const f3net::Party& p) override { for (FriendItems* i : each_) i->party(p); }
+    void partyTo(int seat, const f3net::Party& p) override { each_[seat]->party(p); }
 
 private:
     FriendItems* each_[f3net::kGuests];

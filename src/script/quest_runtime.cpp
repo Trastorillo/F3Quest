@@ -139,6 +139,16 @@ void QuestRuntime::setStage(uint32_t quest, uint16_t stage) {
     }
 }
 
+void QuestRuntime::look(uint32_t quest, bool& running, bool& completed, int& stage, std::set<uint16_t>& done) const {
+    if (const auto it = quests_.find(quest); it != quests_.end()) running = it->second.running, completed = it->second.completed, stage = it->second.stage, done = it->second.done;
+}
+
+void QuestRuntime::mirror(uint32_t quest, bool running, bool completed, int stage, std::set<uint16_t> done) {
+    if (!frozen_ || !db_.quests.count(quest)) return;
+    QuestState& s = state(quest);
+    s.running = running, s.completed = completed, s.stage = stage, s.done = std::move(done);
+}
+
 int QuestRuntime::getStage(uint32_t quest) const {
     auto it = quests_.find(quest);
     return it == quests_.end() || it->second.stage < 0 ? 0 : it->second.stage;

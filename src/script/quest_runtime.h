@@ -57,6 +57,9 @@ public:
 
     // De visita en la partida de un amigo: ni corre ningún guion ni cambia ninguna misión, que eso es cosa de la suya
     void setFrozen(bool on) { frozen_ = on; }
+    // La campaña entre todos (world/campaign.cpp): cómo va una misión, y dejarla igual en las gafas del invitado, sin correr nada
+    void look(uint32_t quest, bool& running, bool& completed, int& stage, std::set<uint16_t>& done) const;
+    void mirror(uint32_t quest, bool running, bool completed, int stage, std::set<uint16_t> done);
 
     // Cada fotograma (o cada paso de la simulación): guiones de misión cuyo retardo se ha cumplido
     void tick(float dt);

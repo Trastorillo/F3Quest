@@ -301,6 +301,7 @@ public:
     void visitLook(bool only) override { lookOnly_ = only; }
     bool visitorArmed() const override { return frozen_ && !lookOnly_ && guests_[0].place && !fell_ && !busy_ && !guests_[0].away; }
     bool visitorFell() const override { return fell_; }
+    void visitorUp() override { fell_ = false; }
     void startCombat(uint32_t actor, uint32_t target) override;
     void stopCombat(uint32_t actor) override;
     void kill(uint32_t ref, uint32_t killer) override;

@@ -26,7 +26,8 @@
 // Las versiones de antes no notan nada: ni ven la plaza ni cambia lo que reciben.
 // La cuarta es lo mismo en /fourth: quien recibe 409 en /third la prueba. En /public/<LISTA>/4 cada línea lleva siempre nueve campos: los
 // seis de /3 (el quinto y el sexto, vacíos si no hay), cuántos jugadores hay, para cuántos es y el modo ("campaign", o vacío). Las campañas
-// (la línea "*campaign" de la ficha) no salen en las otras dos listas: las versiones de antes no saben jugarlas.
+// (la línea "*campaign" de la ficha) solo las ven los amigos guardados del que la abre, y no salen en las otras dos listas: las
+// versiones de antes no saben jugarlas. Los demás entran con el código.
 //
 // Baliza pública: el que abre envía su ficha, un mensaje binario que empieza por CARD y no se le pasa al otro. Líneas: lista
 // (huella de los datos y protocolo: solo se ven los que pueden jugar juntos), nombre, nivel, sitio, 1 si no puede entrar nadie, y
@@ -515,7 +516,7 @@ export class Board {
       if (b.contacts?.length) this.sql.exec("INSERT INTO audience VALUES (?, ?, ?)", b.code, b.owner, "|" + b.contacts.join("|") + "|");
       return new Response();
     }
-    const all = this.sql.exec("SELECT code, level, name, place, busy, taken, size, mode, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) LEFT JOIN seats USING(code) WHERE (busy = 0 OR (busy > 1 AND busy < ?)) AND (? OR COALESCE(mode, '') = '') AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", b.seats || 2, b.seats === 4 ? 1 : 0, now - FORGET, SHOWN).toArray();
+    const all = this.sql.exec("SELECT code, level, name, place, busy, taken, size, mode, CASE WHEN instr(contacts, ?) > 0 THEN owner END AS contact FROM beacons LEFT JOIN audience USING(code) LEFT JOIN seats USING(code) WHERE (busy = 0 OR (busy > 1 AND busy < ?)) AND (COALESCE(mode, '') = '' OR (? AND contact IS NOT NULL)) AND seen >= ? ORDER BY (contact IS NOT NULL) DESC, since DESC LIMIT ?", "|" + b.viewer + "|", b.seats || 2, b.seats === 4 ? 1 : 0, now - FORGET, SHOWN).toArray();
     if (b.seats === 4) return new Response(all.map((r) => [r.code, r.level, r.name, r.place, r.contact || "", r.busy > 1 ? "third" : "", r.taken || 1, r.size || 2, r.mode || ""].join("\t")).join("\n"));
     return new Response(all.map((r) => [r.code, r.level, r.name, r.place].join("\t") + (r.busy === 2 ? "\t" + (r.contact || "") + "\tthird" : r.contact ? "\t" + r.contact : "")).join("\n"));
   }

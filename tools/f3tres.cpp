@@ -1,6 +1,7 @@
 // Salas de tres (world/help_signal, con sitio para dos invitados), sin gafas y con un servidor de mentira:
 //   red tres salas <Data>           la pregunta, la lista pública hasta que se llena, verse, la voz, irse, volver y echar a uno
 //   red tres cuatro <Data>          lo mismo con cuatro, y los asientos del Vertibird
+//   red tres campana <Data>         la campaña entre todos (f3campana.h)
 //   red tres mundo <Data>           lo que hace un invitado con los objetos, los contenedores y las puertas lo ve el otro
 //   red tres pelea <Data> <celda>   los dos invitados contra los mismos enemigos
 //   red tres vertibird <Data>       Alice pilota y los otros dos van con ella
@@ -17,6 +18,7 @@
 #include "fake_nat.h"
 #include "relay_pc.h"
 #include "world/cabin_radio.h"
+#include "script/opcodes.h"
 #include "world/collision.h"
 #include "world/combat.h"
 #include "world/friend_body.h"
@@ -1052,11 +1054,15 @@ int hosting(const std::string& dir, const std::string& server, const std::string
 
 }  // namespace
 
+#include "f3campana.h"
+
 int tresCommand(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // si se cae, que se vea hasta dónde ha llegado
     const std::string mode = argc > 3 ? argv[3] : "";
     int bad = 2;
     if (mode == "salas" && argc > 4) bad = rooms(argv[4]);
     if (mode == "cuatro" && argc > 4) bad = four(argv[4]);
+    if (mode == "campana" && argc > 4) bad = campaign(argv[4]);
     if (mode == "mundo" && argc > 4) bad = world(argv[4]);
     if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
     if (mode == "vertibird" && argc > 4) bad = flight(argv[4]);

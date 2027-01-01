@@ -837,6 +837,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     for (int32_t i = 1; i < VertibirdFleet::kCount; ++i)  // los del mapa que ya no están en su sitio, uno por sección
         if (ParkedVertibird& v = vertibirds.moved[i]; v.world) add(fourcc("VBRM"), [&](SaveWriter& w) { io(w, i, v.world, v.pos[0], v.pos[1], v.pos[2], v.yaw); });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
+    if (campaign.id) secs.push_back({fourcc("CAMP"), campaignBytes()});
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
         std::string s = FaceState::get().save();
@@ -894,6 +895,16 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     // Como recién creado
     ++loads_;
     friendSilence();
+    // Jugando la campaña, quien haya entrado después de guardarse esta partida no pierde su personaje
+    const Campaign before = together && !visiting_ ? campaign : Campaign{};
+    campaign = readCampaign(bytes);
+    if (before.id && !campaign.id) campaign.id = before.id;
+    if (before.id == campaign.id)
+        for (const Campaign::Member& m : before.all)
+            if (!campaign.find(m.id)) campaign.all.push_back(m);
+    if (visiting_) together = false;
+    sharedId_ = sharedSeen_ = menuTold_ = 0, sharedOn_ = false, talkSeat_ = -1, doorAsked_ = -100;
+    questTold_.clear();
     visiting_ = false;
     making_ = -1;
     rt_.setFrozen(false);

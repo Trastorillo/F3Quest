@@ -36,7 +36,7 @@ bool GameWorld::visitTerminal(uint32_t id) {
     return s && s->enabled && s->baseType == fourcc("TERM") && !s->inaccessible && !s->parentOnly;
 }
 
-bool GameWorld::visitUsable(uint32_t id) { return visitDoor(id) || visitTerminal(id) || lendKind(id) != Lend::kNothing; }
+bool GameWorld::visitUsable(uint32_t id) { return visitDoor(id) || visitTerminal(id) || lendKind(id) != Lend::kNothing || partyUsable(id); }
 
 void GameWorld::askHost(const Use& u) {
     waits_ = {u.ref, time_};

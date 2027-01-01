@@ -26,10 +26,10 @@ struct FakeRooms {
             const bool campaign = r.host && std::count(r.host->card.begin(), r.host->card.end(), "*campaign");
             const auto room = [&](int i) { return seats > i + 1 && r.guest && r.hosts[i] && !r.guests[i]; };
             const bool third = room(1) || room(2);
-            if (campaign && seats < 4) continue;
             if (!r.host || (r.guest && !third) || r.host->card.size() < 5 || r.host->card[0] != list || r.host->card[4] != "0") continue;
-            s += (s.empty() ? "" : "\n") + code + "\t" + r.host->card[2] + "\t" + r.host->card[1] + "\t" + r.host->card[3];
             const bool knows = std::count(r.host->card.begin() + 5, r.host->card.end(), "+" + viewer) > 0;
+            if (campaign && (seats < 4 || !knows)) continue;
+            s += (s.empty() ? "" : "\n") + code + "\t" + r.host->card[2] + "\t" + r.host->card[1] + "\t" + r.host->card[3];
             if (seats == 4) {
                 int taken = 1, size = 1;
                 for (int i = 0; i < 3; ++i) taken += r.guests[i] != nullptr, size += r.hosts[i] != nullptr;

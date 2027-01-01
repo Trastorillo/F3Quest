@@ -46,6 +46,7 @@ std::vector<uint8_t> packBeacon(uint32_t from, const Beacon& b) {
     const std::string name = cleanName(b.name);
     w.u8(uint32_t(name.size()));
     for (char c : name) w.u8(uint8_t(c));
+    if (b.campaign) w.u8(1);
     return w.out;
 }
 
@@ -562,6 +563,7 @@ Packet unpack(const uint8_t* data, size_t size) {
             if (!n || n > kMaxName) return bad;
             for (uint32_t i = 0; i < n; ++i) k.beacon.name += char(r.u8());
             if (cleanName(k.beacon.name) != k.beacon.name) return bad;
+            if (r.left && !(k.beacon.campaign = r.u8() == 1)) return bad;
             break;
         }
         case uint32_t(Kind::kWant): {

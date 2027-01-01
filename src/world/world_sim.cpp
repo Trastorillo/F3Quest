@@ -990,14 +990,14 @@ void GameWorld::discoverMarkers() {
     }
 }
 
-bool GameWorld::canWait(std::string* why) {
+bool GameWorld::canWait(std::string* why, bool young) {
     auto no = [&](const char* s) {
         if (why) *why = s;
         return false;
     };
     if (visiting_) return no("You cannot do that in your friend's game");
     if ((menuOpen() && !hookMenu_) || conversation_) return no("You cannot do that right now");
-    if (inCharGen_) return no("You cannot do that yet");
+    if (inCharGen_ && !young) return no("You cannot do that yet");
     // Cerca: a 3000 unidades fuera y 2000 dentro. Sin mirar la distancia, uno que seguía buscando al jugador a más de cien metros
     // no dejaba ni esperar ni viajar
     const double near = player().world ? gameSetting("fHostileActorExteriorDistance", 3000) : gameSetting("fHostileActorInteriorDistance", 2000);
@@ -1030,8 +1030,8 @@ bool GameWorld::canFastTravel(std::string* why) {
 }
 
 // A la partida de un amigo se puede ir también desde un interior: no se anda, se cambia de partida
-bool GameWorld::canVisit(std::string* why) {
-    if (!canWait(why)) {
+bool GameWorld::canVisit(std::string* why, bool young) {
+    if (!canWait(why, young)) {
         if (why && why->find("enemies") != std::string::npos) *why = "You cannot travel to your friend when enemies are nearby.";
         return false;
     }

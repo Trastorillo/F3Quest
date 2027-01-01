@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "data/own_records.h"
+#include "net/party.h"
 #include "script/bytecode.h"
 #include "world/game_world.h"
 #include "world/esm_text.h"
@@ -35,6 +36,10 @@ void FriendItems::toast(bool drunk) {
     f3net::SceneNews n;
     n.what = f3net::SceneNews::What::kToast, n.value = drunk;
     out_.push_back(f3net::packScene(n));
+}
+
+void FriendItems::party(const f3net::Party& p) {
+    if (side_ != kNobody && !lookOnly_) out_.push_back(f3net::packParty(p));
 }
 
 void FriendItems::use(const f3net::Use& u) {
@@ -112,7 +117,7 @@ bool GameWorld::boxLocked(uint32_t id) {
 std::vector<uint32_t> GameWorld::visitUsables() {
     std::vector<uint32_t> out;
     for (uint32_t id : hereRefs_)
-        if (const RefState* s = ref(id); s && s->enabled && here(*s) && (visitTerminal(id) || lendKind(id) != Lend::kNothing)) out.push_back(id);
+        if (const RefState* s = ref(id); s && s->enabled && here(*s) && (visitTerminal(id) || lendKind(id) != Lend::kNothing || partyUsable(id))) out.push_back(id);
     return out;
 }
 
@@ -274,7 +279,7 @@ std::string GameWorld::refText(uint32_t id) {
 }
 
 bool GameWorld::visitActivate(uint32_t id) {
-    if (visitUse(id)) return true;
+    if (visitUse(id) || partyAct(id)) return true;
     const Lend k = lendKind(id);
     if (!trade || k == Lend::kNothing) return true;  // no pasa nada: el mundo es de otro
     if (k == Lend::kShop) trade->askShop(id);

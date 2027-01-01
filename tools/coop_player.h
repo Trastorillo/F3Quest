@@ -59,6 +59,7 @@ struct Player : GameView {
     uint32_t movedTo = 0;            // la última celda a la que lo ha mandado su partida
     int moves = 0, fullLoads = 0;
     int guests = 1;                  // para cuántos son sus balizas; 0: no contesta
+    bool campaign = false;           // y si son para su campaña
 
     Player(const EsmFile& e, const QuestDb& db, const std::string& who) : esm(e), name(who), cs(e) {
         std::string err;
@@ -121,6 +122,7 @@ struct Player : GameView {
             const MenuScreen s = m.screen();
             if (s.selected >= 0 && s.lines[size_t(s.selected)].text == line) {
                 m.input(MenuInput::Accept);
+                if (w->menuOpen() && w->menu().text == help_text::kMode) w->pressButton(campaign);
                 if (guests && askedHowMany()) w->pressButton(guests - 1);
                 return true;
             }

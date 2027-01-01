@@ -25,6 +25,8 @@ struct Friend : Player {
     bool traveler = false;       // con qué personaje viaja: el de su partida, o el del online
     bool picks = true;           // contesta él a la pregunta
     int asked = 0;
+    int pick = 0;                // cuál elige al entrar en una campaña
+    std::vector<std::string> heroes;  // y entre quiénes
     Friend(const EsmFile& e, const QuestDb& db, const std::string& who) : Player(e, db, who) {
         cs.saves.save = [](const std::string&) {};  // que la línea exista
         help.visit().keep = [this](const std::vector<uint8_t>& mine) {
@@ -49,7 +51,12 @@ struct Friend : Player {
         if (!on) return;
         as([&] {
             tick(dt);
-            if (picks && !askedHowMany() && w->menuOpen() && !w->hookMenuOpen() && w->menu().id == GameWorld::kAsk) ++asked, w->pressButton(traveler ? 1 : 0);
+            if (picks && !askedHowMany() && w->menuOpen() && !w->hookMenuOpen() && w->menu().id == GameWorld::kAsk) {
+                ++asked;
+                const bool hero = w->menu().text.compare(0, 24, help_text::whichHero(""), 0, 24) == 0;
+                if (hero) heroes = w->menu().buttons;
+                w->pressButton(hero ? pick : traveler ? 1 : 0);
+            }
             float at[3];
             pose = {};
             pose.place = w->playerSpace(at);

@@ -1,0 +1,206 @@
+// La campaña entre todos (world/campaign.h), con cuatro: cada uno con un personaje de la partida de Alice, que sube de nivel y se
+// guarda allí, y todos avanzan la historia. La incluye f3tres.cpp
+namespace {
+
+int campaign(const std::string& dir) {
+    Room r;
+    if (!r.open(dir, true)) return 1;
+    bool open[4] = {};
+    double due = 0;
+    size_t heard = 0;
+    for (int i = 0; i < 4; ++i) r.p(i).help.microphone = [&open, i](bool want) { return (open[i] = want) ? HelpSignal::Mic::kOn : HelpSignal::Mic::kOff; };
+    r.p(0).help.hearMic = [&due, k = 0.0](int16_t* o, size_t n, int& rate) mutable {
+        rate = 16000;
+        size_t j = 0;
+        for (; j < n && due >= 1; ++j, --due) k += 400 * 6.2831853 / 16000, o[j] = int16_t(9000 * std::sin(k) * (0.6 + 0.4 * std::sin(k / 90)));
+        return j;
+    };
+    if (!r.start()) return 1;
+    Table& t = *r.t;
+    std::vector<int16_t> pcm(800);
+    t.before = [&](double now) {
+        r.rooms.now = r.net.now = now;
+        due = std::min(due + 800, 4000.0);
+        r.p(1).help.friendVoice(0)->pull(pcm.data(), 800);
+        double sum = 0;
+        for (int16_t x : pcm) sum += double(x) * x;
+        heard += std::sqrt(sum / 800) > 300;
+    };
+    Friend &a = t.a, &b = t.b, &c = t.c, &d = *t.d;
+    const uint32_t cola = t.form("NukaCola"), shop = t.form("MegatonCratersideSupply");
+    for (int i = 0; i < 4; ++i) r.p(i).help.remember((std::filesystem::temp_directory_path() / ("f3quest_campana_" + std::to_string(i) + ".txt")).string());
+    const auto has = [&](Friend& q, uint32_t f) { return q.cs.itemCount(P, f); };
+    const auto made = [&](Friend& q) {  // los menús de hacer el personaje
+        CharacterMenus& m = q.cs.menus();
+        for (int turn = 0; turn < 400 && q.w->makingHero(); ++turn) {
+            q.w->cellReady(true);
+            t.run(0.05);
+            if (!m.open()) {
+                if (q.w->menuOpen()) q.w->pressButton(0);
+                continue;
+            }
+            m.input(MenuInput::Right), m.input(MenuInput::Accept);
+            if (m.open()) m.input(MenuInput::Down);
+        }
+        return !q.w->makingHero();
+    };
+    const auto enter = [&](Friend& q, int pick, bool list = false) {  // con el código, o desde la lista
+        q.pick = pick, q.heroes.clear();
+        if (!list) {
+            q.help.joinCode(a.help.relay().code());
+            const bool in = t.until(40, [&] { return q.help.visit().away() || (q.asked && !q.heroes.empty() && !q.help.visit().busy()); }) && q.help.visit().away();
+            q.w->cellReady(true);
+            return in;
+        }
+        q.pause(help_text::kPublicList);
+        t.until(8, [&] { return q.help.publicList().state() != f3net::PublicList::State::kLooking; });
+        CharacterMenus& m = q.cs.menus();
+        for (int i = 0; i < 40; ++i) {
+            const MenuScreen s = m.screen();
+            if (s.selected >= 0 && s.lines[size_t(s.selected)].text == "Alice") {
+                m.input(MenuInput::Accept);
+                const bool in = t.until(25, [&] { return q.help.visit().away(); });
+                q.w->cellReady(true);
+                return in;
+            }
+            m.input(MenuInput::Down);
+        }
+        return q.cs.closeMenu(), false;
+    };
+    const auto names = [](const Friend& q) { std::string s; for (const std::string& h : q.heroes) s += (s.empty() ? "" : " / ") + h; return s; };
+    const auto member = [&](const std::string& who) -> const Campaign::Member* {
+        for (const Campaign::Member& m : a.w->campaign.all) if (m.name == who) return &m;
+        return nullptr;
+    };
+    const auto level = [&](const std::string& who) { const auto* m = member(who); return m ? m->level : 0; };
+
+    for (int i = 0; i < 4; ++i) r.p(i).go(i ? t.form("Vault101a") : shop);
+    t.run(0.5);
+
+    std::puts("Entrar");
+    a.campaign = true;
+    CHECK(r.raise(3) && a.help.campaign() && a.w->together && a.w->campaign.id, "Alice abre su campaña para cuatro: " + a.last());
+    CHECK(!a.help.relay().code().empty() && value(a, help_text::kRemove) == a.help.relay().code() && r.listed(b).empty(), "va con código, " + value(a, help_text::kRemove) + ", y no sale en la lista pública");
+    b.name = "Butch", c.name = "Amata", d.name = "Dogmeat";
+    CHECK(enter(b, 0) && names(b) == "New character / Cancel", "Bob entra, y aún no hay personajes: " + names(b));
+    CHECK(t.until(4, [&] { return b.w->makingHero() && open[0] && open[1]; }) && a.said(help_text::kVoiceParty) && b.said(help_text::kVoiceParty), "el chat de voz se enciende solo, y lo dice");
+    heard = 0, t.run(1);
+    CHECK(b.w->makingHero() && heard > 10, "y Bob oye a Alice mientras hace su ficha: " + std::to_string(heard));
+    CHECK(b.w->makingHero() && a.w->campaign.all.empty() && made(b), "se hace uno");
+    CHECK(t.until(8, [&] { return level("Butch") == 1; }), "Butch ya está en la partida de Alice");
+    CHECK(enter(c, 0) && names(c) == "New character / Cancel" && made(c), "Carol no puede coger el de Bob, que está puesto: " + names(c));
+    CHECK(t.until(8, [&] { return level("Amata") == 1; }), "y se hace el suyo");
+
+    std::puts("Subir de nivel allí");
+    b.cs.rewardXP(1500), b.cs.addItem(P, cola, 7, true);
+    const int up = b.cs.level(P);
+    CHECK(up > 2 && t.until(6, [&] { return level("Butch") == up; }), "Butch sube al " + std::to_string(up) + ", y queda guardado: " + std::to_string(level("Butch")));
+    a.cs.saves.toggleFriend(0), a.told.push_back("");
+    b.cs.addItem(P, cola, 2, true);
+    b.pause(help_text::kBack);
+    CHECK(t.until(8, [&] { return !b.help.visit().away(); }) && body(b.save()) == body(b.home), "Bob vuelve, y su partida está como la dejó");
+    CHECK(a.help.net().raised() && a.w->together && c.help.visit().away(), "la campaña sigue abierta, con Carol dentro");
+    t.run(3);
+    CHECK(r.listed(d).empty() && !r.listed(b).empty() && b.help.publicList().all()[0].campaign, "Bob es amigo de Alice, y la ve en su lista; Dave, no");
+    CHECK(!enter(d, 2) && names(d) == help_text::own("Butch", up) + " / New character / Cancel" && !d.help.visit().busy(), "Dave entra con el código, y ve el que está libre; si no elige, no va: " + names(d));
+    t.run(3);
+    CHECK(enter(b, 0, true) && names(b) == help_text::own("Butch", up) + " / New character / Cancel", "Bob vuelve, y ve el suyo: " + names(b));
+    CHECK(!b.w->makingHero() && b.w->playerName() == "Butch" && b.cs.level(P) == up && has(b, cola) >= 9, "con su nivel y sus cosas, también lo de última hora: " + std::to_string(has(b, cola)));
+
+    std::puts("Un corte");
+    c.cs.rewardXP(600);
+    const int hers = c.cs.level(P);
+    t.run(4);
+    a.w->autosaveSoon();
+    c.on = false;
+    CHECK(t.until(16, [&] { return a.said(help_text::dropped("Amata")); }) && level("Amata") == hers, "a Carol se le corta: Alice conserva su personaje, de nivel " + std::to_string(hers));
+    c.on = true;
+    CHECK(t.until(16, [&] { return !c.help.visit().away(); }), "Carol vuelve a su partida: " + c.last());
+    t.run(4);
+    CHECK(enter(c, 0) && c.w->playerName() == "Amata" && c.cs.level(P) == hers, "y al volver sigue donde estaba: " + names(c) + ". " + c.last() + " / " + a.last());
+    CHECK(enter(d, 0) && made(d) && t.until(8, [&] { return a.w->campaign.all.size() == 3; }), "entra también Dave");
+    t.run(2);
+    r.shift(b, 100, 0), r.shift(c, 0, 100), r.shift(d, -100, 0), t.run(1.5);
+    const auto all = [&](const std::function<bool(Friend&)>& f) { for (Friend* q : t.all()) if (!f(*q)) return false; return true; };
+    const auto guests = [&](const std::function<bool(Friend&)>& f) { return f(b) && f(c) && f(d); };
+
+    std::puts("La historia, entre todos");
+    for (Friend* q : t.all()) q->picks = false;
+    uint32_t moira = 0;
+    for (uint32_t id : a.w->actorsInPlayerCell()) if (a.w->refName(id).find("Moira") != std::string::npos) moira = id;
+    CHECK(moira && b.w->visitUsable(moira) && b.w->useText(moira).compare(0, 7, "Talk to") == 0, "Bob puede hablar con Moira: " + b.w->useText(moira));
+    b.w->activate(moira);
+    CHECK(t.until(60, [&] { return all([](Friend& q) { return q.w->menuOpen(); }); }), "le habla, y lo que se le puede contestar les sale a los cuatro: " + std::to_string(a.w->menu().buttons.size()) + " respuestas");
+    CHECK(guests([&](Friend& q) { return q.w->menu().buttons == a.w->menu().buttons && q.w->menu().title == a.w->menu().title; }), "lo mismo: " + a.w->menu().title);
+    const std::vector<std::string> first = a.w->menu().buttons;
+    c.w->pressButton(0);
+    CHECK(t.until(3, [&] { return !a.w->menuOpen() && !b.w->menuOpen() && !d.w->menuOpen(); }), "contesta Carol, y a los demás se les quita: " + first[0]);
+    CHECK(t.until(60, [&] { return all([](Friend& q) { return q.w->menuOpen(); }); }), "Moira sigue, y vuelven a poder contestar");
+    std::string bye;
+    for (int i = 0; i < 12 && a.w->conversationWith(); ++i) {  // la última respuesta, hasta que se acabe
+        if (a.w->menuOpen()) bye = a.w->menu().buttons.back(), (i & 1 ? a : d).w->pressButton(int(a.w->menu().buttons.size()) - 1);
+        t.run(1), t.until(25, [&] { return !a.w->conversationWith() || all([](Friend& q) { return q.w->menuOpen(); }); });
+    }
+    CHECK(t.until(30, [&] { return all([](Friend& q) { return !q.w->menuOpen(); }) && !a.w->conversationWith(); }), "se despiden, y se acaba para todos: " + bye);
+    if (const Quest* q = a.w->quests().db().questByEdid("MS03")) {
+        const uint32_t id = q->formId;
+        const uint16_t stage = q->stages.empty() ? uint16_t(0) : uint16_t(q->stages.front().index);
+        t.run(1);
+        a.as([&] { a.w->quests().setStage(id, stage); });
+        CHECK(t.until(2, [&] { return guests([&](Friend& g) { return g.w->quests().running(id) && g.w->quests().getStage(id) == a.w->quests().getStage(id); }); }), "una misión que avanza, avanza para todos: " + q->edid + " " + std::to_string(stage));
+        CHECK(t.until(2, [&] { return guests([&](Friend& g) { return g.w->objectivesShown() == a.w->objectivesShown() && g.w->objectivesDone() == a.w->objectivesDone(); }); }), "con sus objetivos");
+    }
+    {
+        const double b0 = Table::xp(b), d0 = Table::xp(d);
+        for (const auto& [op, n] : {std::pair<const char*, double>{"RewardXP", 40}}) {
+            ScriptCall k;
+            k.op = opcodeByName(op), k.target = P, k.explicitTarget = true;
+            ScriptArg x;
+            x.kind = ScriptArg::kNumber, x.num = n, k.args.push_back(x);
+            a.w->call(k);
+        }
+        CHECK(t.until(2, [&] { return Table::xp(b) >= b0 + 40 && Table::xp(d) >= d0 + 40; }), "la experiencia de una misión, también");
+    }
+
+    std::puts("Una puerta a otro sitio");
+    uint32_t door = 0;
+    for (const Record* x : t.esm.cellChildren(*t.esm.byFormId(shop)))
+        if (x->type == fourcc("REFR") && a.w->isPassage(x->formId)) door = x->formId;
+    CHECK(door && d.w->partyDoor(door) && t.until(3, [&] { return a.w->menuOpen(); }), "Dave quiere salir, y se le pregunta a Alice: " + a.w->menu().text);
+    a.w->pressButton(1);
+    CHECK(t.until(3, [&] { return d.w && d.shownText == help_text::kDoorNo; }) && a.space() == shop, "dice que no");
+    t.run(4);
+    d.w->partyDoor(door), t.until(3, [&] { return a.w->menuOpen(); });
+    a.w->pressButton(0), a.w->cellReady(true), t.run(0.5);
+    const uint32_t out = a.space();
+    for (int i = 0; i < 40 && !all([&](Friend& q) { return q.space() == out; }); ++i) t.run(0.25), b.w->cellReady(true), c.w->cellReady(true), d.w->cellReady(true);
+    CHECK(out && out != shop && all([&](Friend& q) { return q.space() == out; }), "dice que sí, y cruzan los cuatro");
+
+    std::puts("Alice carga otra partida");
+    t.run(4);
+    const std::vector<uint8_t> save = a.save();
+    b.cs.rewardXP(4000);
+    CHECK(t.until(6, [&] { return level("Butch") > up; }), "después de guardar, Butch sube al " + std::to_string(level("Butch")));
+    std::string err;
+    for (Friend* q : t.all()) q->told.clear();
+    a.as([&] { a.w->loadGame(save, &err); }), a.w->cellReady(true);
+    CHECK(level("Butch") == up && a.w->campaign.all.size() == 3, "en esa partida es del " + std::to_string(level("Butch")) + " " + err);
+    CHECK(t.until(15, [&] { b.w->cellReady(true), c.w->cellReady(true), d.w->cellReady(true); return guests([](Friend& q) { return q.said(help_text::kAgain) && q.help.visit().away() && q.w->together; }); }), "nadie se queda fuera: " + b.last());
+    t.run(2);
+    CHECK(b.w->playerName() == "Butch" && b.cs.level(P) == up && c.w->playerName() == "Amata" && d.w->playerName() == "Dogmeat", "y cada uno, como estaba en ella");
+
+    std::puts("Acabar y otro día");
+    a.pause(help_text::kBack);
+    CHECK(t.until(10, [&] { return guests([](Friend& q) { return !q.help.visit().away(); }); }) && !a.help.campaign() && !a.w->together, "Alice la cierra: todos a casa");
+    CHECK(body(b.save()) == body(b.home) && b.w->playerName() == "Bob", "la partida de Bob, intacta");
+    const Campaign kept = readCampaign(a.save());
+    CHECK(kept.all.size() == 3 && kept.id == a.w->campaign.id, "los tres personajes van con la partida de Alice");
+    for (Friend* q : t.all()) q->picks = true;
+    t.run(12), a.campaign = false;
+    a.go(shop), b.traveler = false;
+    CHECK(r.raise(1) && enter(b, 0, true) && b.heroes.empty() && b.w->playerName() == "Bob" && !b.w->together && b.w->campaign.all.empty(), "y una visita normal sigue siendo como siempre, con el suyo");
+    for (int i = 0; i < 4; ++i) r.p(i).help.close(), std::filesystem::remove(std::filesystem::temp_directory_path() / ("f3quest_campana_" + std::to_string(i) + ".txt"));
+    return 0;
+}
+
+}  // namespace

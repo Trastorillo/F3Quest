@@ -15,11 +15,13 @@
 #include <vector>
 
 #include "data/esm.h"
+#include "net/party.h"
 #include "net/protocol.h"
 #include "net/scene.h"
 #include "net/use.h"
 #include "script/quest_runtime.h"
 #include "world/whale.h"
+#include "world/campaign.h"
 #include "world/character_crime.h"
 #include "world/destruction.h"
 #include "world/hooks.h"
@@ -218,7 +220,8 @@ public:
     const WhaleSecret& whaleSecret() const { return whaleSecret_; }
     size_t origamiFound() const { return origamiFound_.size(); }
     int kitsOwed() const;  // los que tiene Trastorillo para el jugador (world/wanderer.h)
-    bool canVisit(std::string* why = nullptr) override;       // buen momento para irse
+    bool canVisit(std::string* why = nullptr) override { return canVisit(why, false); }  // buen momento para irse
+    bool canVisit(std::string* why, bool young);      // young: también antes de salir del Refugio
     // Los objetos de la visita (friend_items.cpp). trade: quien lleva el trato con el otro
     VisitTrade* trade = nullptr;
     enum class Lend { kNothing, kLoose, kBox, kShop };
@@ -234,6 +237,16 @@ public:
     void hostAnswers(const f3net::Use& u);            // el invitado: lo que contesta el anfitrión
     void guestUses(const f3net::Use& u);              // el anfitrión: lo que pide el invitado
     std::vector<uint32_t> visitUsables();             // usables(), de visita
+    // La campaña entre todos (campaign.cpp)
+    Campaign campaign;                                // la de esta partida, con sus personajes: se guarda con ella
+    bool together = false;                            // se está jugando ahora
+    std::vector<uint8_t> campaignBytes();
+    std::vector<uint8_t> worldFor(const std::function<bool(const Campaign::Member&)>& may, const std::string& owner = "");  // la partida para un invitado, solo con los que puede elegir. nullptr: sin campaña
+    bool keepMember(uint32_t id, const std::string& owner, const std::vector<uint8_t>& hero);  // cómo está ese personaje ahora
+    void autosaveSoon() { autosavePending_ = true; }
+    bool partyDoor(uint32_t id);                      // el invitado quiere cruzarla: se le pregunta al anfitrión
+    void partyNews(const f3net::Party& p);            // el invitado: lo que pasa en la campaña
+    void partyAsks(int seat, const std::string& who, const f3net::Party& p);  // el anfitrión: lo que hace uno
     bool lying(uint32_t id, uint32_t& form, int& count, float& condition);  // qué hay ahí en el suelo
     void liftUp(uint32_t id);
     void putBack(uint32_t id, int count, float condition);
@@ -453,7 +466,8 @@ public:
     bool canFastTravel(std::string* why = nullptr) override;
     bool fastTravel(uint32_t marker) override;       // pasa el tiempo del viaje y aparece allí
     void passTime(double hours, bool sleeping = false);  // esperar o dormir
-    bool canWait(std::string* why = nullptr) override;
+    bool canWait(std::string* why = nullptr) override { return canWait(why, false); }
+    bool canWait(std::string* why, bool young);
     bool powerArmorTrained() const override { return x_.powerArmor; }
     void itemEvent(uint32_t owner, uint32_t item, ItemEvent what) override;
     void notePlayed(uint32_t note) override;
@@ -1095,6 +1109,26 @@ private:
     uint32_t zoneOf(const RefState& s);
     bool take(uint32_t id);
     bool visitActivate(uint32_t id);
+    // campaign.cpp. El invitado:
+    bool partyUsable(uint32_t id);
+    bool partyAct(uint32_t id);
+    void closeShared();
+    void tickShared();
+    bool pressShared(int index);
+    f3net::Pieces menuIn_;
+    MessageBox shared_;                                 // lo que pregunta la partida del anfitrión
+    uint32_t sharedId_ = 0, sharedSeen_ = 0;
+    bool sharedOn_ = false;                             // se tiene delante
+    double doorAsked_ = -100;
+    // El anfitrión:
+    bool sharing() const;                               // el menú abierto es de todos
+    bool shopForGuest(uint32_t merchant);
+    void tellParty(float dt);
+    f3net::PartyQuest questNow(uint32_t quest) const;
+    std::map<uint32_t, std::vector<uint8_t>> questTold_;
+    uint32_t menuId_ = 0, menuTold_ = 0;
+    float questLeft_ = 0;
+    int talkSeat_ = -1;                                 // quién ha empezado la conversación (-1: el anfitrión)
     // friend_use.cpp. El invitado:
     struct Asked { uint32_t ref = 0; double at = 0; } waits_;  // la puerta o el ordenador del que espera respuesta
     bool termDeeper_ = false;                           // su pantalla tiene «Back»: el camino lo lleva el anfitrión

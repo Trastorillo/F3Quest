@@ -94,6 +94,7 @@ struct Beacon {
     float pos[3] = {0, 0, 0};
     uint16_t door = 0;                 // puerto por el que se entra en su partida (0: ahora no se puede)
     std::string name;                  // del jugador, UTF-8 (cleanName)
+    bool campaign = false;             // es una campaña entre todos (world/campaign.h). Las versiones de antes de la 4.0 no ven estas balizas
 };
 constexpr size_t kMaxName = 40;        // bytes
 // Un nombre que se puede enseñar: sin controles, marcas de los textos del juego ni letras cortadas, y sin pasarse de largo

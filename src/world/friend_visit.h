@@ -9,6 +9,7 @@
 
 #include "net/follow.h"
 #include "net/link.h"
+#include "world/campaign.h"
 #include "world/friend_items.h"
 
 namespace f3 {
@@ -21,6 +22,8 @@ public:
     static constexpr double kNoAnswer = 6;  // s llamando sin que conteste nadie
     static constexpr double kPatience = 60; // s esperando a que el otro pueda dejar entrar, o a que cargue un sitio
     static constexpr double kFallen = 1.5;  // s desde que cae hasta que se vuelve
+    static constexpr double kDown = 5;      // s en el suelo, en una campaña, hasta que lo levantan
+    static constexpr double kChoosing = 300;  // s para elegir personaje
     static constexpr float kLeash = 8000;   // unidades (unos 115 m): más lejos no se va del anfitrión
 
     ~FriendVisit() { close(); }
@@ -37,7 +40,14 @@ public:
 
     // Invitado: door, la dirección del amigo con su puerta
     // own: con el personaje de su partida, que vuelve a ella con lo que gane y gaste. Si no, con el del online (hero)
-    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own = true, bool look = false);
+    void travel(const std::string& friendName, const f3net::Address& door, const std::string& myName, bool own = true, bool look = false, bool party = false);
+    // La campaña entre todos (world/campaign.h). El anfitrión, antes de que llegue nadie: la abre para ella. El invitado (party): con un
+    // personaje de los de esa partida, que elige al entrar; lo que le pase se guarda allí, y el suyo se queda en casa como estaba
+    void forParty(bool on) { party_ = on; }
+    bool party() const { return party_ && together(); }
+    uint32_t member() const { return member_; }  // cuál lleva
+    std::function<bool(const Campaign::Member&)> mayPick;      // el anfitrión: si este invitado puede llevar ese
+    std::function<std::string()> owner;                        // y de qué gafas es
     // look: Port Dev acude a un Live Report. Solo mira (FriendItems, CombatHooks), y su personaje vuelve como se fue. El anfitrión, antes de que llegue
     void lookOnly(bool on) { look_ = on; }
     bool looking() const { return look_; }
@@ -93,6 +103,7 @@ public:
         kBadMoment,                         // why dice por qué
         kArrived, kBack, kEnded, kLostHost, // invitado: ha llegado, ha vuelto, el otro ha terminado, o se ha perdido
         kFell,                              // invitado: lo han tumbado, y ha vuelto
+        kNobody, kTaken, kDowned, kAgain,   // en una campaña: no ha elegido a nadie, ese ya lo lleva otro, lo han tumbado, y el anfitrión ha cargado
         kGuestHere, kGuestLeft, kGuestLost, kGuestFell
     };
     std::function<void(News, const std::string& why)> tell;
@@ -129,6 +140,16 @@ private:
     bool own_ = true, look_ = false, dev_ = false;
     std::vector<uint8_t> keptHero_;         // lo último que se ha guardado
     bool making_ = false;                   // aún lo está haciendo
+    // La campaña
+    bool party_ = false, again_ = false;    // again_: el anfitrión ha cargado otra partida, y se vuelve a entrar
+    uint32_t member_ = 0, picked_ = 0;      // el elegido, y el que falta que confirme
+    bool asked_ = false;
+    double pickedAt_ = 0;
+    Campaign campaign_;
+    f3net::Pieces heroIn_;
+    std::vector<f3net::Party> news_;        // lo que ha pasado allí mientras se entra
+    bool choose(double now, GameWorld& w);  // true: ya se sabe con quién
+    void mail(double now, GameWorld* w);
     std::string alias_;                     // cómo se llama el personaje del otro: callFriend
     bool guestFell_ = false;
     std::vector<uint8_t> home_, world_;     // la partida propia, y la del amigo recién llegada
