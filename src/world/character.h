@@ -111,6 +111,9 @@ public:
     void importPc(const FosPlayer& me, int level, const std::vector<uint32_t>& stats, const std::set<uint32_t>& read) override;
     void playerBody(bool female, bool toddler, bool young) override { female_ = female, toddler_ = toddler, young_ = young; }
     float pcCondition(uint32_t form, float health) override;
+    void exportPc(PcPlayer& out) override;  // src/world/export_pc.cpp
+    bool exportItems(uint32_t ref, PcItems& out) override;
+    void exportItemRefs(std::set<uint32_t>& out) override;
 
     // ---- MenuHooks: kSpecialBook (arg: puntos en total; 0 = los de SetSPECIALPoints o 40; negativo: esos de más), kTagSkills (arg:
     // cuántas; 0 = las de SetTagSkills o 3; negativo: esas de más), kPipboy. kName: false (sigue el cartel del mundo).

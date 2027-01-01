@@ -92,6 +92,7 @@ bool FosFile::open(const std::vector<uint8_t>& bytes, std::string* error) {
     }
     if (!good) return fail("la cabecera de la partida no se entiende");
     if (first + head >= end && first + head < bytes.size() && head < 0x10000) end = first + head;
+    head_ = end;
     r.seek(end);
     const size_t px = size_t(shotW) * size_t(shotH) * 3;
     shot = bytes.data() + end;
@@ -174,6 +175,7 @@ bool FosFile::read(const EsmFile& esm, std::string* error) {
     forms.reserve(std::min<uint32_t>(count, 200000));
     for (uint32_t i = 0; i < count; ++i) {
         FosForm f;
+        f.at = t.at();
         f.id = t.rawRef();
         f.flags = t.raw<uint32_t>();
         const uint8_t kind = t.raw<uint8_t>();
@@ -195,10 +197,12 @@ bool FosFile::read(const EsmFile& esm, std::string* error) {
 void readFosVars(FosReader& r, int version, FosVars& out) {
     const uint32_t n = r.count();
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
+        out.starts.push_back(r.at());
         const uint32_t id = r.get<uint32_t>();
         const double v = id >> 31 ? double(r.ref()) : r.get<double>();
         if (r.ok() && std::isfinite(v)) out.values.push_back({id & 0x7FFFFFFF, v});
     }
+    out.tail = r.at();
     if (r.get<uint8_t>()) r.skip(8), r.bar();
     if (version >= 0x15) r.get<uint8_t>();
 }
@@ -207,7 +211,10 @@ void readFosExtras(FosReader& r, int version, FosExtras& out) {
     const uint32_t n = r.count();
     auto refs = [&] { for (uint32_t k = r.count(); k && r.ok(); --k) r.ref(); };
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
-        switch (out.last = r.get<uint8_t>()) {
+        const size_t from = r.at();
+        out.last = r.get<uint8_t>();
+        out.parts.push_back({uint8_t(out.last), from});
+        switch (out.last) {
             case 0x0D: out.vars.script = r.ref(); readFosVars(r, version, out.vars); out.hasVars = r.ok(); break;
             case 0x16: case 0x17: out.worn = true; break;
             case 0x1F: case 0x3E: break;  // sin datos
@@ -220,7 +227,7 @@ void readFosExtras(FosReader& r, int version, FosExtras& out) {
             case 0x1A: case 0x1C: case 0x22: case 0x39: case 0x3C: case 0x3F: case 0x46: case 0x49: case 0x55: case 0x6C: case 0x74: case 0x89: r.ref(); break;
             case 0x23: r.get<int32_t>(); break;
             case 0x24: out.count = r.get<int16_t>(); break;
-            case 0x25: out.health = r.get<float>(); break;
+            case 0x25: out.healthAt = r.at(); out.health = r.get<float>(); break;
             case 0x26: case 0x4A: case 0x4E: case 0x8D: r.get<uint8_t>(); break;
             case 0x27: case 0x28: case 0x30: case 0x5C: case 0x5D: r.get<float>(); break;
             case 0x2A:
@@ -274,13 +281,16 @@ bool readFosItems(FosReader& r, int version, std::vector<FosItem>& out) {
     const uint32_t n = r.count();
     for (uint32_t i = 0; i < n && r.ok(); ++i) {
         FosItem it;
+        it.from = r.at();
         it.form = r.ref();
         it.delta = r.get<int32_t>();
         for (uint32_t k = r.count(); k && r.ok(); --k) {
             FosExtras e;
+            const size_t from = r.at();
             readFosExtras(r, version, e);
-            it.stacks.push_back({e.count > 0 ? e.count : 1, e.health, e.worn});
+            it.stacks.push_back({e.count > 0 ? e.count : 1, e.health, e.worn, from, r.at(), e.healthAt});
         }
+        it.to = r.at();
         if (r.ok()) out.push_back(std::move(it));
     }
     return r.ok();
@@ -289,8 +299,6 @@ bool readFosItems(FosReader& r, int version, std::vector<FosItem>& out) {
 // ------------------------------------------------------------------ referencias
 
 namespace {
-
-constexpr uint32_t kObjectExtras = 0xA4021C40, kActorExtras = 0xA4061840;
 
 void readPlace(FosReader& r, const FosForm& x, FosRef& out) {
     auto where = [&] {
@@ -324,10 +332,16 @@ void readPlace(FosReader& r, const FosForm& x, FosRef& out) {
 
 void readBody(FosReader& r, const FosForm& x, FosRef& out) {
     const bool actor = x.type != FosForm::kRefr;
+    out.at.flags = r.at();
     if (x.has(0)) out.flags = r.get<uint32_t>(), out.hasFlags = r.ok();
+    out.at.scale = r.at();
     if (x.has(4)) out.scale = r.get<float>(), out.hasScale = r.ok();
-    if (x.flags & (actor ? kActorExtras : kObjectExtras)) readFosExtras(r, x.version, out.extra);
+    out.at.extras = r.at();
+    if (x.flags & (actor ? kFosActorExtras : kFosObjectExtras)) readFosExtras(r, x.version, out.extra);
+    out.at.items = r.at();
     if (x.has(5) || x.has(27)) out.hasInventory = readFosItems(r, x.version, out.items);
+    out.at.tail = r.at();
+    out.at.whole = r.ok();
 }
 
 // Lo que cambia de un personaje va detrás de sus datos de IA, que son larguísimos y no hacen falta. Se busca por su forma: 49
@@ -343,6 +357,7 @@ void readLife(const FosFile& f, const FosForm& x, uint32_t base, size_t from, Fo
         if (const uint32_t raw = uint32_t(d[p]) << 16 | uint32_t(d[p + 1]) << 8 | d[p + 2]; raw && base && f.form(raw) != base) continue;
         FosReader r(f, x);
         r.seek(p + 8);
+        const size_t lifeAt = r.at();
         const int life = x.has(10) ? r.get<uint8_t>() : -1;
         if (life > 6) continue;
         for (const auto& [bit, size] : {std::pair<int, size_t>{19, 9}, {23, 7}, {22, 7}})
@@ -351,6 +366,7 @@ void readLife(const FosFile& f, const FosForm& x, uint32_t base, size_t from, Fo
         if (!r.ok()) continue;
         out.life = life;
         out.teammate = d[p - 49];
+        out.lifeAt = lifeAt, out.mateAt = p - 49;
         return;
     }
 }
@@ -364,6 +380,7 @@ FosRef readFosRef(const FosFile& f, const FosForm& x, uint32_t base) {
     const bool actor = x.type != FosForm::kRefr;
     size_t body = 0;
     if (r.ok()) {
+        out.at.process = r.at();
         if (actor) r.get<int8_t>();
         body = r.at();
         readBody(r, x, out);
@@ -379,9 +396,11 @@ FosRef readFosRef(const FosFile& f, const FosForm& x, uint32_t base) {
 bool readFosQuest(const FosFile& f, const FosForm& x, FosQuest& out) {
     FosReader r(f, x);
     if (x.has(0)) r.get<uint32_t>();
+    out.flagsAt = r.at();
     if (x.has(1)) out.flags = r.get<uint8_t>();
     if (x.has(2)) out.delay = r.get<float>();
     // En este orden: las etapas, las variables y los objetivos (al revés que los números de sus marcas)
+    out.stagesAt = r.at();
     if (x.has(31)) {
         for (uint32_t k = r.count(); k && r.ok(); --k) {
             const uint8_t stage = r.get<uint8_t>(), done = r.get<uint8_t>();
@@ -393,12 +412,15 @@ bool readFosQuest(const FosFile& f, const FosForm& x, FosQuest& out) {
         }
         out.hasStages = r.ok();
     }
+    out.varsAt = r.at();
     if (x.has(30)) readFosVars(r, x.version, out.vars), out.hasVars = r.ok();
+    out.goalsAt = r.at();
     if (x.has(29))
         for (uint32_t k = r.count(); k && r.ok(); --k) {
             const uint32_t id = r.get<uint32_t>(), v = r.get<uint32_t>();
             if (r.ok()) out.objectives.push_back({id, v});
         }
+    out.end = r.at();
     return r.ok();
 }
 
@@ -475,10 +497,12 @@ bool isItem(uint32_t t) {
 // pone entre las ventajas y el diario, cartas y demás, es de New Vegas: aquí no está)
 int readLists(FosReader& r, int version, const FosTypeOf& type, FosPlayer& out) {
     int total = typedList(r, type, fourcc("DIAL"), [](uint32_t) {});
+    out.notesAt = r.at();
     total += typedList(r, type, fourcc("NOTE"), [&](uint32_t id) { if (id) out.notes.push_back(id); });
     std::vector<FosItem> other;
     if (r.ok()) readFosItems(r, version, other);
     typedList(r, type, 0, [&](uint32_t) { r.get<uint8_t>(), r.get<uint8_t>(); });
+    out.perksAt = r.at();
     total += typedList(r, type, fourcc("PERK"), [&](uint32_t id) {
         const int rank = r.get<uint8_t>();
         if (r.ok() && id) out.perks.push_back({id, std::max(rank, 1)});
@@ -486,8 +510,11 @@ int readLists(FosReader& r, int version, const FosTypeOf& type, FosPlayer& out) 
     if (!r.ok()) return 0;
     const int upToPerks = total;
     for (uint32_t k = r.count(); k && r.ok(); --k) r.get<uint32_t>(), r.get<float>(), r.ref();
+    out.logAt = r.at();
     total += typedList(r, type, fourcc("QUST"), [&](uint32_t) { r.get<uint8_t>(), r.get<uint8_t>(); });
+    out.goalsAt = r.at();
     total += typedList(r, type, fourcc("QUST"), [&](uint32_t) { r.get<uint32_t>(); });
+    out.hasLog = r.ok();
     return r.ok() ? total : upToPerks;  // lo de detrás solo confirma que es aquí
 }
 
@@ -495,6 +522,7 @@ void readActor(const FosFile& f, const FosForm& x, const FosTypeOf& type, FosPla
     FosReader r(f, x);
     FosRef ref;
     readPlace(r, x, ref);
+    out.valuesAt = r.at();
     for (auto* list : {out.temp, out.perm, out.damage})
         for (int i = 0; i < FosPlayer::kValues; ++i) {
             list[i] = r.get<float>();
@@ -506,9 +534,10 @@ void readActor(const FosFile& f, const FosForm& x, const FosTypeOf& type, FosPla
     if (!out.hasValues) r.seek(0);
     size_t from = r.at();
     if (out.hasValues) {
+        ref.at.process = r.at();
         r.get<int8_t>();
         readBody(r, x, ref);
-        out.extra = ref.extra;
+        out.extra = ref.extra, out.at = ref.at;
         if (ref.hasScale) out.scale = ref.scale;
         if (ref.hasInventory) out.items = std::move(ref.items), out.hasItems = true, from = r.at();
     }
@@ -533,6 +562,7 @@ void readActor(const FosFile& f, const FosForm& x, const FosTypeOf& type, FosPla
         if (n <= best) continue;
         best = n;
         out.notes = std::move(now.notes), out.perks = std::move(now.perks), out.hasLists = true;
+        out.notesAt = now.notesAt, out.perksAt = now.perksAt, out.logAt = now.logAt, out.goalsAt = now.goalsAt, out.hasLog = now.hasLog;
     }
 }
 

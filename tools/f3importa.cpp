@@ -12,7 +12,8 @@
 #include "coop_player.h"
 
 #include "data/dds.h"
-#include "data/fos.h"
+#include "data/fos_write.h"
+#include "world/export_pc.h"
 #include "world/facegen.h"
 #include "world/import_pc.h"
 #include "world/script_edits.h"
@@ -142,8 +143,11 @@ void play(Player& p, float secs) {
 
 }  // namespace
 
+int exportChecks(const EsmFile& esm, const QuestDb& db, const Bytes& fos, int broken, const std::string& out, bool easy);  // tools/f3exporta.cpp
+
 int importaCommand(int argc, char** argv) {
     if (argc < 3) return 2;
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string dir = argv[2], extra = argc > 3 ? argv[3] : "";
     const bool real = extra.size() > 4 && extra.substr(extra.size() - 4) == ".fos", log = real || extra == "log";
     EsmFile esm;
@@ -294,15 +298,18 @@ int importaCommand(int argc, char** argv) {
         for (int v : {41, 36, 40, 43}) o.put(int32_t(v));
         pc.add(0x57E6A, FosForm::kClas, 2, o.b);
     }
-    for (int odd = 0; odd < 1; ++odd) {
+    size_t oddFrom = 0, oddTo = 0;
+    Bytes plain;  // el mismo jugador sin lo que no se sabe leer, para poder devolverlo
+    for (const bool odd : {true, false}) {
         Out o(pc.ids);
-        o.rawRef(G(F("MegatonPlayerHouse"))).where(1, 2, 3, 0).rawRef(shop).raw(int16_t(0)).put(int16_t(0));
+        o.rawRef(shop).where(spot[0], spot[1], spot[2], 0).rawRef(G(F("MegatonPlayerHouse"))).raw(int16_t(0)).put(int16_t(0));
         for (int l = 0; l < 3; ++l)
             for (int a = 0; a < 73; ++a) o.f(l == 1 && a == av::XP ? 6400.f : l == 1 && a == av::RadiationRads ? 120.f : l == 1 && a == av::Strength ? 1.f : l == 2 && a == av::LeftAttackCondition ? -40.f : l == 0 && a == av::DamageResist ? 12.f : 0.f);
         o.f(-55);
         o.put(int8_t(0));
         o.f(1.0f);
-        o.count(2).u8(0x70).junk(3);  // un paquete: no se sabe leer
+        if (odd) o.count(2).u8(0x70).junk(3);  // un paquete: no se sabe leer
+        else o.count(0);
         items(o, {{stim, 7, -1, false, 7}, {caps, 1234, -1, false, 0}, {rifle, 1, 100, true, 0}, {suit, 1, 50, true, 0}, {G(dlcItem), 1, 0, false, 0}, {0x02001234, 3, -1, false, 0}, {0xFF000999, 1, -1, false, 0}, {pip, 0, -1, true, 0}});
         o.junk(400);
         o.ref(0).ref(0);
@@ -315,7 +322,10 @@ int importaCommand(int argc, char** argv) {
         o.count(2).ref(atom).u8(int(stage)).u8(0).ref(follow).u8(1).u8(0);
         o.count(1).ref(atom).u32(10);
         o.junk(6);
+        const size_t from = pc.changed.size();
         pc.add(P, FosForm::kAchr, 1u << 3 | 1u << 4 | 1u << 5 | 1u << 11, o.b);
+        if (odd) oddFrom = from, oddTo = pc.changed.size();
+        else plain.assign(pc.changed.begin() + long(from), pc.changed.end()), pc.changed.resize(from), --pc.forms;
     }
     // ---- misiones, listas, lo dicho, notas leídas y globales
     auto quest = [&](uint32_t id, int flags, std::vector<int> stages, int objective, int state, double value) {
@@ -368,6 +378,10 @@ int importaCommand(int argc, char** argv) {
     const Bytes fos = pc.file("Mar\xED" "a", 9, "Craterside Supply", stats.b, where.b, globals.b, false);
     const Bytes fos2 = pc.file("Mar\xED" "a", 9, "Craterside Supply", stats.b, where.b, globals.b, true);
 
+    Pc clear = pc;
+    clear.changed.erase(clear.changed.begin() + long(oddFrom), clear.changed.begin() + long(oddTo));
+    clear.changed.insert(clear.changed.begin() + long(oddFrom), plain.begin(), plain.end());
+    const Bytes fos3 = clear.file("Mar\xED" "a", 9, "Craterside Supply", stats.b, where.b, globals.b, true);
     std::puts("== el fichero");
     const Bytes save = packPcSave(esm, fos, &err);
     if (!check(!save.empty(), "se entiende " + err)) return 1;
@@ -388,7 +402,7 @@ int importaCommand(int argc, char** argv) {
         namespace fs = std::filesystem;
         const fs::path root = fs::temp_directory_path() / ("f3importa_" + std::to_string(uint64_t(seconds() * 1e6))), in = root / "importar";
         fs::create_directories(in);
-        for (const auto& [name, bytes] : {std::pair<std::string, Bytes>{"000.fos", fos}, {"001.fos", Bytes(5000, 'x')}, {"002.fos", fos2}})
+        for (const auto& [name, bytes] : {std::pair<std::string, Bytes>{"000.fos", fos}, {"001.fos", Bytes(5000, 'x')}, {"002.fos", fos3}})
             std::ofstream(in / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
         SaveStore store((root / "partidas").string());
         const bool before = pcSavesWaiting(in.string());
@@ -404,6 +418,23 @@ int importaCommand(int argc, char** argv) {
         const std::string next = store.newName();
         const PcImport again = importPcSaves(esm, in.string(), store);
         check(again.done == 1 && again.failed == 0 && store.read(next, back) && back == mine && store.list().size() == 3, "una de las gafas vuelve idéntica, sin pisar ninguna");
+        // La primera, jugada aquí y devuelta con Export; la otra, sin jugar, no hace falta
+        {
+            Player g(esm, db, "Alice");
+            Bytes first;
+            store.read(list[0].name, first);
+            g.start();
+            check(g.w->loadGame(first, &err), "se juega una de las traídas " + err);
+            g.w->cellReady(true), play(g, 2), g.cs.addItem(P, stim, 3, true);
+            store.write(store.newName(), g.w->saveGame());
+            const std::string before = FaceState::get().save();
+            const PcExports x = exportPcSaves(esm, store), y = exportPcSaves(esm, store);
+            int fosses = 0;
+            std::error_code none;
+            for (const auto& f : fs::directory_iterator(root / "partidas" / "pc" / "salida", none)) fosses += f.path().extension() == ".fos" && packPcSave(esm, slurp(f.path().u8string())).size() > 100;
+            check(x.done == 1 && !x.failed && !x.noBase && y.done == 1 && y.log.empty() && fosses == 1, "de las cuatro, la que se ha jugado sale en .fos (" + x.log + ")");
+            check(FaceState::get().save() == before, "sin tocar la partida en marcha");
+        }
         fs::remove_all(root);
     }
     std::mt19937 dice(7);
@@ -481,6 +512,31 @@ int importaCommand(int argc, char** argv) {
     Player q(esm, db, "Alice");
     q.start();
     if (check(q.w->loadGame(again, &err), "y se vuelve a cargar " + err)) looks(q, "guardada aquí y vuelta a cargar");
+    std::puts("== y devolverla al PC");
+    const int others = failures;
+    const int bad = exportChecks(esm, db, fos3, 2, "", false);
+    failures = others + bad;
+    {
+        // Una partida de PC en la que la ficha del jugador sigue siendo la del juego
+        FosFile f;
+        f.open(fos3), f.read(esm);
+        FosPatch bare(f, esm);
+        for (const FosForm& x : f.forms)
+            if (x.type == FosForm::kNpc && x.id == 7) bare.set(x, x.flags & ~2u, Bytes(x.data + 25, x.data + x.size));
+        const Bytes early = bare.build();
+        Player g(esm, db, "Alice");
+        g.start();
+        if (check(g.w->loadGame(packPcSave(esm, early, &err), &err), "una partida de PC muy temprana " + err)) {
+            g.cs.player().setLevel(11);
+            const PcExport e = exportPcSave(esm, db, early, g.w->saveGame());
+            FosFile h;
+            FosPlayer me;
+            check(h.open(e.fos) && h.read(esm) && readFosPlayer(h, [&](uint32_t id) { const Record* r = esm.byFormId(id); return r ? r->type : 0u; }, me) && me.level == 11 && h.level == 11 && me.hasBase && me.name == "Mar\xC3\xAD" "a",
+                  "el nivel llega aunque no trajera la ficha " + e.error);
+        }
+    }
+    const PcExport no = exportPcSave(esm, db, fos, again);
+    check(no.fos.empty() && !no.error.empty(), "con un jugador que no se entiende entero no se toca: " + no.error);
     std::puts("== una partida larga");
     {
         // Miles de referencias de todo el Yermo, movidas y con cosas dentro: lo que tarda en convertirse

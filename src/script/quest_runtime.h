@@ -13,6 +13,7 @@
 #include "data/esm.h"
 #include "script/script_data.h"
 #include "script/vm.h"
+#include "world/export_pc.h"
 #include "world/quest.h"
 
 namespace f3 {
@@ -102,6 +103,12 @@ public:
     // De una partida de PC (src/world/import_pc.cpp)
     void importQuest(uint32_t quest, const FosQuest& q);
     void importVars(uint32_t ref, const FosVars& vars);
+    // Y para devolverla (src/world/export_pc.cpp)
+    std::map<uint32_t, PcQuest> exportQuests() const;
+    std::map<uint32_t, double> exportGlobals() const { return {globals_.begin(), globals_.end()}; }
+    std::map<uint32_t, double> exportVars(uint32_t ref) const;
+    void exportVarRefs(std::set<uint32_t>& out) const;
+    std::set<uint32_t> refVars(uint32_t script);  // cuáles de sus variables guardan una referencia
 
     uint32_t actionRef() const { return actionRef_; }
     const QuestDb& db() const { return db_; }

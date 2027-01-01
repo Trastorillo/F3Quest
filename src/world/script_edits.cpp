@@ -5,56 +5,75 @@
 
 namespace f3 {
 namespace {
-std::mutex mutex_;
-ScriptEdits edits_;
+struct State {
+    std::mutex mutex;
+    ScriptEdits edits;
+};
+State shared_;
+thread_local State* apart_ = nullptr;
+State& state() { return apart_ ? *apart_ : shared_; }
 }  // namespace
 
+std::shared_ptr<void> scriptEditsApart() {
+    State* prev = apart_;
+    apart_ = new State;
+    return std::shared_ptr<void>(apart_, [prev](void* p) { apart_ = prev, delete static_cast<State*>(p); });
+}
+
 ScriptEdits scriptEdits() {
-    std::lock_guard<std::mutex> lk(mutex_);
-    return edits_;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    return st.edits;
 }
 
 void setScriptEdits(const ScriptEdits& e) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    edits_ = e;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    st.edits = e;
 }
 
 void addToFormList(uint32_t list, uint32_t form) {
     if (!list || !form) return;
-    std::lock_guard<std::mutex> lk(mutex_);
-    auto& v = edits_.forms[list];
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    auto& v = st.edits.forms[list];
     if (std::find(v.begin(), v.end(), form) == v.end()) v.push_back(form);
 }
 
 void addToLeveledList(uint32_t list, uint32_t item, int level, int count) {
     if (!list || !item || count <= 0) return;
-    std::lock_guard<std::mutex> lk(mutex_);
-    edits_.items[list].push_back({level, item, count});
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    st.edits.items[list].push_back({level, item, count});
 }
 
 void remapWater(uint32_t from, uint32_t to) {
     if (!from || !to) return;
-    std::lock_guard<std::mutex> lk(mutex_);
-    if (from == to) edits_.water.erase(from);
-    else edits_.water[from] = to;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    if (from == to) st.edits.water.erase(from);
+    else st.edits.water[from] = to;
 }
 
 std::vector<uint32_t> addedForms(uint32_t list) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    auto it = edits_.forms.find(list);
-    return it == edits_.forms.end() ? std::vector<uint32_t>{} : it->second;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    auto it = st.edits.forms.find(list);
+    return it == st.edits.forms.end() ? std::vector<uint32_t>{} : it->second;
 }
 
 std::vector<AddedItem> addedItems(uint32_t list) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    auto it = edits_.items.find(list);
-    return it == edits_.items.end() ? std::vector<AddedItem>{} : it->second;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    auto it = st.edits.items.find(list);
+    return it == st.edits.items.end() ? std::vector<AddedItem>{} : it->second;
 }
 
 uint32_t waterNow(uint32_t watr) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    auto it = edits_.water.find(watr);
-    return it == edits_.water.end() ? watr : it->second;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    auto it = st.edits.water.find(watr);
+    return it == st.edits.water.end() ? watr : it->second;
 }
 
 }  // namespace f3

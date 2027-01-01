@@ -271,6 +271,11 @@ lo que añadan mods que no estén en las gafas.
 `Export`, en el mismo menú, deja una copia de todas las partidas de las gafas (`.f3q`) en `Download/F3Quest`, para guardarlas en el
 PC o llevarlas a otras gafas; `Import` las trae de vuelta. El Fallout 3 de PC no abre los `.f3q`.
 
+Las que vinieron de un PC salen además en `.fos`, para seguirlas allí (**en pruebas**: conserva la partida original). Se parte
+del `.fos` importado y se cambia en él solo lo que ha cambiado aquí (`src/world/export_pc.cpp`, `src/data/fos_write.cpp`), así que
+hace falta haberlo importado con esta versión o una posterior; una partida empezada en las gafas no tiene de dónde partir.
+`f3info exporta <Data> <partida.fos>` comprueba la ida y la vuelta.
+
 Cada sesión deja su registro técnico en `Android/data/io.f3quest/files/registro_*.txt` (las 5 últimas, 2 MB como mucho cada
 una): versión, celdas, fases de misión, partidas, errores, fotogramas por segundo y tiempos. De los diálogos
 apunta quién habla y el número de la frase, no el texto. El registro no contiene el nombre del personaje. Si aceptas una visita de Live Report, el autor recibe el tramo final.

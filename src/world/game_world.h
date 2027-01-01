@@ -177,6 +177,12 @@ public:
     // En vez de newGame, o en marcha: sustituye toda la partida y pide a la vista que monte la celda (loadCell)
     bool loadGame(const std::vector<uint8_t>& bytes, std::string* error = nullptr);
     bool importPc(const std::vector<uint8_t>& fos, std::string* error);  // lo de un .fos, sobre una partida vacía (import_pc.cpp)
+    // Para devolverla al PC (export_pc.cpp): las referencias que no están como en los datos, y cómo está una
+    void exportRefs(std::set<uint32_t>& out);
+    bool exportRef(uint32_t id, PcRef& out);
+    void exportPlace(uint32_t& world, uint32_t& cell, float pos[3], float rot[3]);
+    const std::set<uint32_t>& exportSaid() const { return said_; }
+    uint64_t pcBase = 0;  // de qué .fos salió (pcHash); se guarda con la partida. 0: empezó aquí
     // De visita en la partida de un amigo (friend_visit.h): el mundo pasa a ser el de theirs, su partida, con el personaje de
     // mine, la propia (saveGame). Se queda como estaba al llegar: ni guiones, ni peleas, ni horarios, ni guardar. Se vuelve
     // cargando mine. false: no se ha podido, y todo sigue como en mine

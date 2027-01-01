@@ -6,6 +6,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <vector>
 
 namespace f3 {
@@ -33,5 +34,7 @@ void remapWater(uint32_t from, uint32_t to);
 std::vector<uint32_t> addedForms(uint32_t list);
 std::vector<AddedItem> addedItems(uint32_t list);
 uint32_t waterNow(uint32_t watr);  // el tipo que es ahora
+
+std::shared_ptr<void> scriptEditsApart();  // mientras viva, este hilo tiene los suyos (como FaceState::apart)
 
 }  // namespace f3

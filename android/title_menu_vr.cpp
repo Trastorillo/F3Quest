@@ -442,7 +442,7 @@ void TitleMenuVr::redraw() {
     else if (page_ == Page::kCredits)
         s.items = credits_;
     else if (page_ == Page::kNews)
-        s.picture = news_, s.greet = f3::newsGreets(std::time(nullptr));
+        s.picture = news_, s.greet = options_ && options_->newsSeen < f3::kNewsGreeted && f3::newsGreets(std::time(nullptr));
     else if (page_ == Page::kConfirm && deleting_) {
         const auto& d = details_[size_t(mainSel_)];
         s.warning = d.place + ", " + d.when;
