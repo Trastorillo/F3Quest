@@ -1,4 +1,5 @@
-// Partidas del Fallout 3 de PC (.fos): lo que hace falta para seguirlas aquí. Solo se leen; no se escriben.
+// Partidas del Fallout 3 de PC (.fos): lo que hace falta para seguirlas aquí. Para devolverlas al PC, fos_write.h cambia
+// trozos de una que ya había: por eso lo leído dice también dónde estaba (los ...At, desde el principio de los datos de su forma).
 //
 // El fichero es: "FO3SAVEGAME", una cabecera con lo que enseña la lista (nombre, nivel, foto), los plugins con los que se
 // guardó, una tabla con dónde está cada parte, datos globales (dónde está el jugador, las globales, las estadísticas),
@@ -28,6 +29,7 @@ struct FosForm {
     uint32_t id = 0;     // en el orden de carga de aquí; 0: de un plugin que no está
     uint32_t flags = 0;  // qué ha cambiado
     uint8_t type = 0, version = 0;
+    size_t at = 0;       // dónde empieza su cabecera en el fichero
     const uint8_t* data = nullptr;
     size_t size = 0;
     bool created() const { return (id >> 24) == 0xFF; }
@@ -59,8 +61,9 @@ public:
     uint32_t form(uint32_t ref) const;  // de la referencia de 3 bytes al formID
 
 private:
+    friend class FosPatch;
     const std::vector<uint8_t>* bytes_ = nullptr;
-    size_t table_ = 0;
+    size_t table_ = 0, head_ = 0;  // la tabla de dónde está cada parte; la cabecera, sin la foto
     std::vector<uint32_t> ids_;
 };
 
@@ -100,6 +103,8 @@ private:
 struct FosVars {              // variables de un guion
     uint32_t script = 0;
     std::vector<std::pair<uint32_t, double>> values;  // las que son referencias, con su formID
+    std::vector<size_t> starts;  // dónde empieza cada una
+    size_t tail = 0;             // y lo que va detrás de la lista
 };
 void readFosVars(FosReader& r, int version, FosVars& out);
 
@@ -107,11 +112,13 @@ struct FosStack {             // unos cuantos iguales de un objeto
     int count = 1;
     float health = -1;        // < 0: como nuevo
     bool worn = false;
+    size_t from = 0, to = 0, healthAt = 0;  // healthAt 0: no lo dice
 };
 struct FosItem {
     uint32_t form = 0;
     int delta = 0;            // sobre lo que trae el que lo lleva en los datos
     std::vector<FosStack> stacks;
+    size_t from = 0, to = 0;
 };
 bool readFosItems(FosReader& r, int version, std::vector<FosItem>& out);
 
@@ -124,12 +131,23 @@ struct FosExtras {
     float health = -1, objectHealth = -1;
     std::vector<std::pair<uint32_t, int>> factions;
     int last = -1;            // el último dato que se empezó a leer
+    std::vector<std::pair<uint8_t, size_t>> parts;  // cada dato y dónde empieza
+    size_t healthAt = 0;
     bool whole = true;        // false: hay algo que no se sabe leer, y lo de detrás se ha perdido
 };
 void readFosExtras(FosReader& r, int version, FosExtras& out);
 
+// Dónde empieza cada trozo de una referencia, esté o no: sitio, marcas, tamaño, datos, objetos y lo de detrás
+struct FosBody {
+    size_t process = 0, flags = 0, scale = 0, extras = 0, items = 0, tail = 0;
+    bool whole = false;  // false: no se ha podido seguir hasta el final
+};
+
 // Lo que ha cambiado de una referencia (o de un personaje: actor, y su base para encontrar si está muerto)
+constexpr uint32_t kFosObjectExtras = 0xA4021C40, kFosActorExtras = 0xA4061840;  // marcas con las que hay lista de datos
 struct FosRef {
+    FosBody at;
+    size_t lifeAt = 0, mateAt = 0;  // 0: no se han encontrado. lifeAt: donde va el estado, lo diga o no
     bool moved = false, hasFlags = false, hasInventory = false, hasScale = false;
     uint32_t place[2] = {0, 0};  // CELL o WRLD: donde estaba y donde está (0: no lo dice)
     uint32_t base = 0;           // solo en las creadas en la partida
@@ -149,6 +167,7 @@ struct FosQuest {
     std::vector<std::pair<uint32_t, uint32_t>> objectives;  // número, 1 a la vista | 2 hecho
     std::vector<uint16_t> stages;  // hechas
     FosVars vars;
+    size_t flagsAt = 0, stagesAt = 0, varsAt = 0, goalsAt = 0, end = 0;
 };
 bool readFosQuest(const FosFile& f, const FosForm& x, FosQuest& out);
 
@@ -171,6 +190,9 @@ struct FosPlayer {
     std::vector<uint32_t> notes;
     std::vector<int> tags;
     FosExtras extra;
+    FosBody at;
+    size_t valuesAt = 0, notesAt = 0, perksAt = 0, logAt = 0, goalsAt = 0;  // las listas de su cola
+    bool hasLog = false;
 };
 using FosTypeOf = std::function<uint32_t(uint32_t form)>;  // tipo de registro de un formID (0: no existe)
 bool readFosPlayer(const FosFile& f, const FosTypeOf& type, FosPlayer& out);
