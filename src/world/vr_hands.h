@@ -33,6 +33,8 @@ struct VrHandsInput {
     float fore[3] = {0, 0, 0}, gap = 1e9f;
     float closer = 1;             // cuánto de lo normal hay que acercarse para agarrarla (sin mandos, menos aire)
     bool draw = false, stow = false;  // el gesto de sacar o guardar el arma, sin ir a la funda
+    // El agarre derecho lejos del cuerpo y sin nada que coger: la que lleva, al inventario sin ocupar un sitio; sin arma, la última
+    bool toggle = false;
     bool holsters = true, chest = true, twoHands = true;  // las opciones
     // De quién lleva qué
     std::function<bool(uint32_t weapon)> has;     // la sigue llevando encima

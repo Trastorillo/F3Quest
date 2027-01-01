@@ -188,6 +188,21 @@ void holsters() {
         check(!f.in.weapon && !f.h.slot(VrHands::kRightHip), "con la mano vacía, sin soltar, el sitio se vacía");
         fill(), f.in.weapon = kKnife, f.step();
         check(f.h.slot(VrHands::kRightHip) == kPistol && f.h.slot(VrHands::kLeftHip) == kGrenade, "elegir otra en el Pip-Boy no quita ninguna de las que lleva");
+        // El agarre lejos del cuerpo: al inventario y de vuelta, sin tocar las fundas
+        const auto toggle = [&] { f.in.toggle = true; const VrHandsOutput did = f.step(); f.in.toggle = false; f.step(); return did; };
+        const auto same = [&] {
+            return f.h.slot(VrHands::kRightHip) == kPistol && f.h.slot(VrHands::kLeftHip) == kGrenade && f.h.slot(VrHands::kRightShoulder) == kRifle &&
+                   f.h.slot(VrHands::kLeftShoulder) == kShotgun;
+        };
+        fill();
+        o = toggle();
+        check(o.change && !o.equip && !f.in.weapon && same(), "sitios llenos: el agarre en cualquier parte la guarda en el inventario");
+        check(toggle().equip == kNew && f.in.weapon == kNew && same(), "y otro la devuelve a la mano");
+        f.h.setSlot(VrHands::kRightHip, 0), toggle();
+        check(!f.in.weapon && !f.h.slot(VrHands::kRightHip), "con un sitio libre, tampoco lo ocupa");
+        toggle(), f.in.locked = true;
+        check(!toggle().change && f.in.weapon == kNew, "la que no se puede quitar, tampoco así");
+        f.in.locked = false;
     }
     // Vibra al llegar y no a cada paso
     Sim b;

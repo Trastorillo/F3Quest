@@ -130,21 +130,21 @@ void VrHands::sync(const VrHandsInput& in) {
 // Sacar la última que tuvo en la mano (o la primera que lleve en el cuerpo), o guardar la que tiene
 bool VrHands::quick(const VrHandsInput& in, VrHandsOutput& out) {
     uint32_t next = 0;
-    if (in.draw && !in.weapon && !in.hand[1].busy) {
+    if ((in.draw || in.toggle) && !in.weapon && !in.hand[1].busy) {
         if (last_ && in.has && in.has(last_)) next = last_;
         for (int s = 0; s < kSlots && !next; ++s) next = slots_[s];
         if (!next) say("manos: gesto de sacar el arma, y no lleva ninguna");
         if (!next) return false;
         for (uint32_t& s : slots_)
             if (s == next) s = 0;
-    } else if (in.stow && in.weapon && !in.locked) {
-        stow(in.weapon, in);
+    } else if ((in.stow || in.toggle) && in.weapon && !in.locked) {
+        if (in.stow) stow(in.weapon, in);
     } else {
         return false;
     }
     out.change = true, out.equip = next, out.buzz[1] = 0.5f;
     seen_ = next, swapAt_ = -1, taken_[1] = gripWas_[1];
-    say(next ? "manos: saca el arma con el gesto" : "manos: guarda el arma con el gesto");
+    say(next ? "manos: saca el arma sin ir a la funda" : "manos: guarda el arma sin ir a la funda");
     return true;
 }
 

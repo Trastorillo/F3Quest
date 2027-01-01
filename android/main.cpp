@@ -26,6 +26,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "log.h"
@@ -687,6 +688,7 @@ struct App {
     f3::LooseObjects loose;
     uint32_t aimedGrab = 0;
     bool gripWas = false;
+    bool gripToggle = false;  // el agarre no ha cogido nada: guarda o saca el arma en el fotograma siguiente
     // Gestos con las manos (world/vr_hands): armas en el cuerpo, estimulante en el pecho y arma a dos manos
     f3::VrHands hands;
     uint32_t handsLoads = 0;          // GameWorld::loads() de la partida de la que son las armas guardadas
@@ -5235,6 +5237,7 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
         std::memcpy(o.wrist, app.wristAt[h], sizeof(o.wrist));
     }
     in.draw = HandInput::get().on() && HandInput::get().out().draw, in.stow = HandInput::get().on() && HandInput::get().out().stow;
+    in.toggle = std::exchange(app.gripToggle, false);
     in.weapon = c.playerWeapon();
     in.locked = in.weapon && c.playerLocked(in.weapon);
     const auto isLong = [&c](uint32_t id) {
@@ -5287,7 +5290,7 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
     if (!app.options.holsterTold && in.holsters) {
         const bool ready = in.weapon && app.weaponShown && !in.locked && !HandInput::get().on() && !menuInFront(app);
         app.holsterWait = ready ? app.holsterWait + in.dt : 0;
-        if (app.holsterWait > 8) app.game.notify("Move your right hand to your hip or over your shoulder and squeeze the grip to holster or draw your weapon");
+        if (app.holsterWait > 8) app.game.notify("Squeeze the right grip to put your weapon away or draw it again. At your hip or over your shoulder, it goes in that holster");
         if (out.change || app.holsterWait > 8) {
             app.options.holsterTold = true;
             if (!app.options.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
@@ -5454,7 +5457,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     ci.stageYaw = yawOf(head.orientation), ci.headYaw = app.playerYaw + ci.stageYaw;
     // Grip derecho sin panel de por medio: coge lo que toca la mano; si no, agarra a un muerto y lo arrastra; y si
     // tampoco, coge lo que se mira de cerca (los juguetes de CG01)
-    bool gripDown = false, gripEdge = false;
+    bool gripDown = false, gripEdge = false, gripFree = false;
     f3::LooseObjects::Hand hand, left;
     f3::GameWorld* gw = app.game.world();
     {
@@ -5465,6 +5468,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         const bool grip = g.isActive && g.currentState;
         gripDown = grip && !menus && !app.pip.grabbing;
         gripEdge = gripDown && !app.gripWas && gw && app.combat.combat()->vatsMode() == 0 && gw->activationEnabled() && !app.game.movementLocked() && !app.video.active();
+        const bool pressed = gripDown && !app.gripWas;
         app.gripWas = grip;
         hand.valid = app.rightHandValid;
         std::memcpy(hand.pos, app.rightHandPos, sizeof(hand.pos));
@@ -5483,6 +5487,8 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         // Antes que nada, lo que lleva en el cuerpo
         const f3::VrHandsOutput did = updateHands(app, dt, grip, leftGrip, !menus && !app.pip.open && !app.pip.grabbing && !app.loading.active() && free && (gw->activationEnabled() || gw->visiting()));
         if (did.taken[1]) gripDown = gripEdge = false;
+        // Sin mandos no: el puño cerrado es para andar. Y con las dos manos en el arma se aprieta para sujetarla
+        gripFree = pressed && !did.taken[1] && free && !app.pip.open && !app.loading.active() && !HandInput::get().on() && !app.hands.twoHanded();
         if (!HandInput::get().out().palm) app.grabNear = false, app.grabNearWait = 0;
         else if ((app.grabNearWait -= dt) <= 0) app.grabNearWait = 0.1f, app.grabNear = free && gw->activationEnabled() && app.loose.nearest(gw->grabCandidates(), hand) != 0;
         if (did.taken[0]) leftDown = leftEdge = false;
@@ -5523,6 +5529,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
         haptic(app, 0.4f, 50);
+    app.gripToggle = gripFree && !app.loose.held() && !app.combat.combat()->grabbingBody();
     if (gw && !menus) app.loose.update(dt, hand, app.player[2], &left);
     showWorn(app);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);

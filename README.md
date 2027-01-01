@@ -234,6 +234,9 @@ delante en vez de seguir a la cabeza, y `Menu Size` y `Menu Distance` cambian su
 derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño); si se suelta lejos de la muñeca, vuelve a su sitio. En el lanzador, **Posture > Seated**
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
+El grip derecho, si la mano no tiene nada que coger, guarda el arma en el inventario, y otro toque la saca. En la cadera o sobre el hombro,
+la deja en esa funda.
+
 ### Sin mandos
 
 La misma lista, en el juego: `Settings > Hands`.
