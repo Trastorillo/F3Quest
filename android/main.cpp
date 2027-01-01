@@ -6421,7 +6421,8 @@ void renderFrame(App& app) {
                      app.farTest.samples(f3::FarTest::kBoth), app.farTest.samples(f3::FarTest::kFlat), app.farTest.samples(f3::FarTest::kLeft), 100 * double(app.renderScale.value()));
         }
         app.exterior.holdStill(app.farTest.on());
-        stereo.distant(app.farTest.look() == f3::FarTest::kFlat, app.farTest.look() == f3::FarTest::kLeft);
+        const f3::FarTest::Look look = warp.on() ? app.farTest.look() : f3::FarTest::kBoth;  // con un menú delante, como siempre
+        stereo.distant(look == f3::FarTest::kFlat, look == f3::FarTest::kLeft);
         stereo.frame(p, v, eyes);
         const bool both = stereo.on();  // el mundo se pinta una vez, con las matrices del ojo izquierdo
 
