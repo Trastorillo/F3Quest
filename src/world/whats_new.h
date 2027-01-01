@@ -4,13 +4,13 @@
 #include <ctime>
 
 namespace f3 {
-constexpr int kNews = 380;
+constexpr int kNews = 381;
 constexpr const char* kNewsTitle = "What's new in F3Quest 3.8";
 struct NewsItem { const char *what, *more; };
 constexpr NewsItem kNewsItems[] = {
     {"Shadows in the distance", "Buildings now cast shadows from far away, not just up close."},
-    {"A smoother flight", "What is ahead of your Vertibird loads first and fades in."},
-    {"Gentler weather", "Light and fog change slowly when you fly from one region to another."},
+    {"A smoother flight", "What is ahead loads first, and the weather changes little by little."},
+    {"Roofs on empty buildings", "The hollow ones no longer show the ground inside when you fly over."},
     {"A cooler headset", "Resolution drops a step if it gets too warm, until it cools."},
 };
 constexpr const char* kNewsHow = "Where to find a Vertibird";

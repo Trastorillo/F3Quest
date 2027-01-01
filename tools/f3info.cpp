@@ -1746,6 +1746,9 @@ int main(int argc, char** argv) {
     int cruzarCommand(int argc, char** argv);  // f3cruzar.cpp
     if (cmd == "cruzar") return cruzarCommand(argc, argv);
 
+    int techosCommand(int argc, char** argv);  // f3techos.cpp
+    if (cmd == "techos") return techosCommand(argc, argv);
+
     int nadanCommand(int argc, char** argv);  // nadan <Data> <x,y> ... (f3nadan.cpp)
     int caidaCommand(int argc, char** argv);  // caida <Data> --esqueletos | <celda> ... (f3caida.cpp)
 int correrCommand(int argc, char** argv);  // tools/f3correr.cpp

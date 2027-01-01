@@ -15,6 +15,7 @@
 
 #include "data/bsa.h"
 #include "world/halo.h"
+#include "world/roofs.h"
 #include "world/settle.h"
 #include "world/spot.h"
 
@@ -545,6 +546,7 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
         if (!e.empty()) sc.cellEditorId += " (" + e + ")";
     }
     addReferences(esm, data, ci->refs, sc);
+    paintWallsInside(sc, ws.editorId());
     settleLitter(esm, data, ws, tex, out);
     exteriorDaylight(sc);
     sc.spawn[0] = float(x) * kExteriorCellSize + kExteriorCellSize / 2;
@@ -580,6 +582,7 @@ bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspac
         out.terrainPlacement = int(sc.placements.size());
         sc.placements.push_back(p);
     }
+    addRoofs(sc, ws.editorId(), x, y);
     buildWater(esm, out);
     buildTops(out);
     return true;
@@ -1009,6 +1012,7 @@ bool buildLodBlock(const GameData& data, const std::string& world, const LodBloc
         sc.modelRig.push_back(-1);
         sc.placements.push_back(p);
     }
+    if (id.kind == ExteriorKind::LodObjects) addRoofs(sc, world, id.x, id.y, id.level);
     if (id.kind == ExteriorKind::LodObjects) addLodTrees(lodIndex(data, w), id.x, id.y, id.level, sc);
     if (sc.models.empty()) {
         if (error && error->empty()) *error = "bloque de LOD vacío: " + paths[0];
@@ -1037,7 +1041,7 @@ bool showsFar(const EsmFile& esm, const Placement& p) {
 void markFar(const EsmFile& esm, ExteriorCell& c) {
     c.alsoFar.assign(c.scene.placements.size(), 0);
     for (size_t i = 0; i < c.alsoFar.size(); ++i)
-        c.alsoFar[i] = showsFar(esm, c.scene.placements[i]);
+        c.alsoFar[i] = showsFar(esm, c.scene.placements[i]) || (c.scene.placements[i].model >= 0 && c.scene.modelKeys[size_t(c.scene.placements[i].model)].rfind("techos ", 0) == 0);
 }
 
 FlightView::Want FlightView::want(int x, int y, int cx, int cy) const {

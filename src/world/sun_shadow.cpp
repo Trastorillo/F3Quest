@@ -49,6 +49,7 @@ bool SunShadow::takes(const Placement& p) const {
 
 bool SunShadow::casts(const std::string& key) {
     if (key.rfind("terreno ", 0) == 0) return false;  // las cuestas ya se oscurecen solas según miran al sol
+    if (key.rfind("techos ", 0) == 0) return false;
     for (const char* no : {"effects\\", "grass", "marker", "\\sky", "water", "decal", "shadow", "fxlight", "fxglow"})
         if (key.find(no) != std::string::npos) return false;
     return true;
