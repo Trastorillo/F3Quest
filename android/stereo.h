@@ -39,6 +39,8 @@ public:
     bool on() const { return on_; }
     int passes() const { return on_ ? 1 : 2; }  // cuántas veces se pinta el mundo por fotograma
     int maxSamples() const { return maxSamples_; }
+    // Lo que pasa por FAR_EYE (prueba de PORT DEV, far_test.h): flat, sin diferencia entre ojos; oneEye, solo en el izquierdo
+    void distant(bool flat, bool oneEye) { flat_ = flat, oneEye_ = oneEye; }
 
 
     // Cada fotograma, antes de pintar. Matrices en columnas; at: los ojos en el mundo del juego
@@ -47,7 +49,7 @@ public:
     void right(const float left[16], float out[16]) const;
     EyesFrustum frustum(const float left[16]) const;
 
-    // Programa de vértices para pintar en los ojos: añade TO_EYE, EYE_OF y FOV_OF
+    // Programa de vértices para pintar en los ojos: añade TO_EYE, EYE_OF, FOV_OF y, para lo lejano y el cielo, FAR_EYE y SKY_EYE
     std::string vs(const std::string& src) const;
 
     // Donde se pinta. eye: solo cuenta sin la extensión. samples: 0 o 1, sin suavizado
@@ -65,7 +67,7 @@ private:
     GLuint mvFbo_ = 0;
     EyeResolve resolve_;
     bool resolveFailed_ = false, resolving_ = false;
-    bool on_ = false;
+    bool on_ = false, flat_ = false, oneEye_ = false;
     int maxSamples_ = 1, bad_ = 0;
     GLuint fbo_ = 0, depth_ = 0, ubo_ = 0;
     double fix_[2][16];

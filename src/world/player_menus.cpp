@@ -746,6 +746,10 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             if (!cs_.saves.dev.count()) sel_ = 0;
             break;
         case kRowHours: cs_.saves.dev.skipHours(); break;
+        case kRowFar:
+            cs_.closeMenu();
+            cs_.saves.dev.startFarTest();
+            break;
         case kRowJetpack:
             cs_.closeMenu();
             cs_.saves.dev.toggleJetpack();
@@ -1083,6 +1087,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
         ADD_ROW((MenuLine{"LASER", dev.laser() ? "ON" : "OFF"}), (Row{kRowLaser, 0, 0}));
         ADD_ROW((MenuLine{"BUG TYPE", dev.kind()}), (Row{kRowKind, 0, 0}));
         if (dev.outside()) ADD_ROW((MenuLine{"SKY TIME", "+" + std::to_string(dev.skipped ? dev.skipped() : 0) + " HR"}), (Row{kRowHours, 0, 0}));
+        if (dev.farTest && dev.outside()) ADD_ROW((MenuLine{"FAR VIEW TEST", dev.farTest()}), (Row{kRowFar, 0, 0}));
         s.lines.push_back({"MARKS", pad(dev.count()), false});
         if (dev.count()) {
             ADD_ROW((MenuLine{"DELETE LAST MARK", ""}), (Row{kRowUndo, 0, 0}));

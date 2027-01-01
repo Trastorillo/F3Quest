@@ -100,7 +100,7 @@ void main() {
     vW0 = aW0;
     vW1 = aW1;
     vDist = length(aPos - EYE_OF(uEye));
-    gl_Position = TO_EYE(uVp * vec4(aPos, 1.0));
+    gl_Position = //EYE(uVp * vec4(aPos, 1.0));
 })";
 
 const char* kTerrainFs = R"(#version 300 es
@@ -234,7 +234,7 @@ void main() {
     vCol = aCol;
     vFall = fxFall(mat3(uModel) * nrm, EYE_OF(uEye) - w.xyz);
     vDist = length(w.xyz - EYE_OF(uEye));
-    gl_Position = TO_EYE(uVp * w);
+    gl_Position = //EYE(uVp * w);
 })";
 
 const char* kObjectFs = R"(#version 300 es
@@ -486,7 +486,7 @@ uniform vec3 uEye;
 out vec3 vDir;
 void main() {
     vDir = aPos;
-    gl_Position = TO_EYE(uVp * vec4(EYE_OF(uEye) + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
+    gl_Position = SKY_EYE(uVp * vec4(EYE_OF(uEye) + aPos * 1000.0, 1.0)).xyww;  // al fondo del todo: se pinta donde no hay nada
 })";
 
 const char* kSkyFs = R"(#version 300 es
@@ -1052,7 +1052,7 @@ void ExteriorView::update(const float player[3]) {
             const float k = float(1 - std::exp(-dt / 1.5));
             for (int i : {0, 1}) speed_[i] = jump ? 0 : speed_[i] + k * (float((player[i] - was_[i]) / dt) - speed_[i]);
         }
-        farTiny_ = f3::FlightView::afford(farTiny_, load_, nearCalls_, std::clamp(float(dt), 0.0f, 0.1f));
+        if (!steady_) farTiny_ = f3::FlightView::afford(farTiny_, load_, nearCalls_, std::clamp(float(dt), 0.0f, 0.1f));
         wasAt_ = t0, was_[0] = player[0], was_[1] = player[1];
         const float ahead = f3::kExteriorCellSize / f3::Vertibird::kSpeed;
         cx = std::clamp(f3::cellCoord(player[0] + speed_[0] * ahead), cx - 1, cx + 1);

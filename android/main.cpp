@@ -85,6 +85,7 @@
 #include "stereo.h"
 #include "scope_gl.h"
 #include "world/render_scale.h"
+#include "world/far_test.h"
 #include "world/stereo_math.h"
 #include "world/draw_lists.h"
 #include "gpu_shape.h"
@@ -417,6 +418,7 @@ struct App {
     DisplayRate rate;
     Thermal thermal;
     f3::RenderScale renderScale;
+    f3::FarTest farTest;
     int samples = 0;            // el suavizado y el trozo de la última imagen, para el registro
     float scaleSum = 0, scaleMin = 1;
     int scaleFrames = 0;
@@ -2609,6 +2611,8 @@ void initMarks(App& app) {
     dev.jetpack = [&app] { return app.jetpack; };
     dev.toggleJetpack = [&app] { app.jetpack = !app.jetpack; };
     dev.outside = [&app] { return app.exterior.active(); };
+    dev.farTest = [&app] { return app.farTest.label(); };
+    dev.startFarTest = [&app] { app.farTest.start(); };
     dev.skipHours = [&app] { app.exterior.skipHours(3); };
     dev.skipped = [&app] { return int(std::lround(app.exterior.skipped())) % 24; };
 }
@@ -5762,6 +5766,10 @@ float chooseScale(App& app, const XrFrameState& fs, bool half, bool world) {
     else R.setLeast(f3::RenderScale::kMinWhole, f3::RenderScale::kWholeSteps);
     if ((app.activeRenderMode == f3::GameOptions::Custom && !app.options.dynamicResolution) || !M.on || M.gpu < 0) {
         R.reset();
+    } else if (app.farTest.on()) {  // ni la resolución ni el nivel de la gráfica cambian mientras se mide
+        XrPerformanceMetricsCounterMETA v{XR_TYPE_PERFORMANCE_METRICS_COUNTER_META};
+        if (half && world && XR_SUCCEEDED(M.query(app.session, M.counters[size_t(M.gpu)].path, &v)) &&
+            (v.counterFlags & XR_PERFORMANCE_METRICS_COUNTER_FLOAT_VALUE_VALID_BIT_META)) app.farTest.sample(v.floatValue);
     } else if (world && R.due(now)) {  // cargando o en el título no dice nada de cómo va el juego
         XrPerformanceMetricsCounterMETA v{XR_TYPE_PERFORMANCE_METRICS_COUNTER_META};
         float ms = 0;
@@ -6405,6 +6413,15 @@ void renderFrame(App& app) {
         float lens[3], lensRight[3], lensUp[3];
         if (ext && world) app.exterior.castSun(app.player, app.renderScale.load()), app.exterior.castMirror();
         const bool scoped = world && app.systemsUp && renderScope(app, eyes, ext && app.exterior.ready(app.player), lens, lensRight, lensUp);
+        if (app.farTest.on()) {
+            app.farTest.advance(warp.on() && world ? double(app.frameDt) : 0.0);
+            if (app.farTest.done())
+                LOGI("prueba de lo lejano: %.2f ms en los dos ojos, %.2f plano, %.2f en uno; un ojo cuesta %.2f ms (%d, %d y %d medidas, resolución al %.0f %%)",
+                     app.farTest.mean(f3::FarTest::kBoth), app.farTest.mean(f3::FarTest::kFlat), app.farTest.mean(f3::FarTest::kLeft), app.farTest.saves(),
+                     app.farTest.samples(f3::FarTest::kBoth), app.farTest.samples(f3::FarTest::kFlat), app.farTest.samples(f3::FarTest::kLeft), 100 * double(app.renderScale.value()));
+        }
+        app.exterior.holdStill(app.farTest.on());
+        stereo.distant(app.farTest.look() == f3::FarTest::kFlat, app.farTest.look() == f3::FarTest::kLeft);
         stereo.frame(p, v, eyes);
         const bool both = stereo.on();  // el mundo se pinta una vez, con las matrices del ojo izquierdo
 

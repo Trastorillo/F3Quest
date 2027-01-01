@@ -29,6 +29,7 @@ struct Block {  // std140, como en vs()
     float fix[2][16];
     float at[2][4];   // del ojo izquierdo a cada uno, en el mundo del juego
     float fov[2][4];  // tangentes: izquierda, abajo, derecha, arriba
+    float distant[4];  // lo lejano: cuánta diferencia entre ojos, y si se ve en el derecho
 };
 
 }  // namespace
@@ -170,6 +171,7 @@ void Stereo::frame(const float projection[2][16], const float view[2][16], const
         b.fov[e][0] = (p[8] - 1) / p[0], b.fov[e][2] = (p[8] + 1) / p[0];
         b.fov[e][1] = (p[9] - 1) / p[5], b.fov[e][3] = (p[9] + 1) / p[5];
     }
+    b.distant[0] = flat_ ? 0.0f : 1.0f, b.distant[1] = oneEye_ ? 0.0f : 1.0f, b.distant[2] = b.distant[3] = 0;
     if (!on_) return;
     glBindBuffer(GL_UNIFORM_BUFFER, ubo_);
     glBufferData(GL_UNIFORM_BUFFER, sizeof b, &b, GL_STREAM_DRAW);
@@ -187,13 +189,21 @@ EyesFrustum Stereo::frustum(const float left[16]) const {
 }
 
 std::string Stereo::vs(const std::string& src) const {
-    static const char* const kOne = "#define TO_EYE(p) (p)\n#define EYE_OF(e) (e)\n#define FOV_OF(f) (f)\n";
+    static const char* const kOne = "#define TO_EYE(p) (p)\n#define EYE_OF(e) (e)\n#define FOV_OF(f) (f)\n#define FAR_EYE(p) (p)\n#define SKY_EYE(p) (p)\n";
     static const char* const kBoth =
         "#extension GL_OVR_multiview2 : require\n"
         "layout(num_views = 2) in;\n"
-        "layout(std140) uniform Stereo { highp mat4 uStereoFix[2]; highp vec4 uStereoAt[2]; highp vec4 uStereoFov[2]; };\n"
+        "layout(std140) uniform Stereo { highp mat4 uStereoFix[2]; highp vec4 uStereoAt[2]; highp vec4 uStereoFov[2]; highp vec4 uStereoFar; };\n"
         "highp vec4 stereoEye(highp vec4 p) { return uStereoFix[gl_ViewID_OVR] * vec4(p.xy, 1.0, p.w); }\n"
+        "highp vec4 stereoShown(highp vec4 p) { return gl_ViewID_OVR > 0u && uStereoFar.y < 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : p; }\n"
+        "highp vec4 stereoFar(highp vec4 p) {\n"
+        "    highp vec4 q = stereoEye(p);\n"
+        "    q.xy -= uStereoFix[gl_ViewID_OVR][2].xy * (1.0 - uStereoFar.x);\n"
+        "    return stereoShown(q);\n"
+        "}\n"
         "#define TO_EYE(p) stereoEye(p)\n"
+        "#define FAR_EYE(p) stereoFar(p)\n"
+        "#define SKY_EYE(p) stereoShown(stereoEye(p))\n"
         "#define EYE_OF(e) ((e) + uStereoAt[gl_ViewID_OVR].xyz)\n"
         "#define FOV_OF(f) uStereoFov[gl_ViewID_OVR]\n";
     const size_t line = src.find('\n') + 1;  // tras #version

@@ -194,6 +194,8 @@ public:
             std::function<int()> count;
             std::function<bool()> outside;             // fuera se puede adelantar la hora del cielo, para ver otra luz
             std::function<void()> skipHours;
+            std::function<std::string()> farTest;      // lo lejano, una vez para los dos ojos (far_test.h)
+            std::function<void()> startFarTest;
             std::function<int()> skipped;              // cuántas lleva adelantadas
             // Volar, y con qué aspecto se va a las visitas de Live Report
             std::function<bool()> jetpack;

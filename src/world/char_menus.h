@@ -147,7 +147,7 @@ private:
                    kRowCondition, kRowTarget, kRowMarker,
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
                    kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowMeta, kRowVoice, kRowMic, kRowContacts, kRowForget,
-                   kRowDev, kRowLaser, kRowKind, kRowUndo, kRowHours, kRowServing, kRowGoReport, kRowDismiss, kRowBar, kRowUnbar, kRowDevMode, kRowLive, kRowJetpack, kRowAvatar, kRowSnow,
+                   kRowDev, kRowLaser, kRowKind, kRowUndo, kRowHours, kRowFar, kRowServing, kRowGoReport, kRowDismiss, kRowBar, kRowUnbar, kRowDevMode, kRowLive, kRowJetpack, kRowAvatar, kRowSnow,
                    kRowKeep, kRowDelete };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.

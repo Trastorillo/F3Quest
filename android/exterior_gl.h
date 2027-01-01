@@ -196,6 +196,7 @@ public:
     void highlight(bool on) { ptrShown_ = on; }
     // El cielo a otra hora, para ver la luz: se suma a la de la partida hasta quitarlo (el reloj, las misiones y los horarios no cambian)
     void skipHours(float hours);
+    void holdStill(bool on) { steady_ = on; }  // que no cambie hasta dónde se ve lo menudo (far_test.h)
     float skipped() const { return sky_.shift(); }
     static constexpr float kPointerRange = 6000.0f;  // ~85 m
 
@@ -363,6 +364,7 @@ private:
     f3::Occluders* walls_ = nullptr;
     bool flying_ = false, flew_ = false, high_ = false;  // fly()
     float flyYaw_ = 0, flyTurn_ = 0;
+    bool steady_ = false;
     float farTiny_ = f3::FlightView::kStart, load_ = 0;  // FlightView::afford
     size_t nearCalls_ = 0;
     int sector_ = -1;  // hacia dónde mira (FlightView::sector) y si va alto
