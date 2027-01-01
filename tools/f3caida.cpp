@@ -13,6 +13,7 @@
 //       a la celda: que acaben tendidos y no de pie ni cabeza abajo
 //   f3info caida <Data> --pruebas <celda>   congelarse, volver a la celda, guardar, tiro, agarrar y los límites
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -32,6 +33,7 @@
 #include "world/combat.h"
 #include "world/combat_anim.h"
 #include "world/exterior.h"
+#include "world/ground_shadow.h"
 #include "world/ragdoll.h"
 #include "world/savegame.h"
 
@@ -490,7 +492,8 @@ int runLand(const std::string& dir, const std::string& world, int cx, int cy, in
         Combatant& c = *w.combatant(r);
         c.scene->placements[size_t(c.placement)].hidden = c.off = true;
     }
-    int bad = 0;
+    int bad = 0, stains = 0;
+    std::map<std::string, std::array<float, 2>> spread;  // por personaje: lo que mide su sombra y a dónde llega el hueso más apartado
     unsigned dice = 7;
     auto rnd = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
     const float dt = 1.0f / 72;
@@ -553,6 +556,37 @@ int runLand(const std::string& dir, const std::string& world, int cx, int cy, in
                     look(q);
                 }
             }
+            // Su sombra: la mancha y la alargada, con el sol bajo. Ninguna puede ser mucho mayor que él
+            if (std::vector<NifXform> dead; w.actorPose(c.scene, c.placement, dead)) {
+                const Placement& p = c.scene->placements[size_t(c.placement)];
+                const ActorRig& rig = c.scene->rigs[size_t(c.scene->modelRig[size_t(p.model)])];
+                CellScene one;
+                one.placements.push_back(p), one.placements[0].model = 0, one.models.resize(1);
+                GroundShadows shadows;
+                FxView eye;
+                FxFrame frame;
+                float root[3] = {m[12], m[13], m[14]}, bone = 0, wide = 0;
+                if (c.ragdoll) c.ragdoll->rootPos(root);
+                for (int k = 0; k < 3; ++k) one.placements[0].center[k] = root[k], eye.eye[k] = root[k];
+                eye.eye[1] -= 200, eye.eye[2] += 110;
+                const float sun[3] = {0.8f, 0, 0.6f};
+                shadows.begin(eye, sun, 1);
+                shadows.pose(one, 0, *rig.skeleton, dead);
+                shadows.add(one);
+                shadows.build(frame, 1, [&](float x, float y, float top, float low, float& z) { return ground(x, y, top, z) && z > low; });
+                for (const FxVertex& v : frame.vertices) wide = std::max(wide, std::hypot(v.pos[0] + frame.origin[0] - root[0], v.pos[1] + frame.origin[1] - root[1]));
+                for (size_t i = 0; i < dead.size(); ++i) {
+                    const float* t = dead[i].t;
+                    float q[3];
+                    for (int k = 0; k < 3; ++k) q[k] = m[k] * t[0] + m[4 + k] * t[1] + m[8 + k] * t[2] + m[12 + k] - root[k];
+                    const float d = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+                    if (d > 400 && std::getenv("F3_HUESOS")) std::printf("    %s: %s a %.0f\n", c.edid.c_str(), rig.skeleton->nodes[i].name.c_str(), d);
+                    bone = std::max(bone, d);
+                }
+                auto& most = spread[c.edid + (physics ? " (física)" : " (animación)")];
+                most[0] = std::max(most[0], wide), most[1] = std::max(most[1], bone);
+                stains += !(wide < 700);
+            }
             const bool wrong = deep > (physics ? 5.0f : 12.0f);
             const bool loose = c.ragdoll && !c.ragdoll->frozen();
             falling += loose;
@@ -570,6 +604,9 @@ int runLand(const std::string& dir, const std::string& world, int cx, int cy, in
         std::printf("%s %d,%d %s: %d muertes, %d hundidos, %d sin parar, %d en el aire, %d con una pata en una piedra; por debajo, media %.1f y peor %.1f; el que menos toca, a %.0f\n", world.c_str(), cx, cy,
                     physics ? "con física" : "con animación", n, sunk, falling, floating, through, n ? sum / float(n) : 0.0f, worst, high);
     }
+    for (const auto& [who, far] : spread) std::printf("  sombra hasta %5.0f, hueso hasta %5.0f  %s\n", far[0], far[1], who.c_str());
+    std::printf("%d sombras demasiado grandes\n", stains);
+    bad += stains;
     std::puts(bad ? "MAL" : "OK");
     return bad ? 1 : 0;
 }

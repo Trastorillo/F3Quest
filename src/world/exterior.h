@@ -257,6 +257,28 @@ struct FlightView {
 
 // Carga de celdas en un hilo aparte. Las cercanas (radio de objetos) se cargan enteras; las del anillo lejano
 // (hasta el radio de terreno), solo con el terreno.
+// Lo que sobra y aún no se puede quitar (el suelo de una celda espera a que esté puesta la entera). Si mientras espera se vuelve a
+// pedir y llega otra vez, la nota vieja ya no vale: quitaría lo recién llegado, y el cargador, que lo da por entregado, no lo pediría más
+class LateUnloads {
+public:
+    void add(uint64_t key) { keys_.push_back(key); }
+    void arrived(uint64_t key) { keys_.erase(std::remove(keys_.begin(), keys_.end(), key), keys_.end()); }
+    // wait(key): todavía no; drop(key): fuera
+    template <class Wait, class Drop> void run(const Wait& wait, const Drop& drop) {
+        for (size_t i = 0; i < keys_.size();) {
+            const uint64_t k = keys_[i];
+            if (wait(k)) { ++i; continue; }
+            drop(k);
+            keys_[i] = keys_.back();
+            keys_.pop_back();
+        }
+    }
+    void clear() { keys_.clear(); }
+
+private:
+    std::vector<uint64_t> keys_;
+};
+
 class ExteriorStreamer {
 public:
     // prepare: se llama en el hilo de carga con cada celda montada (decodificar texturas, colisiones...)

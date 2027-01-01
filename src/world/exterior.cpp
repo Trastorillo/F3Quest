@@ -1113,7 +1113,7 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
             int x = cx + dx, y = cy + dy;
             const Want w = want(x, y);
             bool objects = w == Want::kWhole;
-            if (view_.on && w == Want::kKeep && whole.count(Worldspace::key(x, y))) continue;  // ya trae su suelo
+            if (w == Want::kKeep && whole.count(Worldspace::key(x, y))) continue;  // ya trae su suelo
             if ((scenery_ || fan) && objects && dist(x, y) > kNear && ws_->cell(x, y) && !whole.count(Worldspace::key(x, y))) {
                 Job ground{ExteriorKind::Terrain, 0, x, y};  // el suelo, mientras llega la celda entera
                 if (wanted_.insert(ground.key()).second) queue_.push_back(ground);

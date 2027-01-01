@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1283,6 +1284,89 @@ int popping(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
     return 0;
 }
 
+// Volar dando vueltas, posarse y mirar si queda alguna celda de alrededor sin suelo. Como ExteriorView::update, con las subidas a
+// la gráfica a trozos. aterriza <x> <y> <semilla> [viejo]   (viejo: sin LateUnloads::arrived, hasta la 3.7.2)
+int landing(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
+    std::string err;
+    Worldspace ws;
+    if (!ws.open(esm, "Wasteland", &err)) return std::puts(err.c_str()), 1;
+    const bool old = argc > 7 && std::string(argv[7]) == "viejo";
+    auto esmP = std::shared_ptr<const EsmFile>(&esm, [](const EsmFile*) {});
+    auto gdP = std::shared_ptr<const GameData>(&gd, [](const GameData*) {});
+    auto wsP = std::shared_ptr<const Worldspace>(&ws, [](const Worldspace*) {});
+    ExteriorStreamer st(esmP, gdP, wsP, 2, 4, [](ExteriorCell&) {}, 40, 12);
+    unsigned dice = unsigned(std::atoi(argv[6])) * 7919 + 1;
+    auto rnd = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
+    struct Got { ExteriorKind kind; int x, y, left; };
+    std::unordered_map<uint64_t, Got> cells;
+    std::deque<uint64_t> uploads;
+    LateUnloads late;
+    float pos[3] = {float(std::atof(argv[4])), float(std::atof(argv[5])), 0}, yaw = rnd() * 6.28f, turning = 0;
+    int cx = 1 << 30, cy = 0, sector = -2, lost = 0, holes = 0, landings = 0, still = 0;
+    bool arrived = true, flying = true;
+    const float dt = 1 / 36.0f;
+    float phase = 0, turnFor = 0;
+    for (int frame = 0; landings < 4 && frame < 36 * 90; ++frame) {
+        phase += dt;
+        if (flying) {
+            if ((turnFor -= dt) < 0) turnFor = 1 + 3 * rnd(), turning = rnd() < 0.4f ? 0 : (rnd() < 0.5f ? -1.0f : 1.0f) * Vertibird::kTurn;
+            yaw += turning * dt;
+            pos[0] -= std::sin(yaw) * Vertibird::kSpeed * dt, pos[1] += std::cos(yaw) * Vertibird::kSpeed * dt;
+            if (phase > 11) flying = false, phase = 0, still = 0;
+        }
+        FlightView v;
+        v.on = flying, v.high = flying && phase < 8;
+        if (flying) v.aim(pos, yaw, turning);
+        const int s = flying ? v.sector() + (v.high ? FlightView::kSectors : 0) : -1;
+        if (s != sector) sector = s, arrived = true;
+        st.fly(v);
+        const float ahead = flying ? kExteriorCellSize : 0;
+        const int nx = cellCoord(pos[0] - std::sin(yaw) * ahead), ny = cellCoord(pos[1] + std::cos(yaw) * ahead);
+        std::vector<ExteriorStreamer::Unload> gone;
+        if (nx != cx || ny != cy || arrived) gone = st.center(cx = nx, cy = ny), arrived = false;
+        for (auto& c : st.takeReady()) {
+            arrived = true;
+            const uint64_t k = ExteriorStreamer::jobKey(*c);
+            if (!old) late.arrived(k);
+            cells[k] = {c->kind, c->x, c->y, c->kind == ExteriorKind::Objects ? 12 : 1};
+            uploads.push_back(k);
+        }
+        for (const auto& u : gone) late.add(ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
+        late.run([&](uint64_t k) {
+            auto it = cells.find(k);
+            if (it == cells.end()) return false;
+            if (it->second.left) return true;
+            if (it->second.kind != ExteriorKind::Terrain) return false;
+            auto full = cells.find(ExteriorStreamer::jobKey(ExteriorKind::Objects, 0, it->second.x, it->second.y));
+            return full != cells.end() && full->second.left > 0;
+        }, [&](uint64_t k) { cells.erase(k); });
+        for (int n = 0; n < 3 && !uploads.empty();) {
+            auto it = cells.find(uploads.front());
+            if (it == cells.end() || !it->second.left || !--it->second.left) uploads.pop_front();
+            ++n;
+        }
+        if (!flying) {
+            still = st.pending() || !uploads.empty() || arrived ? 0 : still + 1;
+            if (still > 36) {  // todo quieto un segundo: lo que falte ya no llega
+                ++landings, lost = 0;
+                for (int dy = -4; dy <= 4; ++dy)
+                    for (int dx = -4; dx <= 4; ++dx) {
+                        const Worldspace::CellInfo* ci = ws.cell(cx + dx, cy + dy);
+                        if (!ci || !ci->land || cells.count(ExteriorStreamer::jobKey(ExteriorKind::Objects, 0, cx + dx, cy + dy)) ||
+                            cells.count(ExteriorStreamer::jobKey(ExteriorKind::Terrain, 0, cx + dx, cy + dy))) continue;
+                        ++lost;
+                        std::printf("  posado en %d,%d: sin suelo la celda %d,%d\n", cx, cy, cx + dx, cy + dy);
+                    }
+                holes += lost, flying = true, phase = 0;
+                if (std::fabs(pos[0]) > 60000 || std::fabs(pos[1]) > 60000) pos[0] = float(std::atof(argv[4])), pos[1] = float(std::atof(argv[5]));
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(7));  // el PC carga cuatro veces más deprisa que las gafas
+    }
+    std::printf("%d aterrizajes, %d celdas sin suelo%s\n%s\n", landings, holes, landings < 3 ? "; no para de cargar" : "", holes || landings < 3 ? "MAL" : "todo bien");
+    return holes || landings < 3;
+}
+
 int vertibirdCommand(int argc, char** argv) {
     if (argc < 4) return 2;
     if (std::string(argv[3]) == "vuelo") return flight();
@@ -1295,6 +1379,7 @@ int vertibirdCommand(int argc, char** argv) {
     const std::string what = argv[3];
     if (what == "fichas") return records(esm, gd);
     if (what == "horizonte" && argc > 7) return horizon(esm, gd, argc, argv);
+    if (what == "aterriza" && argc > 6) return landing(esm, gd, argc, argv);
     if (what == "carga" && argc > 7) return popping(esm, gd, argc, argv);
     if (what == "borde") return border(esm);
     if (what == "sitios" && argc > 4) return places(esm, gd, argc, argv);

@@ -380,6 +380,8 @@ private:
     int ptrPlacement_ = -1;
     mutable f3::ExteriorWalk walk_;  // move() es const para main.cpp
     void updateHoles();
+    void checkGround();  // al registro, si alguna celda de alrededor se queda sin suelo
+    int bare_ = 0;
     float holeTerrain_[4] = {1, 1, 0, 0};
     static constexpr int kHoleSide = 2 * kTerrainRadius + 1;  // celdas con objetos alrededor del jugador: una fila en cada entero
     int holeBits_[kHoleSide] = {};
@@ -403,7 +405,7 @@ private:
 
     std::map<uint64_t, Cell> cells_;
     std::vector<uint64_t> uploadOrder_;     // celdas por subir, en el orden en que llegaron
-    std::vector<uint64_t> deferredUnload_;  // terreno lejano que espera a que su celda entera esté subida
+    f3::LateUnloads deferredUnload_;        // terreno lejano que espera a que su celda entera esté subida
     std::unordered_map<std::string, Tex> textures_;
     std::unordered_map<std::string, Model> models_;
     std::mutex claimMu_;

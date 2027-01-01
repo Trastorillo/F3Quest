@@ -1079,21 +1079,21 @@ void ExteriorView::update(const float player[3]) {
     for (auto& c : streamer_->takeReady()) {
         arrived_ = true;
         uint64_t k = f3::ExteriorStreamer::jobKey(*c);
+        deferredUnload_.arrived(k);
         Cell& cell = cells_[k];
         if (cell.data) freeCell(cell);  // no debería pasar
         cell = Cell();
         cell.data = std::move(c);
         uploadOrder_.push_back(k);
     }
-    for (const auto& u : unloads) deferredUnload_.push_back(f3::ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
+    for (const auto& u : unloads) deferredUnload_.add(f3::ExteriorStreamer::jobKey(u.kind, u.level, u.x, u.y));
     // Descargas sin huecos: el terreno medio de una celda espera a que la celda entera esté en la GPU, y el LOD,
     // a que haya llegado y esté subido el que lo sustituye.
     bool lodBusy = streamer_->pendingLod() > 0;
     for (const auto& [k, c] : cells_)
         if (!c.uploaded && (c.data->kind == f3::ExteriorKind::LodTerrain || c.data->kind == f3::ExteriorKind::LodObjects))
             lodBusy = true;
-    for (size_t i = 0; i < deferredUnload_.size();) {
-        uint64_t k = deferredUnload_[i];
+    deferredUnload_.run([&](uint64_t k) {
         auto it = cells_.find(k);
         bool wait = false;
         if (it != cells_.end()) {
@@ -1106,15 +1106,14 @@ void ExteriorView::update(const float player[3]) {
             }
         }
         if (it != cells_.end() && !it->second.uploaded) wait = true;  // primero se termina de subir
-        if (wait) { ++i; continue; }
-        if (it != cells_.end()) {
-            if (onDrop && it->second.data) onDrop(it->second.data->scene);
-            freeCell(it->second);
-            cells_.erase(it);
-        }
-        deferredUnload_[i] = deferredUnload_.back();
-        deferredUnload_.pop_back();
-    }
+        return wait;
+    }, [&](uint64_t k) {
+        auto it = cells_.find(k);
+        if (it == cells_.end()) return;
+        if (onDrop && it->second.data) onDrop(it->second.data->scene);
+        freeCell(it->second);
+        cells_.erase(it);
+    });
     const double tu = nowMs();
     uploadSome();
     perfUpload_.add(nowMs() - tu);
@@ -1127,6 +1126,7 @@ void ExteriorView::update(const float player[3]) {
     }
     updateHoles();
     // Cada ~10 s (a 72-90 fps), cifras de carga y posición, para el registro
+    if (frames_ % 400 == 0) checkGround();
     if (++frames_ % 800 == 0)
         XLOGI("%s; jugador en (%.0f, %.0f, %.0f), celda %d,%d", stats().c_str(), double(player[0]), double(player[1]),
               double(player[2]), cx, cy);
@@ -1151,6 +1151,21 @@ void ExteriorView::update(const float player[3]) {
 
 // Rectángulo de celdas alrededor del centro que ya está entero en la GPU (para recortar el LOD encima).
 // Se crece anillo a anillo mientras todas las celdas que existen estén subidas.
+void ExteriorView::checkGround() {
+    if (!world_ || !streamer_ || streamer_->pending() || !uploadOrder_.empty()) return;
+    int bare = 0, x = 0, y = 0;
+    for (int dy = -kTerrainRadius; dy <= kTerrainRadius; ++dy)
+        for (int dx = -kTerrainRadius; dx <= kTerrainRadius; ++dx) {
+            const f3::Worldspace::CellInfo* ci = world_->cell(centerX_ + dx, centerY_ + dy);
+            if (!ci || !ci->land) continue;
+            bool up = false;
+            for (auto kind : {f3::ExteriorKind::Objects, f3::ExteriorKind::Terrain}) up = up || cells_.count(f3::ExteriorStreamer::jobKey(kind, 0, centerX_ + dx, centerY_ + dy));
+            if (!up) ++bare, x = centerX_ + dx, y = centerY_ + dy;
+        }
+    if (bare != bare_ && bare) XLOGI("suelo: faltan %d celdas alrededor de %d,%d, la última %d,%d", bare, centerX_, centerY_, x, y);
+    bare_ = bare;
+}
+
 void ExteriorView::updateHoles() {
     auto ring = [&](int maxR, bool objects) -> int {
         int best = -1;
