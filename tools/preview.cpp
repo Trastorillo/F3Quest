@@ -143,13 +143,15 @@ static void skySpots(const SpotLight* const* spots, int count, const float world
     for (int k = 0; k < 3; ++k) lit[k] = std::max(lit[k], std::pow(std::min(std::pow(std::max(lit[k], 0.0f), 1 / 2.2f) + more[k], 1.6f), 2.2f));
 }
 
-void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, std::vector<Image>& images, FxFrame& marks) {
+void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, std::vector<Image>& images, FxFrame& marks,
+                     const std::function<bool(float x, float y, float& z)>& land) {
     CollisionWorld cw;
     cw.build(scene);
     FxView v;
     std::memcpy(v.eye, cam.pos, sizeof(v.eye));
     v.fwd[0] = std::sin(cam.heading) * std::cos(cam.pitch), v.fwd[1] = std::cos(cam.heading) * std::cos(cam.pitch), v.fwd[2] = std::sin(cam.pitch);
     GroundShadows g;
+    g.land = land;
     if (std::getenv("F3_SOMBRAS")) g.trace = [](const CellScene& s, int i, const float* at, float a, float b, float h) { const int m = s.placements[size_t(i)].model; std::printf("  sombra %s en (%.0f %.0f %.0f) %.0f x %.0f, alto %.0f\n", size_t(m) < s.modelKeys.size() ? s.modelKeys[size_t(m)].c_str() : "?", at[0], at[1], at[2], a * 2, b * 2, h); };
     std::vector<NifXform> world;
     const float sunlight = sky ? shadowSun(*sky) : 0;

@@ -1,6 +1,7 @@
 // Vista previa en el PC: renderizador por software que pinta una celda desde un punto y la guarda en PNG.
 // Sirve para comprobar cambios visuales sin las gafas. Imita lo que hace el shader de las gafas.
 #pragma once
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -80,7 +81,8 @@ void setPreviewMirrors(const PreviewMirrors* m);
 void setPreviewOldHair(bool on);  // el pelo como un transparente más, sin escribir profundidad (para comparar)
 void setPreviewGlow(bool on);  // mapas de brillo (de serie, sí)
 // Sombras del suelo (world/ground_shadow.h) como en el modo Quality, en marks. Añade su textura a images. sky: fuera
-void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, std::vector<Image>& images, FxFrame& marks);
+void simulateShadows(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, std::vector<Image>& images, FxFrame& marks,
+                     const std::function<bool(float x, float y, float& z)>& land = nullptr);
 // Lo mismo con los resplandores (world/halo.h), detrás de lo que haya en frame. scene.halos ya tiene que estar
 class SceneFx;
 void simulateHalos(const CellScene& scene, const PreviewCamera& cam, const SkyState* sky, const SceneFx& fx, std::vector<Image>& images, FxFrame& frame);

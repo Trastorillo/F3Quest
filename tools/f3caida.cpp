@@ -448,6 +448,101 @@ int runCell(const std::string& dir, const Options& o) {
     return 0;
 }
 
+// Las manchas de debajo de las cosas, celda a celda: cuánto trozo queda en el aire, sobre lo que tiene debajo. La de una piedra se
+// buscaba el suelo en la propia piedra
+int checkStains(const std::string& dir, const std::string& world, int cx, int cy, int reach) {
+    EsmFile esm;
+    GameData gd;
+    std::string err;
+    if (!openAll(dir, esm, gd)) return 1;
+    Worldspace ws;
+    if (!ws.open(esm, world, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+    LandTextures tex(esm, gd);
+    std::map<std::pair<int, int>, std::unique_ptr<ExteriorCell>> cells;
+    for (int dy = -reach; dy <= reach; ++dy)
+        for (int dx = -reach; dx <= reach; ++dx) {
+            auto c = std::make_unique<ExteriorCell>();
+            if (!buildExteriorCell(esm, gd, ws, tex, cx + dx, cy + dy, true, *c, &err)) continue;
+            c->collision.build(c->scene);
+            if (c->terrainPlacement >= 0) c->collision.setEnabled(c->terrainPlacement, false);  // como ExteriorStreamer
+            cells[{cx + dx, cy + dy}] = std::move(c);
+        }
+    auto land = [&](float x, float y, float& z) {
+        auto i = cells.find({cellCoord(x), cellCoord(y)});
+        if (i == cells.end() || !i->second->hasLand) return false;
+        z = i->second->terrain.heightAt(x, y);
+        return true;
+    };
+    auto ground = [&](float x, float y, float top, float bottom, float& z) {  // como ExteriorView::groundHeight
+        float best = bottom, h;
+        bool any = false;
+        for (auto& [k, c] : cells)
+            if (std::abs(k.first - cellCoord(x)) <= 1 && std::abs(k.second - cellCoord(y)) <= 1 && c->collision.groundHeight(x, y, top, best, h) && h >= best) best = h, any = true;
+        if (land(x, y, h) && h <= top && h >= best) best = h, any = true;
+        if (any) z = best;
+        return any;
+    };
+    float share[2] = {};
+    size_t squares[2] = {};
+    int stains[2] = {};
+    for (int now = 0; now < 2; ++now) {  // como antes, y como ahora
+        size_t points = 0, air = 0;
+        float worst = 0;
+        double ms = 0, top = 0;
+        int frames = 0;
+        for (auto& [k, c] : cells)
+            for (int spot = 0; spot < 9; ++spot) {
+                FxView eye;
+                eye.eye[0] = (float(k.first) + (float(spot % 3) + 0.5f) / 3) * 4096, eye.eye[1] = (float(k.second) + (float(spot / 3) + 0.5f) / 3) * 4096;
+                float z;
+                if (!land(eye.eye[0], eye.eye[1], z)) continue;
+                eye.eye[2] = z + 110;
+                GroundShadows shadows;
+                shadows.sunAt = [](const float*) { return 1.0f; };
+                if (now) shadows.land = land;
+                FxFrame frame;
+                const float sun[3] = {0.15f, -0.33f, 0.93f};
+                for (int i = 0; i < 40; ++i) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    shadows.begin(eye, sun, 1), shadows.add(c->scene), shadows.build(frame, 1, ground);
+                    const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    if (i) ms += took, top = std::max(top, took), ++frames;
+                }
+                stains[now] += shadows.objects, squares[now] += frame.vertices.size() / 4;
+                for (size_t q = 0; q + 3 < frame.vertices.size(); q += 4) {
+                    const FxVertex* v = &frame.vertices[q];
+                    for (int n = 0; n < 9; ++n) {
+                        const float s = (float(n % 3) + 0.5f) / 3, t = (float(n / 3) + 0.5f) / 3, w[4] = {(1 - s) * (1 - t), s * (1 - t), s * t, (1 - s) * t};
+                        float p[3] = {frame.origin[0], frame.origin[1], frame.origin[2]}, dark = 0, h;
+                        for (int i = 0; i < 4; ++i) {
+                            for (int j = 0; j < 3; ++j) p[j] += w[i] * v[i].pos[j];
+                            dark += w[i] * float(v[i].color[3]);
+                        }
+                        if (dark < 12) continue;
+                        ++points;
+                        if (land(p[0], p[1], h) && h > p[2] + 1) continue;  // enterrado: no se ve
+                        if (!ground(p[0], p[1], p[2] + 1, p[2] - 500, h)) continue;
+                        const float gap = p[2] - h;
+                        if (gap > 6 && std::getenv("F3_MANCHAS")) {
+                            float l = 0, own[4] = {};
+                            land(p[0], p[1], l);
+                            for (int i = 0; i < 4; ++i) land(v[i].pos[0] + frame.origin[0], v[i].pos[1] + frame.origin[1], own[i]), own[i] = v[i].pos[2] + frame.origin[2] - own[i];
+                            std::printf("  %d: a %.0f del suelo y %.0f del terreno, cuadro %zu de %.0f, %.0f oscuro, alturas %.0f %.0f %.0f %.0f\n", now, gap, p[2] - l, q / 4, std::hypot(v[2].pos[0] - v[0].pos[0], v[2].pos[1] - v[0].pos[1]), dark,
+                                        own[0], own[1], own[2], own[3]);
+                        }
+                        worst = std::max(worst, gap), air += gap > 6;
+                    }
+                }
+            }
+        share[now] = points ? float(air) / float(points) : 0;
+        std::printf("%s: %d manchas (%zu cuadros), %.1f %% en el aire, la que más a %.0f; %.3f ms de media y %.2f como mucho\n", now ? "ahora" : "antes", stains[now], squares[now], share[now] * 100, worst,
+                    frames ? ms / frames : 0, top);
+    }
+    const bool bad = share[1] > 0.03f || share[1] > share[0] / 2 || squares[1] < squares[0] * 0.8f || !stains[1];
+    std::puts(bad ? "MAL" : "OK");
+    return bad;
+}
+
 // Matar en sitios al azar del exterior, donde el terreno no está en la colisión de las celdas
 int runLand(const std::string& dir, const std::string& world, int cx, int cy, int count) {
     EsmFile esm;
@@ -625,6 +720,7 @@ int caidaCommand(int argc, char** argv) {
         GameData gd;
         return !openAll(dir, esm, gd) || dePieCommand(esm, gd, argc - 4, argv + 4);
     }
+    if (std::string(argv[3]) == "--manchas" && argc >= 7) return checkStains(dir, argv[4], std::atoi(argv[5]), std::atoi(argv[6]), argc >= 8 ? std::atoi(argv[7]) : 1);
     if (std::string(argv[3]) == "--fuera" && argc >= 7)
         return runLand(dir, argv[4], std::atoi(argv[5]), std::atoi(argv[6]), argc >= 9 && std::string(argv[7]) == "--max" ? std::atoi(argv[8]) : 40);
     Options o;

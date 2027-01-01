@@ -37,6 +37,9 @@ public:
     // Con las sombras del sol de verdad (world/sun_shadow.h): cuánto sol da en un punto. Lo que ya sale en su mapa se queda sin la
     // mancha alargada, y lo demás solo la lleva al sol
     std::function<float(const float at[3])> sunAt;
+    // Fuera, la altura del terreno solo, sin los objetos. Lo que se apoya en él lleva la mancha pegada a él: buscándole el suelo
+    // desde arriba salía la cara de arriba de la propia piedra, y la mancha quedaba en el aire, cortándola
+    std::function<bool(float x, float y, float& z)> land;
     std::function<void(const CellScene&, int placement, const float at[3], float a, float b, float high)> trace;  // para las pruebas
     // Antes de soltar una escena: otra nueva podría caer en su misma dirección
     void forget(const CellScene& s) {
@@ -51,7 +54,7 @@ private:
     static constexpr int kSide = 4;  // puntos por lado
     struct Pose { float at[3], a[2], b[2], high = 0; int last = 0; };  // en el espacio del modelo: centro (z: lo más bajo), semiejes
     struct Patch {                   // una mancha: su sitio y la altura del suelo en cada punto
-        bool ok = false;
+        bool ok = false, bare = false;  // bare: pegada al terreno
         float at[3] = {}, z[kSide * kSide] = {}, on[kSide * kSide] = {};
         int asked = -1000;
     };
@@ -69,7 +72,7 @@ private:
     static uint64_t key(const CellScene& s, int i) { return uint64_t(reinterpret_cast<uintptr_t>(&s)) * 1099511628211ull + uint64_t(i); }
     static void measure(const CellScene& s, const Placement& p, Shape& out);
     void quad(FxFrame& frame, const Patch& patch, const float at[2], const float a[2], const float b[2], bool box, float edgeA, float edgeB, float alpha);
-    void settle(Patch& patch, const float at[3], const float a[2], const float b[2], float up, float down, float inner, const Ground& ground);
+    void settle(Patch& patch, const float at[3], const float a[2], const float b[2], float up, float down, float edgeA, float edgeB, bool actor, const Ground& ground, const Patch* like = nullptr);
 
     FxView view_;
     float sun_[3] = {0, 0, 1}, sunlight_ = 0;

@@ -1723,6 +1723,13 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         size_t actors = 0, animated = 0, gpuShapes = 0, bigShapes = 0, lights = 0, lit = 0;
         std::map<std::string, size_t> missing, diag;
         float spawn[3] = {0, 0, 0};
+        std::map<std::pair<int, int>, TerrainChunk> lands;
+        auto land = [&](float wx, float wy, float& z) {
+            const auto i = lands.find({cellCoord(wx), cellCoord(wy)});
+            if (i == lands.end()) return false;
+            z = i->second.heightAt(wx, wy);
+            return true;
+        };
         for (int dy = -radius; dy <= radius; ++dy)
             for (int dx = -radius; dx <= radius; ++dx) {
                 int x = cx + dx, y = cy + dy;
@@ -1743,6 +1750,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 placeActorsOnGround(c.scene, c.collision);
                 if (cmd == "extrender") layPlacedDead(esm, gd, c.scene);
                 const TerrainChunk& t = c.terrain;
+                if (c.hasLand) lands[{cx + dx, cy + dy}] = t;
                 int layers = 0, dropped = 0;
                 for (const auto& q : t.quad) { layers += q.layerCount; dropped += q.droppedLayers; }
                 std::printf("  %d,%d %-34s terreno %s z %.0f..%.0f, %zu texturas de suelo, %d capas (%d quitadas), "
@@ -2055,7 +2063,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
                 std::printf("al sol en los dos %d, a la sombra en los dos %d, solo el mapa al sol %d, solo el rayo %d\n", both[1][1], both[0][0], both[1][0], both[0][1]);
                 for (const auto& [k, n] : blame) std::printf("  %4d  lo tapa %s\n", n, k.c_str());
             }
-            if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks), pfx.marks = &marks;
+            if (nifRelief && !std::getenv("F3_SIN_SOMBRAS")) simulateShadows(all, cam, &sky.state(), imgs, marks, land), pfx.marks = &marks;
             if (nifRelief && !std::getenv("F3_SIN_HALOS")) sceneHalos(gd, all), festiveHalos(all), simulateHalos(all, cam, &sky.state(), fx, imgs, fxFrame);
             if (std::getenv("F3_NIEVE")) {
                 CollisionWorld cw;

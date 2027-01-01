@@ -6027,6 +6027,8 @@ void updateSoft(App& app, const f3::FxView& v) {
     }
     app.soft.begin(v, sky);
     app.soft.shadows.sunAt = nullptr;
+    app.soft.shadows.land = nullptr;
+    if (out) app.soft.shadows.land = [&app](float x, float y, float& z) { return app.exterior.terrainHeight(x, y, z); };
     if (out && app.exterior.sunReady()) app.soft.shadows.sunAt = [&app](const float at[3]) { return app.exterior.sunAt(at); };
     if (out) app.exterior.eachScene([&](const f3::CellScene& sc, const f3::SceneFx& fx) { app.soft.add(sc, fx, gain); });
     else app.soft.add(app.loaded->scene, app.fx, gain);

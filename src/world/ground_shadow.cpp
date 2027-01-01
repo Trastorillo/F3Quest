@@ -182,7 +182,7 @@ void GroundShadows::blob(const float feet[3], float radius) {
 }
 
 // El suelo en cada punto. Los que quedan en otra altura (el borde de la mesa, un escalón) no llevan sombra
-void GroundShadows::settle(Patch& patch, const float at[3], const float a[2], const float b[2], float up, float down, float inner, const Ground& ground) {
+void GroundShadows::settle(Patch& patch, const float at[3], const float a[2], const float b[2], float up, float down, float edgeA, float edgeB, bool actor, const Ground& ground, const Patch* like) {
     ++asked;
     patch.asked = frame_;
     std::memcpy(patch.at, at, sizeof patch.at);
@@ -197,16 +197,41 @@ void GroundShadows::settle(Patch& patch, const float at[3], const float a[2], co
         }
         if (!any) return;
     }
-    const float grid[kSide] = {-1, -inner, inner, 1};
+    const float ga[kSide] = {-1, -edgeA, edgeA, 1}, gb[kSide] = {-1, -edgeB, edgeB, 1};  // los de quad: si no, en cuesta queda torcida
+    // En el terreno: un personaje, si no pisa otra cosa; lo demás, si llega hasta él y no hay un suelo puesto encima alrededor
+    constexpr float kSame = 2;
+    float flat;
+    bool bare = outside_ && land && land(at[0], at[1], flat) && flat <= at[2] + up && (like ? like->bare : actor ? flat >= at[2] - down && base <= flat + kSame : at[2] < flat + 4);
+    if (bare && !like) {
+        int round = 0, clear = 0;
+        for (int j = 0; j < kSide; ++j)
+            for (int i = 0; i < kSide; ++i) {
+                if (i % 3 && j % 3) continue;
+                const float x = at[0] + a[0] * ga[i] + b[0] * gb[j], y = at[1] + a[1] * ga[i] + b[1] * gb[j];
+                float z, over;
+                if (!land(x, y, z)) continue;
+                ++round, clear += !ground(x, y, z + 60, z - 1, over) || over <= z + kSame;
+            }
+        bare = clear * (actor ? 2 : 6) >= round && round;
+    }
+    patch.bare = bare;
+    if (bare) base = flat;
+    // Si no, a medias entre el terreno y lo que tiene encima no: ahí la mancha haría puente por el aire
+    const bool split = outside_ && land && !bare;
+    auto onLand = [&](float x, float y, float z) { float l; return land(x, y, l) && z <= l + kSame; };
+    const bool low = split && onLand(at[0], at[1], base);
+    int apart = 0;
     for (int j = 0; j < kSide; ++j)
         for (int i = 0; i < kSide; ++i) {
-            const float s = grid[i], t = grid[j], x = a[0] * s + b[0] * t, y = a[1] * s + b[1] * t, slack = 4 + (outside_ ? 0.6f : 0.25f) * std::hypot(x, y);
+            const float s = ga[i], t = gb[j], x = a[0] * s + b[0] * t, y = a[1] * s + b[1] * t, slack = 4 + (outside_ ? 0.6f : 0.25f) * std::hypot(x, y);
             float z;
-            const bool on = ground(at[0] + x, at[1] + y, base + slack, base - slack, z);
+            bool found = bare ? land(at[0] + x, at[1] + y, z) : ground(at[0] + x, at[1] + y, base + slack, base - slack, z);
+            if (split && found && std::fabs(z - base) > 4 && onLand(at[0] + x, at[1] + y, z) != low) found = false, ++apart;
+            const bool on = found && std::fabs(z - base) <= slack;
             const int n = j * kSide + i;
-            patch.z[n] = on ? z : base, patch.on[n] = on ? 1.0f : 0.0f;
+            patch.z[n] = found ? z : base, patch.on[n] = on ? 1.0f : 0.0f;
         }
-    patch.ok = true;
+    patch.ok = actor || apart <= kSide;
 }
 
 void GroundShadows::quad(FxFrame& frame, const Patch& patch, const float at[2], const float a[2], const float b[2], bool box, float edgeA, float edgeB, float alpha) {
@@ -253,7 +278,7 @@ void GroundShadows::build(FxFrame& frame, uint32_t texture, const Ground& ground
         };
         const float la = std::hypot(s.a[0], s.a[1]), lb = std::hypot(s.b[0], s.b[1]);
         const float edgeA = c.actor ? 0.34f : 1 - std::min(0.95f, 2.3f * s.margin / la), edgeB = c.actor ? 0.34f : 1 - std::min(0.95f, 2.3f * s.margin / lb);
-        if (stale(s.under) && asked < kAsksPerFrame) settle(s.under, s.at, s.a, s.b, up, down, 0.34f, ground);
+        if (stale(s.under) && asked < kAsksPerFrame) settle(s.under, s.at, s.a, s.b, up, down, edgeA, edgeB, c.actor, ground);
         if (!s.under.ok) continue;
         // En el aire se va aclarando
         float level = 0;
@@ -277,7 +302,7 @@ void GroundShadows::build(FxFrame& frame, uint32_t texture, const Ground& ground
         const float at[3] = {s.at[0] + dir[0] * len * 0.45f, s.at[1] + dir[1] * len * 0.45f, s.at[2]};
         const float a[2] = {dir[0] * (len * 0.55f + across * 0.6f), dir[1] * (len * 0.55f + across * 0.6f)}, b[2] = {-dir[1] * across, dir[0] * across};
         const float moved = std::hypot(s.away.at[0] - at[0], s.away.at[1] - at[1]) + std::fabs(s.away.at[2] - at[2]);
-        if ((!s.away.ok ? frame_ - s.away.asked > 90 : (moved > 6 && frame_ - s.away.asked >= 4) || frame_ - s.away.asked > 900) && asked < kAsksPerFrame * 2) settle(s.away, at, a, b, up + 0.5f * len, down + 0.5f * len, 0.34f, ground);
+        if ((!s.away.ok ? frame_ - s.away.asked > 90 : (moved > 6 && frame_ - s.away.asked >= 4) || frame_ - s.away.asked > 900) && asked < kAsksPerFrame * 2) settle(s.away, at, a, b, up + 0.5f * len, down + 0.5f * len, 0.34f, 0.34f, c.actor, ground, &s.under);
         if (s.away.ok) quad(frame, s.away, at, a, b, false, 0.34f, 0.34f, c.alpha / kDark * kDarkSun * sunlight_ * above * s.sunny);
     }
 }
