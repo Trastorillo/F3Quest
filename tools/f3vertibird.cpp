@@ -928,7 +928,7 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
         const int cx = cellCoord(v.pos[0]), cy = cellCoord(v.pos[1]);
         // Lo que hay que pintar: cajas, con sus triángulos y sus llamadas
         enum { kObjects, kGround, kFarGround, kFarThings, kKinds };
-        struct Piece { int kind; float lo[3], hi[3]; size_t tris, calls; int ring, lead; float size; bool fan = false; };
+        struct Piece { int kind; float lo[3], hi[3]; size_t tris, calls; int ring, lead; float size; bool fan = false, twice = false; };
         FlightView view;
         view.on = view.high = true, view.aim(v.pos, v.yaw, 0);
         // Con la carga adelantada una celda hacia donde va
@@ -965,13 +965,14 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                         terrainBox(c.terrain, q, p.lo, p.hi);
                         all.push_back(p);
                     }
+                markFar(esm, c);
                 for (size_t i = 0; i < c.scene.placements.size(); ++i) {
                     const Placement& q = c.scene.placements[i];
                     if (q.hidden || int(i) == c.terrainPlacement || q.model < 0) continue;
                     Piece p{kObjects, {}, {}, 0, 0, ring, lead, q.radius};
                     for (const NifShape& s : c.scene.models[size_t(q.model)].shapes) p.tris += s.indices.size() / 3, ++p.calls;
                     for (int k = 0; k < 3; ++k) p.lo[k] = q.center[k] - q.radius, p.hi[k] = q.center[k] + q.radius;
-                    p.fan = inFan;
+                    p.fan = inFan, p.twice = c.alsoFar[i] && !view.close(x, y, false);
                     if (q.radius > 0) all.push_back(p);
                 }
             }
@@ -1088,7 +1089,7 @@ int horizon(const EsmFile& esm, const GameData& gd, int argc, char** argv) {
                 // Lo que se propone: lo que se ve por las ventanas, con las celdas adelantadas, sin lo que no se distingue y más lejos
                 const float away = std::sqrt(std::pow(c[0] - v.pos[0], 2.0f) + std::pow(c[1] - v.pos[1], 2.0f) + std::pow(c[2] - v.pos[2], 2.0f));
                 static const int things = std::getenv("F3_EDIFICIOS") ? std::atoi(std::getenv("F3_EDIFICIOS")) : 20;
-                if (seen && (p.kind == kObjects ? p.fan && p.size > away * FlightView::tiny(away) : p.kind == kGround ? p.ring <= 4 : p.kind == kFarGround || p.ring <= things))
+                if (seen && (p.kind == kObjects ? p.fan && !p.twice && p.size > away * FlightView::tiny(away) : p.kind == kGround ? p.ring <= 4 : p.kind == kFarGround || p.ring <= things))
                     next[p.kind].tris += p.tris, next[p.kind].calls += p.calls;
                 const int reach = p.kind == kObjects ? 2 : p.kind == kGround ? 4 : p.kind == kFarGround ? 40 : 12;
                 if (seen && p.kind == kObjects && p.lead <= 2 && p.size > away * 0.008f) was.tris += p.tris, was.calls += p.calls;
@@ -1167,8 +1168,11 @@ int priorities() {
     }
     check(grows && steady, "lo nuevo va apareciendo, sin saltos");
     float far = FlightView::kStart;
-    for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.95f, 1000, 1 / 36.0f);
-    bool fits = far == FlightView::kCoarse;
+    for (int i = 0; i < 90; ++i) far = FlightView::afford(far, 0.95f, 1000, 1 / 36.0f);
+    bool fits = far == FlightView::kCoarse;  // en dos segundos y medio
+    FlightView near;
+    near.at[0] = near.at[1] = 0.5f;
+    check(near.close(0, 0, false) && near.close(2, 0, false) && !near.close(3, 0, false) && !near.close(-3, 2, true), "los edificios de verdad, a menos de dos celdas");
     for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.6f, 1000, 1 / 36.0f);
     fits = fits && far == FlightView::kFine && FlightView::afford(far, 0.8f, 1000, 1) == far && FlightView::afford(far, 0, 1000, 1) == far;
     for (int i = 0; i < 2000; ++i) far = FlightView::afford(far, 0.6f, 3000, 1 / 36.0f);

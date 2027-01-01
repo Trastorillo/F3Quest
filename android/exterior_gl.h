@@ -271,6 +271,8 @@ private:
         bool terrainUp = false;
         bool uploaded = false;
         double shownAt = 0;                 // volando, desde cuándo se ve (nowMs); 0: desde siempre
+        bool close = true;                  // ya con sus edificios de verdad (FlightView::close), y desde cuándo
+        double closeAt = 0;
         f3::SceneFx fx;                     // partículas, haces y piezas que se mueven solas
         f3::DoorAnimator doors;             // puertas de la celda que se mueven o están abiertas
         // Personajes: paleta de huesos de cada forma con piel, por colocación (filas de 4 floats, 3 por hueso)
@@ -364,7 +366,8 @@ private:
     float farTiny_ = f3::FlightView::kStart, load_ = 0;  // FlightView::afford
     size_t nearCalls_ = 0;
     int sector_ = -1;  // hacia dónde mira (FlightView::sector) y si va alto
-    static float age(const Cell& c);  // segundos que lleva puesta; mucho, si no tiene que ir apareciendo
+    static float since(double at);  // segundos desde at; mucho, si es 0: no tiene que ir apareciendo
+    static float age(const Cell& c) { return since(c.shownAt); }
     float speed_[2] = {0, 0}, was_[2] = {0, 0};  // del aparato, para pedir antes las celdas hacia las que va
     double wasAt_ = 0;
     size_t covered_ = 0;  // para el registro: llamadas que se han quitado

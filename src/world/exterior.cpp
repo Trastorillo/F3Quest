@@ -1027,6 +1027,14 @@ void FlightView::aim(const float pos[2], float yaw, float turning) {
 
 int FlightView::sector() const { return int(std::floor((std::atan2(dir[1], dir[0]) / 6.2831853f + 1) * kSectors)) % kSectors; }
 
+void markFar(const EsmFile& esm, ExteriorCell& c) {
+    constexpr uint32_t kFarFlag = 0x8000;  // «Visible when distant»
+    c.alsoFar.assign(c.scene.placements.size(), 0);
+    for (size_t i = 0; i < c.alsoFar.size(); ++i)
+        for (const uint32_t id : {c.scene.placements[i].refId, c.scene.placements[i].baseId})
+            if (const Record* r = id ? esm.byFormId(id) : nullptr; r && (r->flags & kFarFlag)) c.alsoFar[i] = 1;
+}
+
 FlightView::Want FlightView::want(int x, int y, int cx, int cy) const {
     const int ring = std::max(std::abs(x - cx), std::abs(y - cy));
     if (!on || !high) return ring <= 2 ? Want::kWhole : ring <= 3 ? Want::kKeep : Want::kNone;
@@ -1043,9 +1051,13 @@ bool FlightView::front(int x, int y) const {
     return dx * dx + dy * dy < 1 || dx * dir[0] + dy * dir[1] > std::fabs(dx * dir[1] - dy * dir[0]) * 0.6f - 0.3f;  // unos 60 grados a cada lado
 }
 
+float FlightView::gap(int x, int y, int n) const {
+    const auto side = [n](float p, int from) { return std::max({0.0f, float(from) - p, p - float(from + n)}); };
+    return std::hypot(side(at[0], x), side(at[1], y));
+}
+
 float FlightView::cost(int x, int y, int n) const {
-    const auto gap = [n](float p, int from) { return std::max({0.0f, float(from) - p, p - float(from + n)}); };
-    const float away = std::hypot(gap(at[0], x), gap(at[1], y));
+    const float away = gap(x, y, n);
     const float dx = float(x) + float(n) / 2 - at[0], dy = float(y) + float(n) / 2 - at[1], r = std::hypot(dx, dy);
     return away * (r < 0.01f ? 1 : 2 - (dx * dir[0] + dy * dir[1]) / r);  // delante, 1; a los lados, 2; detrás, 3
 }
@@ -1081,9 +1093,9 @@ std::vector<ExteriorStreamer::Unload> ExteriorStreamer::center(int cx, int cy) {
     };
     // El LOD se elige fuera del cerrojo (solo mira qué ficheros hay)
     if ((lodCells_ > 0 || lodObjectCells_ > 0) && (lodAt_[0] != cx || lodAt_[1] != cy || lodAt_[2] != view_.on + view_.high)) {
-        // Yendo alto pueden faltar celdas enteras de las de detrás: sus edificios lejanos se quedan, y se recortan donde ya está la entera
+        // Volando, lo que traen los edificios lejanos lo ponen ellos hasta cerca (FlightView::close), y de detrás pueden faltar celdas: sus edificios lejanos se quedan, y se recortan donde ya está la entera
         lod_ = selectLod(*data_, lodWorld_, cx, cy, view_.on ? std::max(lodCells_, kFlyLodCells) : lodCells_,
-                         view_.on ? std::max(lodObjectCells_, kFlyLodObjectCells) : lodObjectCells_, terrainRadius_, fan ? -1 : objectRadius_);
+                         view_.on ? std::max(lodObjectCells_, kFlyLodObjectCells) : lodObjectCells_, terrainRadius_, view_.on ? -1 : objectRadius_);
         lodAt_[0] = cx, lodAt_[1] = cy, lodAt_[2] = view_.on + view_.high;
     }
     std::lock_guard<std::mutex> lk(mu_);
@@ -1257,6 +1269,7 @@ void ExteriorStreamer::run() {
                 // El terreno no hace de pared: es un campo de alturas y el suelo sale de heightAt() (si no, en las
                 // pendientes fuertes el jugador se queda atascado). Solo sirvió para apoyar a los personajes.
                 if (cell->terrainPlacement >= 0) cell->collision.setEnabled(cell->terrainPlacement, false);
+                markFar(*esm_, *cell);
             }
         }
         if (ok && prepare_) prepare_(*cell);

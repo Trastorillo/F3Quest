@@ -170,6 +170,8 @@ struct ExteriorCell {
     bool hasLand = false;
     TerrainChunk terrain;
     CellScene scene;               // objetos (solo si objects); incluye el terreno como modelo para chocar
+    // Por colocación: la trae también el bloque de edificios lejanos (marcada en el juego para verse de lejos). Solo con objects
+    std::vector<uint8_t> alsoFar;
     int terrainPlacement = -1;     // colocación del terreno en scene (no se pinta como objeto)
     float waterHeight = 0;
     bool hasWater = false;
@@ -208,6 +210,8 @@ void exteriorDaylight(CellScene& scene);
 bool buildExteriorCell(const EsmFile& esm, const GameData& data, const Worldspace& ws, LandTextures& tex, int x, int y,
                        bool objects, ExteriorCell& out, std::string* error = nullptr);
 
+void markFar(const EsmFile& esm, ExteriorCell& c);  // rellena alsoFar
+
 // Volando en el vertibird. Alto, lo que queda debajo y detrás no se ve desde la cabina: las celdas enteras se piden en abanico
 // hacia delante, hasta el doble de lejos, y las de detrás no se piden; las que ya están cerca se guardan para la vuelta. Bajo, las
 // mismas que a pie, pero primero lo cercano de delante, luego el horizonte y al final lo demás
@@ -225,14 +229,15 @@ struct FlightView {
     Want want(int x, int y, int cx, int cy) const;
     bool front(int x, int y) const;  // la tiene debajo o delante
     // Desde qué tamaño se pinta algo de las celdas enteras (radio entre distancia): de lejos, solo lo que abulta
-    // far: lo que se pide a lo más lejano. La gráfica holgada lo baja hasta kFine; apurada, hasta kCoarse, que cuesta lo que el
-    // cuadrado de antes (medido sobre la ciudad con f3info vertibird horizonte: 1050 llamadas; con kStart, la mitad más)
-    static constexpr float kFine = 0.022f, kStart = 0.03f, kCoarse = 0.038f;
+    // far: lo que se pide a lo más lejano. La gráfica holgada lo baja hasta kFine; apurada, hasta kCoarse, que cuesta un tercio
+    // menos que el cuadrado de antes; kStart, algo menos (medido con f3info vertibird horizonte). Sobre la ciudad, la gráfica de
+    // unas Quest 3 no da para más: con 1,2 millones de triángulos en total ya se pasa de su tiempo
+    static constexpr float kFine = 0.02f, kStart = 0.03f, kCoarse = 0.06f;
     static float tiny(float away, float far = kStart) { return 0.008f + (far - 0.008f) * std::min(1.0f, std::max(0.0f, (away - 9000) / 7000)); }
     // Lo acerca a lo que aguanta: load, la parte de su tiempo que gasta la gráfica (0: no se sabe); calls, las llamadas de pintado
     static float afford(float far, float load, size_t calls, float dt) {
-        if (load > 0.86f || calls > 2200) return std::min(kCoarse, far + 0.004f * dt);
-        if (load > 0 && load < 0.74f && calls < 1700) return std::max(kFine, far - 0.002f * dt);
+        if (load > 0.86f || calls > 1800) return std::min(kCoarse, far + (load > 0.92f ? 0.015f : 0.005f) * dt);
+        if (load > 0 && load < 0.76f && calls < 1400) return std::max(kFine, far - 0.002f * dt);
         return far;
     }
     // Cuánto se ve, de 0 a 1: nada sale de golpe, ni por acercarse ni al llegar su celda (age, los segundos que lleva puesta)
@@ -241,6 +246,11 @@ struct FlightView {
         const float size = (radius / (away * tiny(away, far)) - 1) / 0.35f;
         return std::min({1.0f, std::max(0.0f, size), age / kFade});
     }
+    // De las celdas enteras más lejanas basta con lo que no traen los edificios lejanos; los de verdad entran a menos de kSwap
+    // celdas. was: ya habían entrado (con un margen, para no ir y volver)
+    static constexpr float kSwap = 2.0f;
+    bool close(int x, int y, bool was) const { return gap(x, y, 1) < kSwap + (was ? 0.3f : 0.0f); }
+    float gap(int x, int y, int n) const;  // de ahí al borde de la celda, en celdas
     // Lo que urge: la distancia, más cuanto más de lado o detrás queda. n: celdas de lado
     float cost(int x, int y, int n) const;
 };

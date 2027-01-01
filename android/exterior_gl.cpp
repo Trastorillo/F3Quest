@@ -1118,6 +1118,13 @@ void ExteriorView::update(const float player[3]) {
     const double tu = nowMs();
     uploadSome();
     perfUpload_.add(nowMs() - tu);
+    for (auto& [k, c] : cells_) {
+        if (!c.uploaded || c.data->kind != f3::ExteriorKind::Objects) continue;
+        const bool was = c.close, fresh = flying_ && c.shownAt >= tu;  // acabada de subir
+        c.close = !flying_ || view.close(c.data->x, c.data->y, was && !fresh);
+        if (!flying_) c.closeAt = 0;
+        else if (c.close && !was) c.closeAt = fresh ? c.shownAt : nowMs();
+    }
     updateHoles();
     // Cada ~10 s (a 72-90 fps), cifras de carga y posición, para el registro
     if (++frames_ % 800 == 0)
@@ -1184,7 +1191,7 @@ void ExteriorView::updateHoles() {
         for (int dx = 0; dx < kHoleSide; ++dx) {
             auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, centerX_ - kTerrainRadius + dx,
                                                                centerY_ - kTerrainRadius + dy));
-            if (it != cells_.end() && it->second.uploaded && age(it->second) >= f3::FlightView::kFade) holeBits_[dy] |= 1 << dx;
+            if (it != cells_.end() && it->second.uploaded && it->second.close && std::min(age(it->second), since(it->second.closeAt)) >= f3::FlightView::kFade) holeBits_[dy] |= 1 << dx;
         }
 }
 
@@ -1213,7 +1220,7 @@ void ExteriorView::releaseTex(const std::string& path) {
     claimed_.erase(path);
 }
 
-float ExteriorView::age(const Cell& c) { return c.shownAt > 0 ? float(nowMs() - c.shownAt) / 1000 : 1e6f; }
+float ExteriorView::since(double at) { return at > 0 ? float(nowMs() - at) / 1000 : 1e6f; }
 
 bool ExteriorView::uploadTimeLeft() const { return !uploadedAny_ || nowMs() < uploadDeadline_; }
 
@@ -2177,6 +2184,8 @@ void ExteriorView::draw(const float vp[16], const float eye[3], bool cover) {
                 const float away = std::sqrt(d2);
                 show = things && !(p.actor && away < kSmallObjectDistance) ? f3::FlightView::shows(p.radius, away, old, farTiny_) : std::min(1.0f, old / f3::FlightView::kFade);
                 if (p.radius < kSmallObjectRadius) show = std::min(show, (kSmallObjectDistance - away) / 1000);  // lo menudo, hasta donde se corta
+                // Lo que también traen los edificios lejanos, solo cerca
+                if (things && pi < c.data->alsoFar.size() && c.data->alsoFar[pi]) show = c.close ? std::min(show, since(c.closeAt) / f3::FlightView::kFade) : 0;
                 if (show <= 0) continue;
             }
             if (p.radius > 0 && !fr.sphere(p.center, p.radius)) continue;
