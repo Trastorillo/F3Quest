@@ -803,6 +803,7 @@ struct App {
     std::future<f3::PcImport> pcImport;           // las partidas de PC elegidas en la pantalla 2D
     bool pcAsked = false;
     f3::HelpSignal help;                          // balizas de ayuda, en la partida
+    std::atomic<bool> noTextures{false};          // pidió las suyas (Own Textures) y en Data no hay: decírselo
     bool helpBusy = false;                        // oyendo los avisos de la red
     bool visitWifi = false;                       // sin ahorro de energía, desde que hay alguien con quien estar
 };
@@ -828,6 +829,52 @@ int javaOpen(App& app, const char* name) {
 }
 
 double steadySeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// El entorno de Java de este hilo, sea el que sea; al acabar el hilo, se suelta solo
+JNIEnv* threadEnv(JavaVM* vm) {
+    struct Here {
+        JavaVM* vm = nullptr;
+        ~Here() { if (vm) vm->DetachCurrentThread(); }
+    };
+    thread_local Here here;
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+    here.vm = vm;
+    return env;
+}
+
+// Las texturas que haya en la carpeta Data/Textures del jugador, si las ha pedido (data/own_textures.h)
+void listOwnTextures(App& app, f3::GameData& gd) {
+    JNIEnv* env = threadEnv(app.android->activity->vm);
+    if (!env) return;
+    const double from = steadySeconds();
+    jobject act = app.android->activity->clazz;
+    jclass cls = env->GetObjectClass(act);
+    std::vector<std::string> names;
+    if (auto all = static_cast<jobjectArray>(env->CallObjectMethod(act, env->GetMethodID(cls, "listTextures", "()[Ljava/lang/String;")))) {
+        const jsize n = env->GetArrayLength(all);
+        names.reserve(size_t(n));
+        for (jsize i = 0; i < n; ++i) {
+            auto js = static_cast<jstring>(env->GetObjectArrayElement(all, i));
+            const char* c = env->GetStringUTFChars(js, nullptr);
+            names.emplace_back(c);
+            env->ReleaseStringUTFChars(js, c);
+            env->DeleteLocalRef(js);
+        }
+        env->DeleteLocalRef(all);
+    }
+    const jmethodID open = env->GetMethodID(cls, "openTexture", "(I)I");
+    env->DeleteLocalRef(cls);
+    gd.own.set(names, [vm = app.android->activity->vm, act, open](int i) -> std::FILE* {
+        JNIEnv* e = threadEnv(vm);
+        const int fd = e ? e->CallIntMethod(act, open, jint(i)) : -1;
+        return fd >= 0 ? fdopen(fd, "rb") : nullptr;
+    });
+    app.noTextures = !gd.own.count();
+    LOGI("texturas propias: %zu de %zu archivos, en %.2f s", gd.own.count(), names.size(), steadySeconds() - from);
+}
+
 
 std::string javaString(App& app, const char* method) {
     jobject act = app.android->activity->clazz;
@@ -1018,6 +1065,7 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
                 }
                 if (!out->error.empty()) closeAll(i + 1);
             }
+            if (app.options.ownTextures && out->error.empty()) listOwnTextures(app, *gd);
             if (out->error.empty()) {
                 esm->byEditorId("");  // el índice de nombres, aquí: si no, lo hacía el menú al primer clic, y se paraba
                 app.esm = esm;
@@ -1071,8 +1119,11 @@ void loadCellAsync(App& app, std::string cell, std::vector<PluginFds> plugins, c
         if (out->error.empty()) {
             std::vector<uint8_t> buf;
             out->images.resize(out->scene.textures.size());
+            size_t room = 0;  // lo que van a ocupar en la gráfica
             for (size_t i = 0; i < out->scene.textures.size(); ++i)
-                if (gd->read(out->scene.textures[i], buf)) f3::decodeSceneTexture(out->scene.textures[i], buf, out->images[i], 1024);
+                if (gd->read(out->scene.textures[i], buf, f3::OwnTextures::side(room)) && f3::decodeSceneTexture(out->scene.textures[i], buf, out->images[i], 1024))
+                    room += out->images[i].blocks.empty() ? out->images[i].rgba.size() * 4 / 3 : out->images[i].blocks.size();
+            LOGI("texturas de la celda: %zu MB%s", room >> 20, gd->own.count() ? ", con las propias" : "");
             out->collision.build(out->scene);
             out->occlusion.build(out->scene);
             const auto waterStart = std::chrono::steady_clock::now();
@@ -4781,6 +4832,7 @@ void updateHelp(App& app, float dt) {
         app.debugVisit = app.jetpack = visit;  // se enciende al llegar y se apaga al volver
         if (visit) app.game.notify("Jetpack on. Hold B to rise. To go down, look down and move forward.");
     }
+    if (here && app.game.active() && !placeLoading(app) && !menuInFront(app) && app.noTextures.exchange(false)) app.game.notify("Own Textures is on, but there is no Textures folder in your Data folder.");
     for (int i = 0; i < App::kFriends; ++i) updateFriendModel(app, i);
     if (app.coop.active()) return;
     bool taken = false;  // el asiento de al lado del piloto

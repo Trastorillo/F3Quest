@@ -63,6 +63,8 @@ bool openGameArchives(const EsmFile& esm, const std::string& dir, GameData& gd, 
             }
             gd.addArchive(std::move(a));
         }
+    // Las sueltas de un jugador: la carpeta que dentro tiene architecture, landscape...
+    if (const char* own = std::getenv("F3_TEXTURAS"); own && *own && !openOwnTextures(gd.own, own)) std::fprintf(stderr, "sin texturas en %s\n", own);
     return true;
 }
 
@@ -318,7 +320,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < int(all.size()); ++i) if (all[size_t(i)].label == "Textures (restart)") return i;
                 return -1;
             };
-            other.textures = 0;
+            other.textures = 0, other.ownTextures = false;
             check(changeOption(other, display, index, 1) && other.renderMode == GameOptions::Quality && other.save(file) &&
                   test.load(file) && test.renderMode == GameOptions::Quality && optionRows(other, display).size() == menu.size() &&
                   other.objectTextureSize() == 1024 && optionRows(other, display)[size_t(textures(other))].value == "High" &&
@@ -328,6 +330,10 @@ int main(int argc, char** argv) {
                   optionRows(other, display).size() == menu.size() + 3 && other.antialias == o.antialias &&
                   other.spaceWarp == o.spaceWarp && other.dynamicResolution == o.dynamicResolution,
                   "Custom recupera los tres ajustes originales");
+            other.ownTextures = true;
+            check(other.objectTextureSize() == 1024 && optionRows(other, display)[size_t(textures(other))].value == "High" && !changeOption(other, display, textures(other), 1) &&
+                  other.save(file) && test.load(file) && test.ownTextures && !GameOptions().ownTextures, "las texturas propias: de serie no; se guardan y piden las altas");
+            other.ownTextures = false;
         }
         check(o.save(file) && back.load(file), "se guarda y se lee");
         o.restStep = 0;  // medir la postura no se guarda: solo lo medido
@@ -721,7 +727,7 @@ int main(int argc, char** argv) {
         std::vector<Image> imgs(sc.textures.size());
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < sc.textures.size(); ++i)
-            if (gd.read(sc.textures[i], buf)) decodeSceneTexture(sc.textures[i], buf, imgs[i], 256);
+            if (gd.read(sc.textures[i], buf)) decodeSceneTexture(sc.textures[i], buf, imgs[i], std::getenv("F3_LADO") ? std::atoi(std::getenv("F3_LADO")) : 256);  // F3_LADO: más grandes, para compararlas
         PreviewMirrors mirrors;
         if (nifRelief && !std::getenv("F3_SIN_REFLEJOS")) mirrors.load(gd, sc.models), setPreviewMirrors(&mirrors);
         PreviewCamera cam;

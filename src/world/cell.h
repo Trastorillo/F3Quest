@@ -12,6 +12,7 @@
 #include "data/dds.h"
 #include "data/esm.h"
 #include "data/nif.h"
+#include "data/own_textures.h"
 
 namespace f3 {
 
@@ -21,7 +22,9 @@ public:
     GameData();
     bool addArchive(std::unique_ptr<BsaArchive> a);
     bool exists(const std::string& path) const;  // está en algún BSA
-    bool read(const std::string& path, std::vector<uint8_t>& out) const;  // el último BSA añadido gana
+    bool read(const std::string& path, std::vector<uint8_t>& out, int ownSide = OwnTextures::kMost) const;  // el último BSA
+    // añadido gana, y a todos las sueltas del jugador, hasta ese lado
+    OwnTextures own;  // vacías si no las ha pedido
     size_t archiveCount() const { return archives_.size(); }
     // Rutas (normalizadas, sin repetir) que empiezan por prefix y acaban en suffix, en todos los BSA
     std::vector<std::string> list(const std::string& prefix, const std::string& suffix) const;

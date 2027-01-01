@@ -16,6 +16,16 @@ public class VrActivity extends NativeActivity {
         return data().open(name);
     }
 
+    /** Llamado desde C++: las texturas sueltas de Data/Textures, desde esa carpeta; luego se abren por su número. */
+    public String[] listTextures() {
+        return data().listTextures();
+    }
+
+    /** Llamado desde C++, de cualquier hilo: descriptor de la textura de ese número, o -1. */
+    public int openTexture(int i) {
+        return data().openTexture(i);
+    }
+
     /** Llamado desde C++: ficheros de una subcarpeta de Data (la música suelta). */
     public String[] listDataDir(String path) {
         return data().listDir(path);

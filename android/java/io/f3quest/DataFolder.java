@@ -177,6 +177,70 @@ final class DataFolder {
         }
     }
 
+    // ---- Las texturas del jugador: todas las de Data/Textures, con sus subcarpetas
+    private volatile Object[] textures = new Object[0];  // File o Uri de cada una
+
+    String[] listTextures() {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        java.util.List<Object> where = new java.util.ArrayList<>();
+        if (localDir != null) {
+            File d = resolveLocal("textures");
+            if (d != null && d.isDirectory()) walk(d, "", names, where);
+        } else {
+            String id = resolve("textures");
+            if (id != null) walk(id, "", names, where);
+        }
+        textures = where.toArray();
+        return names.toArray(new String[0]);
+    }
+
+    int openTexture(int i) {
+        Object[] all = textures;
+        if (i < 0 || i >= all.length) return -1;
+        try {
+            ParcelFileDescriptor pfd = all[i] instanceof File
+                ? ParcelFileDescriptor.open((File) all[i], ParcelFileDescriptor.MODE_READ_ONLY)
+                : ctx.getContentResolver().openFileDescriptor((Uri) all[i], "r");
+            return pfd == null ? -1 : pfd.detachFd();
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static boolean isTexture(String name) { return name.toLowerCase(Locale.ROOT).endsWith(".dds"); }
+
+    private void walk(File dir, String at, java.util.List<String> names, java.util.List<Object> where) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.isDirectory()) walk(k, at + k.getName() + "/", names, where);
+            else if (isTexture(k.getName())) {
+                names.add(at + k.getName());
+                where.add(k);
+            }
+        }
+    }
+
+    private void walk(String id, String at, java.util.List<String> names, java.util.List<Object> where) {
+        Uri q = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
+        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE};
+        java.util.List<String[]> dirs = new java.util.ArrayList<>();
+        try (Cursor c = ctx.getContentResolver().query(q, cols, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String name = c.getString(1);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) dirs.add(new String[] {c.getString(0), at + name + "/"});
+                else if (isTexture(name)) {
+                    names.add(at + name);
+                    where.add(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "no se pudo leer " + at, e);
+        }
+        for (String[] d : dirs) walk(d[0], d[1], names, where);
+    }
+
     /** Nombres de los ficheros de una carpeta de Data ("Music/Explore"). Vacío si no existe. */
     String[] listDir(String path) {
         java.util.List<String> out = new java.util.ArrayList<>();

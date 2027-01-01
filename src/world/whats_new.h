@@ -8,10 +8,10 @@ constexpr int kNews = 390;
 constexpr const char* kNewsTitle = "What's new in F3Quest 3.9";
 struct NewsItem { const char *what, *more; };
 constexpr NewsItem kNewsItems[] = {
-    {"Let a friend fly", "Press X in the Vertibird to hand over the controls or swap seats."},
+    {"Let a friend fly", "Press X in the Vertibird to swap seats. Friends need 3.9 too."},
     {"A shared locker", "Leave ammo and heavy things in it for your saved friends."},
     {"Two new windows", "Oval ones, next to the back seat. The cabin has no gaps now."},
-    {"Update together", "Friends need 3.9 too to fly your Vertibird or open its locker."},
+    {"Your own textures", "Copy a pack to Data/Textures and turn on Own Textures."},
 };
 constexpr const char* kNewsHow = "Where to find a Vertibird";
 constexpr const char* kNewsSteps[] = {

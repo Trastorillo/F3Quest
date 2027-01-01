@@ -1,17 +1,23 @@
 // f3info texturas <Data> interiores i/n   y   f3info texturas <Data> <mundo> <x> <y>: qué memoria de gráfica piden las texturas de un
 // sitio (el exterior, 5x5 celdas), hoy y si todas fueran de un mod de alta definición, con cada tope de tamaño.
 // f3info texturas <Data> archivos: lo que tarda y ocupa cada clase de archivo de mod (4K, sin comprimir, sin niveles)
+// f3info texturas <Data> propias: el lector de las del jugador (data/own_textures.h), con archivos inventados
+// f3info texturas <Data> repaso <carpeta>: todas las de una carpeta: cuántas sustituyen a las del juego, cuáles no se leen y cuánto tardan
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "data/bsa.h"
 #include "data/game_files.h"
+#include "data/own_textures.h"
 #include "world/cell.h"
 #include "world/exterior.h"
 #include "world/relief.h"
@@ -64,6 +70,71 @@ std::vector<uint8_t> fake(int side, int bytesPerBlock, bool mips) {
     for (size_t i = 128; i < d.size(); ++i) d[i] = uint8_t(i * 2654435761u >> 24);
     return d;
 }
+double ms(std::chrono::steady_clock::time_point from) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); }
+
+int own() {
+    namespace fs = std::filesystem;
+    int bad = 0;
+    const auto check = [&](bool ok, const std::string& what) { std::printf("  %s  %s\n", ok ? "bien" : "MAL ", what.c_str()), bad += !ok; };
+    const fs::path at = fs::temp_directory_path() / "f3quest_propias";
+    fs::remove_all(at);
+    fs::create_directories(at / "Architecture" / "Urban"), fs::create_directories(at / "Interface");
+    const auto save = [&](const fs::path& p, const std::vector<uint8_t>& d) { std::ofstream(at / p, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size())); };
+    const auto cut = [](std::vector<uint8_t> d, size_t n) { return d.resize(n), d; };
+    const std::vector<uint8_t> big = fake(2048, 16, true), one = fake(512, 8, true);
+    save("Architecture/Urban/Wall.DDS", big), save("Architecture/Urban/Wall_n.dds", big), save("small.dds", one);
+    save("flat.dds", fake(2048, 8, false)), save("flatalpha.dds", fake(1024, 16, false)), save("raw.dds", fake(1024, 0, true)), save("rawflat.dds", fake(2048, 0, false));
+    save("cut.dds", cut(big, 3000)), save("head.dds", cut(big, 90)), save("empty.dds", {}), save("text.dds", std::vector<uint8_t>(5000, 'x'));
+    save("Interface/hud.dds", one), save("readme.txt", one);
+    OwnTextures o;
+    check(openOwnTextures(o, at.string()) && o.count() == 11, "las de la carpeta y sus subcarpetas; ni los menús ni lo que no es una textura");
+    std::vector<uint8_t> d;
+    Image a, b;
+    const std::string wall = "textures\\architecture\\urban\\wall.dds";
+    for (int side : {1024, 512, 256}) {
+        const bool got = o.read(wall, d, side) && ddsBlocks(d.data(), d.size(), a, 4096) && ddsBlocks(big.data(), big.size(), b, side);
+        check(got && a.width == side && a.blocks == b.blocks && a.mipSizes == b.mipSizes, "recortada a " + std::to_string(side) + ", punto por punto la del archivo");
+    }
+    check(o.read("textures\\architecture\\urban\\wall_n.dds", d) && ddsBlocks(d.data(), d.size(), a, 4096) && a.width == 512, "el relieve, a 512");
+    check(o.read("textures\\small.dds", d) && ddsBlocks(d.data(), d.size(), a, 4096) && ddsBlocks(one.data(), one.size(), b, 4096) && a.blocks == b.blocks && d.size() == one.size(), "la que ya cabe, tal cual");
+    for (const char* n : {"flat", "flatalpha", "raw", "rawflat"}) check(o.read(std::string("textures\\") + n + ".dds", d) && decodeSceneTexture(n, d, a, 1024) && a.width <= 512 && gpuBytes(a) < 1.5e6, std::string(n) + ": reducida a " + std::to_string(a.width));
+    const size_t before = o.failed();
+    for (const char* n : {"cut", "head", "empty", "text"}) check(!o.read(std::string("textures\\") + n + ".dds", d), std::string(n) + ": estropeada, vale la del juego");
+    check(o.failed() == before + 4 && !o.has("textures\\interface\\hud.dds") && !o.read("textures\\nada.dds", d) && o.failed() == before + 4, "y se cuentan");
+    check(OwnTextures::side(0) == 1024 && OwnTextures::side(OwnTextures::kRoom) == 512 && OwnTextures::side(OwnTextures::kTight) == 256, "cuanto más llena la memoria, más pequeñas");
+    fs::remove_all(at);
+    std::printf(bad ? "%d mal\n" : "todo bien\n", bad);
+    return bad ? 1 : 0;
+}
+
+int review(const GameData& gd, const std::string& folder) {
+    OwnTextures o;
+    if (!openOwnTextures(o, folder)) return std::printf("sin texturas en %s\n", folder.c_str()), 1;
+    std::vector<uint8_t> d, g;
+    Image im, was;
+    std::map<std::string, int> sizes;
+    size_t used = 0, unread = 0, n = 0, shape = 0;
+    double most = 0, all = 0, bytes = 0, old = 0;
+    namespace fs = std::filesystem;
+    for (const auto& e : fs::recursive_directory_iterator(folder)) {
+        const std::string p = BsaArchive::normalize("textures\\" + fs::relative(e.path(), folder).string());
+        if (!e.is_regular_file() || !o.has(p)) continue;
+        ++n;
+        const auto t = std::chrono::steady_clock::now();
+        const bool ok = o.read(p, d) && decodeSceneTexture(p, d, im, 1024);
+        const double took = ms(t);
+        all += took, most = std::max(most, took);
+        if (!ok) { ++unread, std::printf("no se lee: %s\n", p.c_str()); continue; }
+        ++sizes[std::to_string(im.width) + "x" + std::to_string(im.height) + (im.dxt ? " DXT" + std::to_string(im.dxt) : " sin comprimir")];
+        bytes += gpuBytes(im);
+        if (!gd.read(p, g) || !decodeSceneTexture(p, g, was, 1024)) continue;
+        ++used, old += gpuBytes(was);
+        if (was.width * im.height != was.height * im.width) ++shape, std::printf("otra forma: %s %dx%d -> %dx%d\n", p.c_str(), was.width, was.height, im.width, im.height);
+    }
+    std::printf("%zu texturas, %zu sustituyen a una del juego, %zu no se leen, %zu con otra forma; %.0f MB en la gráfica todas (las del juego, %.0f); %.1f ms cada una, la peor %.0f\n", n, used, unread, shape, bytes / 1048576, old / 1048576, all / double(std::max<size_t>(n, 1)), most);
+    for (const auto& s : sizes) std::printf("  %5d de %s\n", s.second, s.first.c_str());
+    return unread ? 1 : 0;
+}
 }  // namespace
 
 int texturasCommand(int argc, char** argv) {
@@ -83,6 +154,7 @@ int texturasCommand(int argc, char** argv) {
         }
         return 0;
     }
+    if (what == "propias") return own();
     EsmFile esm;
     GameData gd;
     std::string err;
@@ -99,6 +171,7 @@ int texturasCommand(int argc, char** argv) {
         }
         return 0;
     }
+    if (what == "repaso" && argc > 4) return review(gd, argv[4]);
     if (argc < 6) return 2;
     Worldspace ws;
     if (!ws.open(esm, what, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }

@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(f3data STATIC
     src/data/inflate.cpp
     src/data/bsa.cpp
+    src/data/own_textures.cpp
     src/data/charset.cpp
     src/data/esm.cpp
     src/data/own_records.cpp

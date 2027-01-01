@@ -66,6 +66,7 @@ const std::vector<Option>& options(OptionsPage p) {
          list("Menu Size", &G::menuSize, {"Small", "Normal", "Large", "Extra Large"}),
          list("Menu Distance", &G::menuDistance, {"Near", "Medium", "Far"}),
          list("Textures (restart)", &G::textures, {"Normal", "High"}),
+         flag("Own Textures (restart)", &G::ownTextures, "Off", "On"),
          list("Refresh Rate", &G::refresh, {"72 Hz", "90 Hz"}),
          list("Mode (restart)", &G::renderMode, {"Custom", "Performance", "Performance 2", "Quality"}),
          flag("SpaceWarp", &G::spaceWarp, "Off", "On"),
@@ -110,7 +111,7 @@ const std::vector<Named>& saved() {
         f("giro", &G::turnSpeed), n("vatsModo", &G::vatsMode, 1), n("vatsTamano", &G::vatsSize, 2),
         n("vatsDistancia", &G::vatsDistance, 2), b("puntoRojo", &G::laserDot), b("armasEnCuerpo", &G::holsters), b("estimulantePecho", &G::chestStimpak),
         b("dosManos", &G::twoHands), b("miras", &G::scopes), b("pistasManos", &G::handHints), n("gestosSabidos4", &G::handsKnown, (1 << int(HandHint::kCount)) - 1), b("spaceWarp", &G::spaceWarp),
-        n("texturas", &G::textures, 1), n("modoRender", &G::renderMode, G::Quality), n("pantallaHz", &G::refresh, 1), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
+        n("texturas", &G::textures, 1), b("texturasPropias", &G::ownTextures), n("modoRender", &G::renderMode, G::Quality), n("pantallaHz", &G::refresh, 1), n("suavizado", &G::antialias, 2), b("resolucionVariable", &G::dynamicResolution),
         n("camaraBala", &G::bulletCamera, 2), n("novedadesVistas", &G::newsSeen, 100000)};
     return kSaved;
 }
@@ -182,7 +183,7 @@ std::vector<OptionRow> optionRows(const GameOptions& now, OptionsPage p) {
             r.amount = *d.bar(o);
             r.less = r.amount > 0.001f, r.more = r.amount < 0.999f;
         } else {
-            const bool forced = p == OptionsPage::kDisplay && d.list && d.list(o) == &o.textures && o.renderMode == GameOptions::Quality;
+            const bool forced = p == OptionsPage::kDisplay && d.list && d.list(o) == &o.textures && o.highAnyway();
             const HandRest usual;
             const bool own = o.rest.ahead != usual.ahead || o.rest.right != usual.right || o.rest.palm != usual.palm;
             r.value = d.list && d.list(o) == &o.restStep && !o.restStep && own ? "Custom" : forced ? d.names.back() : d.names[size_t(d.flag ? int(*d.flag(o)) : std::clamp(*d.list(o), 0, int(d.names.size()) - 1))];
@@ -211,7 +212,7 @@ bool changeOption(GameOptions& o, OptionsPage p, int row, int dir) {
             o.restStep = HandCalibration::kReady;
             return true;
         }
-        if (d.list(o) == &o.textures && o.renderMode == GameOptions::Quality) return false;  // Quality ya las pone altas
+        if (d.list(o) == &o.textures && o.highAnyway()) return false;  // ya están altas
         const int n = int(d.names.size());
         *d.list(o) = (*d.list(o) + (dir > 0 ? 1 : n - 1)) % n;
         return true;

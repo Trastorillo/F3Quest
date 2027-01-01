@@ -69,6 +69,7 @@ bool openData(const std::string& dir, EsmFile& esm, GameData& gd) {
             }
             gd.addArchive(std::move(a));
         }
+    if (const char* own = std::getenv("F3_TEXTURAS"); own && *own && !openOwnTextures(gd.own, own)) std::fprintf(stderr, "sin texturas en %s\n", own);
     return true;
 }
 
@@ -1885,7 +1886,7 @@ int exteriorCommand(const std::string& cmd, int argc, char** argv) {
         std::vector<uint8_t> buf;
         for (size_t i = 0; i < all.textures.size(); ++i)
             if (all.textures[i] == "ballena") imgs[i] = paintedWhale();
-            else if (gd.read(all.textures[i], buf)) decodeSceneTexture(all.textures[i], buf, imgs[i], 256);
+            else if (gd.read(all.textures[i], buf)) decodeSceneTexture(all.textures[i], buf, imgs[i], std::getenv("F3_LADO") ? std::atoi(std::getenv("F3_LADO")) : 256);
         PreviewMirrors mirrors;
         if (nifRelief && !std::getenv("F3_SIN_REFLEJOS")) mirrors.load(gd, all.models), setPreviewMirrors(&mirrors);
         PreviewCamera cam;

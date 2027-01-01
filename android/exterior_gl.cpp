@@ -992,7 +992,7 @@ std::vector<std::string> ExteriorView::texturePaths(const f3::ExteriorCell& c) {
 
 bool ExteriorView::readTexture(const f3::ExteriorCell& c, const std::string& path, f3::Image& out) {
     std::vector<uint8_t> buf;
-    if (!data_->read(path, buf)) return false;
+    if (!data_->read(path, buf, f3::OwnTextures::side(texBytes_))) return false;
     bool terrain = std::find(c.terrain.textures.begin(), c.terrain.textures.end(), path) != c.terrain.textures.end();
     // LOD: desde lejos no se nota el detalle. Terreno lejano a 256 (512 los bloques de 4 celdas, los más
     // cercanos); el atlas de edificios, compartido por todos los bloques, a 1024.
@@ -2847,7 +2847,7 @@ std::string ExteriorView::stats() const {
     char b[400];
     std::snprintf(b, sizeof(b), "exterior%s: %zu celdas enteras, %zu solo terreno, %zu bloques LOD de terreno, %zu de edificios, "
                   "%zu modelos, %zu texturas (%zu MB), %zu pendientes, memoria del proceso %ld MB, %.0f ms cada celda entera",
-                  !flying_ ? "" : high_ ? " (volando alto)" : " (volando bajo)", n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_ >> 20,
+                  !flying_ ? "" : high_ ? " (volando alto)" : " (volando bajo)", n[0], n[1], n[2], n[3], models_.size(), textures_.size(), texBytes_.load() >> 20,
                   streamer_ ? streamer_->pending() : size_t(0), rssPages * 4096 / (1024 * 1024), streamer_ ? streamer_->wholeMs() : 0.0);
     return b;
 }

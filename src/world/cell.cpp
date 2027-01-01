@@ -189,18 +189,20 @@ std::string GameData::localized(const std::string& path) const {
 
 bool GameData::exists(const std::string& path) const {
     if (generated_->find(path) || origamiFile(path, nullptr) || festiveFile(path, nullptr)) return true;
+    if (own.count() && own.has(BsaArchive::normalize(path))) return true;
     const std::string p = localized(path);
     for (const auto& a : archives_)
         if (a->find(p)) return true;
     return false;
 }
 
-bool GameData::read(const std::string& path, std::vector<uint8_t>& out) const {
+bool GameData::read(const std::string& path, std::vector<uint8_t>& out, int ownSide) const {
     if (auto g = generated_->find(path)) {
         out = *g;
         return true;
     }
     if (origamiFile(path, &out) || festiveFile(path, &out)) return true;
+    if (own.count() && own.read(BsaArchive::normalize(path), out, ownSide)) return true;
     const std::string p = localized(path);
     for (auto it = archives_.rbegin(); it != archives_.rend(); ++it)
         if (const auto* e = (*it)->find(p)) return (*it)->read(*e, out);

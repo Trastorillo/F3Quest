@@ -41,7 +41,9 @@ struct GameOptions {
     float vatsMetres() const { return vatsDistance == 0 ? 0.9f : vatsDistance == 1 ? 1.2f : 1.6f; }
     // Texturas: 0 normales; 1 altas, las del exterior a su tamaño (hasta 1024) y con más filtrado de lado. Se aplica al arrancar
     int textures = 0;
-    bool highTextures() const { return textures || renderMode == Quality; }
+    bool ownTextures = false;                 // las que tenga el jugador en Data/Textures (data/own_textures.h). Al arrancar
+    bool highTextures() const { return textures || highAnyway(); }
+    bool highAnyway() const { return ownTextures || renderMode == Quality; }  // Quality y las propias las piden altas
     int objectTextureSize() const { return highTextures() ? 1024 : 512; }
     float anisotropy() const { return highTextures() ? 8.0f : 4.0f; }
     // BothEyes: como Performance, con los dos ojos de una vez. Quality: como BothEyes, con relieve y brillo en las superficies

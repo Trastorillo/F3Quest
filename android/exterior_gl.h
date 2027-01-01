@@ -248,7 +248,7 @@ private:
         GLuint id = 0;
         size_t bytes = 0;  // en la GPU (aprox.)
     };
-    size_t texBytes_ = 0;
+    std::atomic<size_t> texBytes_{0};  // la miran también los hilos que leen texturas
     bool s3tc_ = false;  // la GPU acepta DXT (sRGB): se suben comprimidas
     // Olas de un tipo de agua, en la GPU
     struct Waves {
