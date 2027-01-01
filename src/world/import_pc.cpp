@@ -80,7 +80,9 @@ PcImport importPcSaves(const EsmFile& esm, const std::string& folder, const Save
         std::string err;
         // Una partida de aquí, sacada con Export: vuelve tal cual, que lo dice su cabecera y no el nombre del fichero
         SaveHeader mine;
-        const std::vector<uint8_t> save = readSaveHeader(bytes, mine) ? bytes : packPcSave(esm, bytes, &err, now - (files.size() - 1 - i));
+        const bool ours = readSaveHeader(bytes, mine);
+        const std::vector<uint8_t> save = ours ? bytes : packPcSave(esm, bytes, &err, now - (files.size() - 1 - i));
+        if (!ours && !save.empty()) keepPcBase(store.dir(), bytes);  // para poder devolverla (export_pc.h)
         if (!save.empty() && store.write(store.newName(), save, &err)) ++out.done;
         else ++out.failed, out.errors += files[i].filename().string() + ": " + err + "; ";
         std::error_code e;

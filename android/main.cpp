@@ -56,6 +56,7 @@
 #include "world/character.h"
 #include "world/combat.h"
 #include "world/menu_buttons.h"
+#include "world/export_pc.h"
 #include "world/game_world.h"
 #include "world/collision.h"
 #include "world/eye_height.h"
@@ -792,6 +793,8 @@ struct App {
     std::vector<uint8_t> hero;                    // el personaje del online, tal como está guardado
     std::future<void> heroWrite;
     bool exporting = false;                       // copiando las partidas a Download (VrActivity.exportSaves)
+    std::future<f3::PcExports> pcExport;          // las que vinieron de un PC, otra vez en .fos; luego se copian todas
+    f3::PcExports pcExported;
     std::future<f3::PcImport> pcImport;           // las partidas de PC elegidas en la pantalla 2D
     bool pcAsked = false;
     f3::HelpSignal help;                          // balizas de ayuda, en la partida
@@ -1163,14 +1166,22 @@ void listSavesInTitle(App& app, bool first) {
 
 // Export: las partidas, copiadas por la parte Java en Download/F3Quest, donde se ven con el cable
 void updateExport(App& app) {
+    if (app.pcExport.valid() && app.pcExport.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        app.pcExported = app.pcExport.get();
+        LOGI("partidas para el PC: %d en .fos, %d no se han podido, %d sin su original; %s", app.pcExported.done, app.pcExported.failed, app.pcExported.noBase, app.pcExported.log.c_str());
+        app.exporting = javaBool(app, "exportSaves");
+    }
     if (!app.exporting) return;
     const std::string r = javaString(app, "exported");  // copiadas, que ya estaban, que han fallado
     int done = 0, had = 0, bad = 0;
     if (std::sscanf(r.c_str(), "%d %d %d", &done, &had, &bad) != 3) return;
     app.exporting = false;
     LOGI("partidas a Download: %d copiadas, %d ya estaban, %d han fallado", done, had, bad);
-    if (done || had) app.title.tell(done == 1 ? "1 save copied to Download/F3Quest." : done ? std::to_string(done) + " saves copied to Download/F3Quest." : "Your saves are already in Download/F3Quest.",
-                                    bad ? std::to_string(bad) + " could not be copied." : "Connect the headset to a PC to take them. Import brings them back.");
+    const f3::PcExports& pc = app.pcExported;
+    std::string more = bad ? std::to_string(bad) + " could not be copied." : "Connect the headset to a PC to take them. Import brings them back.";
+    if (pc.failed || pc.noBase) more = std::to_string(pc.failed + pc.noBase) + " could not be turned back into a PC save.";
+    else if (pc.done && !bad) more = "The .fos ones are for Fallout 3 on PC. Keep your original PC save.";
+    if (done || had) app.title.tell(done == 1 ? "1 save copied to Download/F3Quest." : done ? std::to_string(done) + " saves copied to Download/F3Quest." : "Your saves are already in Download/F3Quest.", more);
     else app.title.tell("Nothing was exported.", "The saves could not be copied to Download.");
 }
 
@@ -1231,7 +1242,12 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
     app.title.update(head, app.gameInput.stickX, app.gameInput.stickY, app.gameInput.select, app.titleBack, app.titleMore);
     if (app.title.takeOptionsChanged()) applyOptions(app, true);
     std::string save;
-    switch (app.title.take(&save)) {
+    const TitleMenuVr::Choice choice = app.title.take(&save);
+    if (choice != TitleMenuVr::Choice::kNone && (app.pcExport.valid() || app.exporting)) {
+        app.title.tell("Your saves are still being copied.", "One moment.");
+        return;
+    }
+    switch (choice) {
     case TitleMenuVr::Choice::kNone: return;
     case TitleMenuVr::Choice::kNew:
         LOGI("título: nueva partida");
@@ -1245,12 +1261,17 @@ void updateTitle(App& app, const XrPosef& view, const XrVector3f& headPos) {
             LOGE("título: no se lee la partida %s: %s", save.c_str(), err.c_str());
             return;
         }
+        f3::keepPcBaseOf(saveDir(app), app.startSave);
         LOGI("título: se carga %s", save.c_str());
         app.newGame = true;  // con startSave, GameVr carga la partida en vez de empezar CG00
         break;
     }
     case TitleMenuVr::Choice::kImport: javaBool(app, "openImport"); return;
-    case TitleMenuVr::Choice::kExport: app.exporting = javaBool(app, "exportSaves"); return;
+    case TitleMenuVr::Choice::kExport:
+        if (!app.esm) return app.title.tell("The game files are still being read.", "Try again in a moment.");
+        app.title.tell("Copying your saves to Download/F3Quest.", "One moment.");
+        app.pcExport = std::async(std::launch::async, [esm = app.esm.get(), store = f3::SaveStore(saveDir(app))] { return f3::exportPcSaves(*esm, store); });
+        return;
     case TitleMenuVr::Choice::kSettings: javaBool(app, "openSettings"); return;
     case TitleMenuVr::Choice::kUpdate: javaBool(app, "openUpdate"); return;
     case TitleMenuVr::Choice::kReport: openReport(app); return;
@@ -1304,6 +1325,7 @@ void startLoading(App& app) {
                 LOGE("partida %s: %s", e.name.c_str(), err.c_str());
                 continue;
             }
+            f3::keepPcBaseOf(saveDir(app), app.startSave);
             last = e.header;
             resume = app.newGame = true;
             cell = last.cellEdid;

@@ -5,15 +5,21 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 
 #include "data/dds.h"
 #include "data/fos_write.h"
 #include "world/character.h"
+#include "world/facegen.h"
 #include "world/game_world.h"
 #include "world/import_pc.h"
+#include "world/leveled.h"
 #include "world/savegame.h"
+#include "world/script_edits.h"
 
 namespace f3 {
 namespace {
@@ -333,12 +339,7 @@ private:
         FosPlayer p;
         const FosForm *x = form(FosForm::kAchr, kPlayer), *base = form(FosForm::kNpc, 7);
         if (!x || !readFosPlayer(f_, type, p) || !p.at.whole || !p.hasLists || !p.hasLog) return fail("no se entiende del todo el jugador de la partida de PC");
-        if (base && base->has(1) && base->size > 10 && me_.level != had_.level) {
-            Bytes d(base->data, base->data + base->size);
-            const int16_t lv = int16_t(me_.level);
-            std::memcpy(&d[8], &lv, 2);
-            patch.set(*base, base->flags, std::move(d));
-        }
+        if (me_.level != had_.level) level(base);
         FosOut o(patch);
         o.rawRef(world ? world : cell);
         for (float v : pos) o.raw(v);
@@ -379,6 +380,28 @@ private:
         o.copy(*x, goalsEnd, x->size);
         patch.set(*x, (x->flags & ~(bit(2) | bit(3))) | bit(1), std::move(o.bytes));
         return true;
+    }
+    // El nivel va en su ficha (ACBS). Si en esa partida aún es la de los datos del juego, se le pone entera
+    void level(const FosForm* x) {
+        Bytes d = x ? Bytes(x->data, x->data + x->size) : Bytes();
+        const size_t at = x && x->has(0) && !(x->has(1) && d.size() > 24 && d[24] == '|') ? 5 : 0;
+        uint32_t flags = x ? x->flags : 0;
+        if (!x || !x->has(1)) {
+            std::vector<SubRecord> subs;
+            std::vector<uint8_t> scratch;
+            const Record* r = esm_.byFormId(7);
+            if (!r || !esm_.subRecords(*r, subs, scratch) || d.size() < at) return;
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("ACBS") && s.size == 24) {
+                    Bytes acbs(s.data, s.data + 24);
+                    acbs.push_back('|');
+                    d.insert(d.begin() + long(at), acbs.begin(), acbs.end()), flags |= bit(1);
+                }
+        }
+        if (!(flags & bit(1)) || d.size() < at + 25 || d[at + 24] != '|') return;
+        const int16_t lv = int16_t(me_.level);
+        std::memcpy(&d[at + 8], &lv, 2);
+        put(x, 7, FosForm::kNpc, flags, std::move(d));
     }
     // Dónde acaba una lista de referencias. kind 0: solas; 1: con un byte; 2: con dos; 3: con un número
     size_t skipList(const FosForm& x, size_t at, int kind) const {
@@ -802,8 +825,79 @@ std::string pcBasePath(const std::string& saves, uint64_t hash) {
     return saves + name;
 }
 
+namespace {
+namespace fs = std::filesystem;
+bool spill(const fs::path& to, const Bytes& b) {  // entero o nada
+    std::error_code e;
+    fs::create_directories(to.parent_path(), e);
+    fs::path half = to;
+    half += ".tmp";
+    {
+        std::ofstream f(half, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        if (!f.flush()) return f.close(), fs::remove(half, e), false;
+    }
+    fs::rename(half, to, e);
+    return !e;
+}
+}  // namespace
+
+bool keepPcBase(const std::string& saves, const std::vector<uint8_t>& fos) {
+    const fs::path to = fs::u8path(pcBasePath(saves, pcHash(fos)));
+    std::error_code e;
+    return (fs::exists(to, e) && fs::file_size(to, e) == fos.size()) || spill(to, fos);
+}
+
+void keepPcBaseOf(const std::string& saves, const std::vector<uint8_t>& save) {
+    std::vector<SaveSection> secs;
+    if (!unpackSave(save, secs)) return;
+    for (const SaveSection& s : secs)
+        if (s.tag == fourcc("FOS3")) keepPcBase(saves, {s.data, s.data + s.size});
+}
+
+PcExports exportPcSaves(const EsmFile& esm, const SaveStore& store) {
+    PcExports out;
+    const fs::path dir = fs::u8path(store.dir()), to = dir / "pc" / "salida";
+    std::error_code e;
+    std::set<std::string> mine;
+    std::unique_ptr<QuestDb> db;
+    for (const SaveStore::Entry& s : store.list()) {
+        Bytes save, base;
+        if (!store.read(s.name, save)) continue;
+        keepPcBaseOf(store.dir(), save);
+        const uint64_t from = pcBaseOf(save);
+        if (!from) continue;
+        const fs::path fos = to / fs::u8path(s.name + ".fos");
+        const auto when = fs::last_write_time(dir / fs::u8path(s.name + ".f3q"), e);
+        mine.insert(s.name + ".fos");
+        if (fs::exists(fos, e) && fs::last_write_time(fos, e) == when) { ++out.done; continue; }
+        {
+            std::ifstream f(fs::u8path(pcBasePath(store.dir(), from)), std::ios::binary);
+            base.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        if (base.empty() || pcHash(base) != from) { ++out.noBase, mine.erase(s.name + ".fos"), out.log += s.name + ": ya no está el .fos del que salió; "; continue; }
+        if (!db) {
+            db = std::make_unique<QuestDb>();
+            std::string err;
+            if (!db->load(esm, &err)) { ++out.failed, out.log += err; return out; }
+        }
+        const PcExport x = exportPcSave(esm, *db, base, save);
+        out.log += s.name + ": " + (x.fos.empty() ? x.error : x.summary) + "; ";
+        if (x.fos.empty() || !spill(fos, x.fos)) { ++out.failed, mine.erase(s.name + ".fos"); continue; }
+        fs::last_write_time(fos, when, e);
+        ++out.done;
+    }
+    std::vector<fs::path> old;
+    for (fs::directory_iterator it(to, e), end; !e && it != end; it.increment(e))
+        if (!mine.count(it->path().filename().u8string())) old.push_back(it->path());
+    for (const fs::path& p : old) fs::remove(p, e);
+    return out;
+}
+
 PcExport exportPcSave(const EsmFile& esm, const QuestDb& db, const std::vector<uint8_t>& base, const std::vector<uint8_t>& save) {
     PcExport out;
+    // Cargar una partida cambia cosas de todos (caras, listas): aquí, solo para este hilo
+    const auto faces = FaceState::apart(), edits = scriptEditsApart(), lists = leveledApart();
     const FosTypeOf type = [&esm](uint32_t id) { const Record* r = esm.byFormId(id); return r ? r->type : 0u; };
     FosFile f;
     if (!f.open(base, &out.error) || !f.read(esm, &out.error)) return out;

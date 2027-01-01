@@ -13,10 +13,15 @@ uint32_t rd32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (ui
 int rd16s(const uint8_t* p) { return int16_t(p[0] | (p[1] << 8)); }
 
 thread_local uint32_t tlRef = 0;
-std::mutex mutex_;
-std::unordered_map<uint32_t, LeveledSpawn> spawns_;
-int playerLevel_ = 1;
-std::unordered_map<uint32_t, double> globals_;
+struct State {
+    std::mutex mutex;
+    std::unordered_map<uint32_t, LeveledSpawn> spawns;
+    int playerLevel = 1;
+    std::unordered_map<uint32_t, double> globals;
+};
+State shared_;
+thread_local State* apart_ = nullptr;
+State& state() { return apart_ ? *apart_ : shared_; }
 
 uint32_t mix(uint32_t h) {
     h ^= h >> 16;
@@ -28,20 +33,28 @@ uint32_t mix(uint32_t h) {
 
 }  // namespace
 
+std::shared_ptr<void> leveledApart() {
+    State* prev = apart_;
+    apart_ = new State;
+    return std::shared_ptr<void>(apart_, [prev](void* p) { apart_ = prev, delete static_cast<State*>(p); });
+}
+
 LeveledScope::LeveledScope(uint32_t ref) : prev_(tlRef) { tlRef = ref; }
 LeveledScope::~LeveledScope() { tlRef = prev_; }
 uint32_t LeveledScope::current() { return tlRef; }
 
 void setLeveledPlayerLevel(int level) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    playerLevel_ = std::max(1, level);
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    st.playerLevel = std::max(1, level);
 }
 
 LeveledSpawn currentSpawn() {
-    std::lock_guard<std::mutex> lk(mutex_);
-    if (!tlRef) return {playerLevel_, 0};
-    LeveledSpawn& s = spawns_.emplace(tlRef, LeveledSpawn{0, 0}).first->second;
-    if (s.level <= 0) s.level = playerLevel_;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    if (!tlRef) return {st.playerLevel, 0};
+    LeveledSpawn& s = st.spawns.emplace(tlRef, LeveledSpawn{0, 0}).first->second;
+    if (s.level <= 0) s.level = st.playerLevel;
     return s;
 }
 
@@ -51,34 +64,39 @@ uint32_t spawnSeed(uint32_t salt) {
 }
 
 void forgetSpawn(uint32_t ref) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    LeveledSpawn& s = spawns_[ref];
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    LeveledSpawn& s = st.spawns[ref];
     s.level = 0;
     ++s.seed;
 }
 
 std::map<uint32_t, std::pair<int, uint32_t>> dumpSpawns() {
-    std::lock_guard<std::mutex> lk(mutex_);
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
     std::map<uint32_t, std::pair<int, uint32_t>> out;
-    for (const auto& [id, s] : spawns_) out[id] = {s.level, s.seed};
+    for (const auto& [id, s] : st.spawns) out[id] = {s.level, s.seed};
     return out;
 }
 
 void restoreSpawns(const std::map<uint32_t, std::pair<int, uint32_t>>& m) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    spawns_.clear();
-    for (const auto& [id, s] : m) spawns_[id] = {s.first, s.second};
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    st.spawns.clear();
+    for (const auto& [id, s] : m) st.spawns[id] = {s.first, s.second};
 }
 
 void setListGlobal(uint32_t glob, double value) {
-    std::lock_guard<std::mutex> lk(mutex_);
-    globals_[glob] = value;
+    State& st = state();
+    std::lock_guard<std::mutex> lk(st.mutex);
+    st.globals[glob] = value;
 }
 
 double listGlobal(const EsmFile& esm, uint32_t glob) {
     {
-        std::lock_guard<std::mutex> lk(mutex_);
-        if (auto it = globals_.find(glob); it != globals_.end()) return it->second;
+        State& st = state();
+        std::lock_guard<std::mutex> lk(st.mutex);
+        if (auto it = st.globals.find(glob); it != st.globals.end()) return it->second;
     }
     std::vector<SubRecord> subs;
     std::vector<uint8_t> scratch;

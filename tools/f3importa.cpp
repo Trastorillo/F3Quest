@@ -12,7 +12,7 @@
 #include "coop_player.h"
 
 #include "data/dds.h"
-#include "data/fos.h"
+#include "data/fos_write.h"
 #include "world/export_pc.h"
 #include "world/facegen.h"
 #include "world/import_pc.h"
@@ -147,6 +147,7 @@ int exportChecks(const EsmFile& esm, const QuestDb& db, const Bytes& fos, int br
 
 int importaCommand(int argc, char** argv) {
     if (argc < 3) return 2;
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string dir = argv[2], extra = argc > 3 ? argv[3] : "";
     const bool real = extra.size() > 4 && extra.substr(extra.size() - 4) == ".fos", log = real || extra == "log";
     EsmFile esm;
@@ -401,7 +402,7 @@ int importaCommand(int argc, char** argv) {
         namespace fs = std::filesystem;
         const fs::path root = fs::temp_directory_path() / ("f3importa_" + std::to_string(uint64_t(seconds() * 1e6))), in = root / "importar";
         fs::create_directories(in);
-        for (const auto& [name, bytes] : {std::pair<std::string, Bytes>{"000.fos", fos}, {"001.fos", Bytes(5000, 'x')}, {"002.fos", fos2}})
+        for (const auto& [name, bytes] : {std::pair<std::string, Bytes>{"000.fos", fos}, {"001.fos", Bytes(5000, 'x')}, {"002.fos", fos3}})
             std::ofstream(in / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
         SaveStore store((root / "partidas").string());
         const bool before = pcSavesWaiting(in.string());
@@ -417,6 +418,23 @@ int importaCommand(int argc, char** argv) {
         const std::string next = store.newName();
         const PcImport again = importPcSaves(esm, in.string(), store);
         check(again.done == 1 && again.failed == 0 && store.read(next, back) && back == mine && store.list().size() == 3, "una de las gafas vuelve idéntica, sin pisar ninguna");
+        // La primera, jugada aquí y devuelta con Export; la otra, sin jugar, no hace falta
+        {
+            Player g(esm, db, "Alice");
+            Bytes first;
+            store.read(list[0].name, first);
+            g.start();
+            check(g.w->loadGame(first, &err), "se juega una de las traídas " + err);
+            g.w->cellReady(true), play(g, 2), g.cs.addItem(P, stim, 3, true);
+            store.write(store.newName(), g.w->saveGame());
+            const std::string before = FaceState::get().save();
+            const PcExports x = exportPcSaves(esm, store), y = exportPcSaves(esm, store);
+            int fosses = 0;
+            std::error_code none;
+            for (const auto& f : fs::directory_iterator(root / "partidas" / "pc" / "salida", none)) fosses += f.path().extension() == ".fos" && packPcSave(esm, slurp(f.path().u8string())).size() > 100;
+            check(x.done == 1 && !x.failed && !x.noBase && y.done == 1 && y.log.empty() && fosses == 1, "de las cuatro, la que se ha jugado sale en .fos (" + x.log + ")");
+            check(FaceState::get().save() == before, "sin tocar la partida en marcha");
+        }
         fs::remove_all(root);
     }
     std::mt19937 dice(7);
@@ -498,6 +516,25 @@ int importaCommand(int argc, char** argv) {
     const int others = failures;
     const int bad = exportChecks(esm, db, fos3, 2, "", false);
     failures = others + bad;
+    {
+        // Una partida de PC en la que la ficha del jugador sigue siendo la del juego
+        FosFile f;
+        f.open(fos3), f.read(esm);
+        FosPatch bare(f, esm);
+        for (const FosForm& x : f.forms)
+            if (x.type == FosForm::kNpc && x.id == 7) bare.set(x, x.flags & ~2u, Bytes(x.data + 25, x.data + x.size));
+        const Bytes early = bare.build();
+        Player g(esm, db, "Alice");
+        g.start();
+        if (check(g.w->loadGame(packPcSave(esm, early, &err), &err), "una partida de PC muy temprana " + err)) {
+            g.cs.player().setLevel(11);
+            const PcExport e = exportPcSave(esm, db, early, g.w->saveGame());
+            FosFile h;
+            FosPlayer me;
+            check(h.open(e.fos) && h.read(esm) && readFosPlayer(h, [&](uint32_t id) { const Record* r = esm.byFormId(id); return r ? r->type : 0u; }, me) && me.level == 11 && h.level == 11 && me.hasBase && me.name == "Mar\xC3\xAD" "a",
+                  "el nivel llega aunque no trajera la ficha " + e.error);
+        }
+    }
     const PcExport no = exportPcSave(esm, db, fos, again);
     check(no.fos.empty() && !no.error.empty(), "con un jugador que no se entiende entero no se toca: " + no.error);
     std::puts("== una partida larga");

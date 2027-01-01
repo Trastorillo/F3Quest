@@ -178,7 +178,10 @@ int exportChecks(const EsmFile& esm, const QuestDb& db, const Bytes& fos, int br
     w.dropItem(rifle, 1, 0.5f), w.dropItem(stim, 3, 1);
     if (!p.cs.perkRank(sniper)) p.cs.addPerk(sniper);
     p.cs.modAV(P, av::Karma, -30), p.cs.damageAV(P, av::Health, 25), p.cs.setAV(P, av::Repair, p.cs.getBaseAV(P, av::Repair) + 3);
-    p.cs.rewardXP(40);
+    {
+        ActorStats& me = p.cs.player();
+        me.setLevel(me.level() + 1), me.setBase(av::XP, me.xpForLevel(me.level()) + 40);
+    }
     const Record* shop = esm.byEditorId("MegatonCratersideSupply");
     int opened = 0, filled = 0, killed = 0, taken = 0;
     for (const Record* r : shop ? esm.cellChildren(*shop) : std::vector<const Record*>()) {

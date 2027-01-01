@@ -18,6 +18,7 @@ namespace f3 {
 
 class EsmFile;
 class QuestDb;
+class SaveStore;
 
 // Lo que se compara, sacado de una partida cargada
 using PcItems = std::map<uint32_t, std::pair<int, float>>;  // objeto -> cuántos y su estado (0-1)
@@ -58,5 +59,15 @@ PcExport exportPcSave(const EsmFile& esm, const QuestDb& db, const std::vector<u
 uint64_t pcBaseOf(const std::vector<uint8_t>& save);
 uint64_t pcHash(const std::vector<uint8_t>& fos);
 std::string pcBasePath(const std::string& saves, uint64_t hash);
+bool keepPcBase(const std::string& saves, const std::vector<uint8_t>& fos);  // lo guarda, si no estaba
+void keepPcBaseOf(const std::string& saves, const std::vector<uint8_t>& save);  // el que lleva dentro una recién traída, sin jugar
+
+// Export: de cada partida que vino del PC y se ha jugado aquí, su .fos en <saves>/pc/salida, con su nombre y su fecha. Las que
+// ya estaban hechas no se repiten, y las de partidas borradas se quitan
+struct PcExports {
+    int done = 0, failed = 0, noBase = 0;  // noBase: vino del PC, pero su .fos ya no está
+    std::string log;
+};
+PcExports exportPcSaves(const EsmFile& esm, const SaveStore& store);
 
 }  // namespace f3

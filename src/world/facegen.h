@@ -182,6 +182,8 @@ std::vector<uint8_t> encodeDxt1Dds(const Image& img);
 class FaceState {
 public:
     static FaceState& get();
+    // Mientras viva lo que devuelve, este hilo tiene las suyas, vacías: para leer partidas sin tocar la que se juega (export_pc.cpp)
+    static std::shared_ptr<void> apart();
 
     // Jugador. Sin nada puesto, playerLook() devuelve false y el jugador sale como en el ESM.
     bool playerLook(ActorLook& out) const;

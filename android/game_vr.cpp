@@ -18,6 +18,7 @@
 #include "data/esm.h"
 #include "menu_box.h"
 #include "vr_text.h"
+#include "world/export_pc.h"
 #include "world/game_world.h"
 #include "world/help_signal.h"
 #include "world/menu_buttons.h"
@@ -160,7 +161,9 @@ struct GameVr::Impl : public f3::GameView {
         waitWrite();
         std::vector<uint8_t> bytes;
         std::string err;
-        if (!store.read(name, bytes, &err) || !world->loadGame(bytes, &err)) {
+        const bool got = store.read(name, bytes, &err);
+        if (got) f3::keepPcBaseOf(store.dir(), bytes);
+        if (!got || !world->loadGame(bytes, &err)) {
             GLOGE("partida: no se carga %s: %s", name.c_str(), err.c_str());
             notice("The save could not be loaded");
             return false;

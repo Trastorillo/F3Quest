@@ -711,9 +711,17 @@ std::string bakeFaceTexture(const GameData& gd, const std::string& baseTexture, 
 
 // ------------------------------------------------------------------ estado de la partida
 
+static thread_local FaceState* tlFaces = nullptr;
+
 FaceState& FaceState::get() {
     static FaceState s;
-    return s;
+    return tlFaces ? *tlFaces : s;
+}
+
+std::shared_ptr<void> FaceState::apart() {
+    FaceState* prev = tlFaces;
+    tlFaces = new FaceState;
+    return std::shared_ptr<void>(tlFaces, [prev](void* p) { tlFaces = prev, delete static_cast<FaceState*>(p); });
 }
 
 bool FaceState::playerLook(ActorLook& out) const {

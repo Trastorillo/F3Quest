@@ -7,6 +7,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <memory>
 
 #include "data/esm.h"
 
@@ -47,6 +48,7 @@ double listGlobal(const EsmFile& esm, uint32_t glob);
 
 // id es una lista o un registro: el registro del tipo pedido que le toca (0 si no hay)
 uint32_t pickLeveled(const EsmFile& esm, uint32_t id, uint32_t wantType, int depth = 0);
+std::shared_ptr<void> leveledApart();  // mientras viva, este hilo tiene lo suyo (como FaceState::apart)
 // ¿La plantilla de este personaje sale de una lista?
 bool usesLeveledTemplate(const EsmFile& esm, uint32_t base);
 
