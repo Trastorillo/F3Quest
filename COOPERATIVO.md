@@ -974,11 +974,14 @@ Se prueba con `f3info red tres salas|mundo|local <Data>` y `f3info red tres pele
   las gafas de todos y vale la primera; las tiendas se abren a quien habló. Misiones, objetivos, experiencia y notas llegan a todos. Para cruzar a otro sitio se pregunta
   al anfitrión. Las voces son las del juego: hablan a uno, no a un grupo.
 - **Caer** no echa de la partida: a los 5 s se levanta al lado del anfitrión.
+- **Tranquility Lane (MQ04)**: el invitado puede pegar a los nueve vecinos (`GameWorld::guestTarget`), que es lo que pide Betty; a nadie más que no sea enemigo del
+  anfitrión. Los objetos de una misión que no llevan la marca del juego, como la ropa de Janet, van a la mochila del anfitrión (`missionThing`): los guiones solo miran ahí.
+  En una visita normal, el invitado no puede cogerlos ni pegar a los vecinos.
 - **Si el anfitrión carga otra partida**, los invitados se quedan y vuelven a entrar con su personaje como estaba en ella.
 - **La voz** se enciende sola al entrar. Cada uno la puede quitar.
 - **Saltarse el Refugio** (`world/skip_vault.cpp`): en la partida nueva. Las etapas las ponen los guiones del juego, sin vídeos ni avisos, y la partida queda como al salir
   jugándolo. Desde el resumen se puede abrir la campaña: cada uno hace su ficha a la vez, y aparece en la entrada al acabar.
 
-Se prueba con `f3info red tres cuatro|campana|fuera <Data>` y `servidor/prueba/cuatro.mjs`.
+Se prueba con `f3info red tres cuatro|campana|betty|fuera <Data>` (`betty <Data> pelea`, con combate) y `servidor/prueba/cuatro.mjs`.
 
 **Sin comprobar [S]:** cuatro gafas de verdad, una historia larga entre varios, y el rendimiento con tres cuerpos más.

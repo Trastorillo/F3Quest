@@ -879,6 +879,81 @@ ruta MQ04 el patín de Mabel
  hecha MQ04 40 170
  es MQ04.Task3Complete 2
 
+ruta MQ04 Janet: convencerla hablando
+ etapa MQ03 70
+ ir MQ04PlayerPod 2
+ poner VaultSuit112
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+ hablar OldLadyDithersRef GREETING
+ hecha MQ04 10
+ hablar BettyRef MQ04GameNo2 MQ04GameDetailsThatsIt MQ04GameDetailsCrazy MQ04GameDetailsWhosTimmy MQ04GameDetailsWhatKindOfGame
+ hecha MQ04 15
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ hecha MQ04 20 60
+ hablar BettyRef MQ04Betty1QNextTaskAccept MQ04Betty1QNextTaskAcceptMean MQ04Betty1Q1WhatElse MQ04Betty1Q1CantDoThis
+ hecha MQ04 25
+ hablar JanetRockwellRef MQ04JanetSPEECHCHALLENGE
+ es MQ04.Task2Complete 1
+ hecha MQ04 30 200
+
+ruta MQ04 Janet: la ropa del sótano, y volver arriba antes que ella
+ etapa MQ03 70
+ ir MQ04PlayerPod 2
+ poner VaultSuit112
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+ hablar OldLadyDithersRef GREETING
+ hecha MQ04 10
+ hablar BettyRef MQ04GameNo2 MQ04GameDetailsThatsIt MQ04GameDetailsCrazy MQ04GameDetailsWhosTimmy MQ04GameDetailsWhatKindOfGame
+ hecha MQ04 15
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ hecha MQ04 20 60
+ hablar BettyRef MQ04Betty1QNextTaskAccept MQ04Betty1QNextTaskAcceptMean MQ04Betty1Q1WhatElse MQ04Betty1Q1CantDoThis
+ hecha MQ04 25
+ dar MQ04Undies 1
+ usar MQ04RockwellDeskRef
+ es MQ04.undiesplaced 1
+ hablar JanetRockwellRef MQ04RockwellBasementTrustMe
+ es MQ04.JanetFollow 1
+ ir MQ04RockwellDeskRef 0.6
+ hablar JanetRockwellRef MQ04JanetUndiesCheatingOnYou
+ ir RogerRockwellRef 1
+ hecha MQ04 30 200
+
+ruta MQ04 Janet: la ropa, que se la ponga, y volver arriba antes que ella
+ etapa MQ03 70
+ ir MQ04PlayerPod 2
+ poner VaultSuit112
+ usar MQ04PlayerPod
+ es MQ04.PlayerInTL 1 60
+ hecha MQ04 5
+ hablar OldLadyDithersRef GREETING
+ hecha MQ04 10
+ hablar BettyRef MQ04GameNo2 MQ04GameDetailsThatsIt MQ04GameDetailsCrazy MQ04GameDetailsWhosTimmy MQ04GameDetailsWhatKindOfGame
+ hecha MQ04 15
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ golpear TimmyNeusbaumRef
+ hecha MQ04 20 60
+ hablar BettyRef MQ04Betty1QNextTaskAccept MQ04Betty1QNextTaskAcceptMean MQ04Betty1Q1WhatElse MQ04Betty1Q1CantDoThis
+ hecha MQ04 25
+ dar MQ04Undies 1
+ usar MQ04RockwellDeskRef
+ es MQ04.undiesplaced 1
+ hablar JanetRockwellRef MQ04RockwellBasementTrustMe
+ es MQ04.JanetFollow 1
+ ir MQ04RockwellDeskRef 0.6
+ hablar JanetRockwellRef MQ04JanetUndiesWearingIt
+ ir RogerRockwellRef 1
+ hecha MQ04 30 200
+
 ruta MQ04 la salida de emergencia
  etapa MQ03 70
  ir MQ04PlayerPod 2

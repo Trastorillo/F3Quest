@@ -203,6 +203,159 @@ int campaign(const std::string& dir) {
     return 0;
 }
 
+// Alice abre su campaña en esa celda y Bob entra con un personaje nuevo
+bool joined(Room& r, const char* cell) {
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b;
+    a.w->alwaysPersuade = true, a.campaign = true;
+    a.go(t.form(cell)), b.go(t.form("Vault101a")), t.run(0.5);
+    a.picks = b.picks = false;
+    CHECK(r.raise(1), "Alice abre su campaña");
+    b.name = "Butch";
+    b.help.joinCode(a.help.relay().code());
+    t.until(40, [&] { if (b.w->menuOpen() && b.w->menu().text.compare(0, 24, help_text::whichHero(""), 0, 24) == 0) b.w->pressButton(0); return b.help.visit().away(); });
+    CharacterMenus& m = b.cs.menus();
+    for (int i = 0; i < 400 && b.w->makingHero(); ++i) {
+        b.w->cellReady(true), t.run(0.05);
+        if (m.open()) { m.input(MenuInput::Right), m.input(MenuInput::Accept); if (m.open()) m.input(MenuInput::Down); }
+        else if (b.w->menuOpen()) b.w->pressButton(0);
+    }
+    b.w->cellReady(true), t.run(0.5);
+    return b.w->together && !b.w->makingHero();
+}
+
+// Tranquility Lane (MQ04) entre dos: lo que hace el invitado en los encargos de Betty. red tres betty <Data>
+int betty(const std::string& dir) {
+    Room r;
+    if (!r.open(dir) || !r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b;
+    const auto form = [&](const char* e) { return t.form(e); };
+    const uint32_t mq = form("MQ04"), janet = form("JanetRockwellRef"), roger = form("RogerRockwellRef");
+    const auto stage = [&] { return a.w->quests().getStage(mq); };
+    const auto move = [&](const char* to) { a.call(0x109E, form(to)), a.w->cellReady(true); };
+    const auto follow = [&] { return t.until(20, [&] { b.w->cellReady(true); return b.space() == a.space(); }); };
+    CHECK(joined(r, "MegatonCratersideSupply"), "y entra Bob");
+    for (const char* cell : {"MQ04StartBench", "JanetRockwellRef", "MQ04RockwellDeskRef", "MarthaSimpsonRef", "MabelHendersonRef", "TimmyNeusbaumRef", "OldLadyDithersRef", "MQ04FailsafeTerminalRef"}) {
+        move(cell);
+        CHECK(follow(), std::string("Bob va detrás: ") + cell);
+        t.run(1);
+        const Record* x = t.esm.byFormId(a.w->refCell(form(cell)));
+        for (const Record* c : x ? t.esm.cellChildren(*x) : std::vector<const Record*>{}) {
+            const Record* base = t.esm.byFormId(a.w->baseOf(c->formId));
+            const bool mine = a.w->hasActivate(c->formId);
+            if (base && (mine || b.w->visitUsable(c->formId))) std::printf("     %06X %s %s  anfitrión %d  invitado %d %s\n", c->formId, fourccStr(base->type).c_str(), t.esm.editorId(*base).c_str(), mine, b.w->visitUsable(c->formId), b.w->useText(c->formId).c_str());
+        }
+    }
+    a.w->quests().setStage(mq, 15), t.run(1), a.w->quests().setStage(mq, 25), t.run(1);
+    move("RogerRockwellRef"), follow(), t.run(1);
+    CHECK(b.w->visitUsable(janet), "Bob puede hablar con Janet");
+    b.w->activate(janet);
+    CHECK(t.until(30, [&] { return b.w->menuOpen(); }), "le habla");
+    int say = -1;
+    for (size_t i = 0; i < b.w->menu().buttons.size(); ++i) if (b.w->menu().buttons[i].find("kissing") != std::string::npos) say = int(i);
+    CHECK(say >= 0, "y puede decirle lo de Roger");
+    if (say >= 0) b.w->pressButton(say);
+    for (int i = 0; i < 200 && stage() < 30; ++i) { t.run(1); if (b.w->menuOpen()) b.w->pressButton(int(b.w->menu().buttons.size()) - 1); }
+    CHECK(stage() == 30, "se separan: etapa " + std::to_string(stage()) + (a.w->conversationWith() ? ", sigue la charla" : ""));
+    (void)roger;
+    const auto take = [&](uint32_t id, const char* item, const char* at) {
+        move(at), follow(), t.run(1);
+        while (a.w->menuOpen()) a.w->pressButton(0), t.run(0.2);
+        b.w->activate(id), t.run(2);
+        CHECK(a.cs.itemCount(P, form(item)) == 1 && b.cs.itemCount(P, form(item)) == 0, std::string("lo que pide la misión se lo queda Alice, que es a quien miran los guiones: ") + item + ", Alice " + std::to_string(a.cs.itemCount(P, form(item))) + ", Bob " + std::to_string(b.cs.itemCount(P, form(item))) + " " + b.shownText);
+    };
+    take(0x9CCBA, "MQ04Undies", "MQ04MarthaStartMark");
+    take(0x65986, "MQ04Brochure", "MQ04TimmyStartMark");
+    take(0x9CCB9, "MQ04RollingPin", "MQ04JanetStartMark");
+    for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
+// Lo mismo con el combate de verdad (hacen falta los BSA): los golpes de Bob cuentan, y el horno mata a Mabel. red tres betty <Data> pelea
+int bettyFight(const std::string& dir) {
+    for (const bool oven : {false, true}) {
+        const char* cell = oven ? "TLHendersonHouse" : "TLNeusbaumHouse";
+        Room r;
+        GameData gd;
+        std::string err;
+        if (!r.open(dir) || !openGameData(r.esm, dir, gd, &err)) return 1;
+        CellScene scene[2];
+        CollisionWorld col[2];
+        CombatWorld host(r.esm, gd), bobs(r.esm, gd);
+        CombatWorld* w[2] = {&host, &bobs};
+        for (int i = 0; i < 2; ++i) {
+            if (!buildCell(r.esm, gd, cell, scene[i], &err)) return std::puts(err.c_str()), 1;
+            col[i].build(scene[i]), placeActorsOnGround(scene[i], col[i]);
+            GameHooks h;
+            h.actors = &r.p(i).cs, h.character = &r.p(i).cs, h.combat = w[i];
+            r.p(i).w->setHooks(h);
+        }
+        if (!r.start()) return 1;
+        Table& t = *r.t;
+        Friend &a = t.a, &b = t.b;
+        const uint32_t mq = t.form("MQ04");
+        const auto stage = [&] { return a.w->quests().getStage(mq); };
+        const auto var = [&](uint32_t i) { return int(a.w->quests().getRemoteVar(mq, i)); };
+        const auto send = [&](const char* who, const char* to) {
+            ScriptCall c;
+            c.op = 0x109E, c.target = t.form(who), c.explicitTarget = true;
+            ScriptArg x;
+            x.kind = ScriptArg::kForm, x.form = t.form(to), c.args.push_back(x);
+            a.w->call(c);
+        };
+        if (oven) {
+            a.picks = false, a.go(t.form(cell)), a.w->cellReady(true), t.run(0.5);
+            host.setScene(&scene[0], &col[0]), t.run(0.5);
+            for (int s : {15, 25, 30, 35}) a.w->quests().setStage(mq, s), t.run(0.3);
+            send("MabelHendersonRef", "MQ04MabelStartMark"), t.run(1);
+            a.w->quests().setRemoteVar(t.form("MQ04MabelOvenRef"), 1, 2);
+            CHECK(t.until(200, [&] { if (a.w->menuOpen()) a.w->pressButton(0); return stage() >= 40; }), "Mabel va al horno, explota y la mata: etapa " + std::to_string(stage()) + ", Task3Complete " + std::to_string(var(15)) + ", muerta " + std::to_string(a.w->isDead(t.form("MabelHendersonRef"))));
+            for (int i = 0; i < 3; ++i) r.p(i).help.close();
+            continue;
+        }
+        CHECK(joined(r, cell), "Bob está en la campaña de Alice, en casa de Timmy");
+        for (int i = 0; i < 2; ++i) w[i]->setScene(&scene[i], &col[i]);
+        send("GeorgeNeusbaumRef", "MQ04GeorgeStartMark"), send("PatNeusbaumRef", "MQ04PatStartMark"), send("TimmyNeusbaumRef", "MQ04TimmyStartMark");
+        a.w->quests().setStage(mq, 15), t.run(1);
+        const uint32_t gun = t.form("Weap10mmPistol"), timmy = t.form("TimmyNeusbaumRef");
+        WeaponStats pistol;
+        if (!readWeapon(r.esm, gun, pistol)) return 1;
+        b.cs.addItem(P, gun, 1, true), b.cs.addItem(P, pistol.ammo, 200, true);
+        CHECK(bobs.equipPlayerWeapon(gun), "con una pistola");
+        host.steadyShots = true;
+        const auto shoot = [&](uint32_t id) {  // pegado a él, y apuntándole
+            const auto* x = host.combatant(id);
+            if (!x) return;
+            PlayerCombatInput in;
+            std::memcpy(in.feet, x->pos, sizeof in.feet);
+            in.feet[1] -= 80;
+            std::memcpy(in.eye, in.feet, sizeof in.eye), in.eye[2] += 120;
+            std::memcpy(in.muzzle, in.eye, sizeof in.eye);
+            in.muzzle[1] += 30, in.muzzle[2] = x->pos[2] + x->height * 0.6f;
+            std::memcpy(in.grip, in.muzzle, sizeof in.grip);
+            in.weaponPose = true;
+            b.w->setPlayerPos(in.feet, 0);
+            bobs.playerInput(in), t.run(0.5);
+            in.trigger = 1, bobs.playerInput(in), t.run(0.1);
+            in.trigger = 0, bobs.playerInput(in), t.run(0.5);
+        };
+        int shots = 0;
+        for (; shots < 20 && stage() < 20; ++shots) shoot(timmy);
+        CHECK(stage() == 20 && var(10) == 3 && !host.isDead(timmy), "Bob le pega a Timmy hasta que llora: etapa " + std::to_string(stage()) + ", tras " + std::to_string(shots) + " tiros");
+        a.w->quests().setStage(mq, 50), t.run(0.5);
+        for (const char* who : {"GeorgeNeusbaumRef", "PatNeusbaumRef"}) {
+            const int was = var(16);
+            for (shots = 0; shots < 40 && !host.isDead(t.form(who)); ++shots) shoot(t.form(who));
+            t.run(0.5);
+            CHECK(host.isDead(t.form(who)) && var(16) == was + 1, std::string("y como Slasher, cuenta: ") + who + ", " + std::to_string(var(16)) + " de 8, tras " + std::to_string(shots) + " tiros");
+        }
+        CHECK(a.w->guestTarget(t.form("MabelHendersonRef")) && !a.w->guestTarget(t.form("BettyRef")) && !a.w->guestTarget(t.form("LucasSimmsRef")) && !b.w->guestTarget(timmy), "solo los vecinos: ni Betty, ni nadie de fuera");
+        for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    }
+    return 0;
+}
+
 // Partida nueva saltándose el Refugio (skip_vault.cpp), y una campaña abierta antes de hacer el personaje
 int outside(const std::string& dir) {
     Room r;

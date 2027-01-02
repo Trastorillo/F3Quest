@@ -218,7 +218,17 @@ void GameWorld::settleArrivals(uint32_t space) {
 bool GameWorld::crossAway(uint32_t id) {
     RefState* a = ref(id);
     const Package* p = package(a->current);
-    if (!p || (p->type != kTravel && p->type != kEscort) || hooks_.combat->isRestrained(id) || isUnconscious(id)) return false;
+    if (!p || hooks_.combat->isRestrained(id) || isUnconscious(id)) return false;
+    // Quien va a hablar con otro que está donde el jugador entra por la puerta y sigue andando. Sin esto, si el jugador subía del
+    // sótano antes que Janet, ella se quedaba abajo y los Rockwell no se separaban nunca (MQ04)
+    if (p->type == kDialogue && p->locType != 0 && p->locType != 1 && chatPackage(p->id)) {
+        const RefState* t = ref(p->target);
+        const uint32_t door = t && t->enabled && here(*t) && !isDead(p->target) ? doorBetween(spaceOf(*a), spaceOf(*t), a->pos) : 0;
+        if (!door || !ref(door)->teleport) return false;
+        passDoor(id, door);
+        return true;
+    }
+    if (p->type != kTravel && p->type != kEscort) return false;
     uint32_t cell = 0;
     float pos[3], radius = 0;
     if (!packagePlace(*a, *p, cell, pos, radius)) return false;

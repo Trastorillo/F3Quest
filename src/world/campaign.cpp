@@ -199,6 +199,13 @@ void GameWorld::partyAsks(int seat, const std::string& who, const Party& p) {
     if (!ask(help_text::doorAsk(who, to ? placeName(to->cell) : ""), {"Go", "Not now"}, answer)) no(0);
 }
 
+// Los vecinos de Tranquility Lane: los encargos de Betty son pegarles y matarlos, y entre todos los hace cualquiera. Ella no es de los suyos
+bool GameWorld::guestTarget(uint32_t id) {
+    if (!together || visiting_) return false;
+    const Record* f = esm_.byEditorId("TranquilityLaneFaction");
+    return f && factionRank(id, f->formId) >= 0;
+}
+
 // Un comerciante: la tienda, a quien le estaba hablando
 bool GameWorld::shopForGuest(uint32_t merchant) {
     if (!together || visiting_ || !trade || talkSeat_ < 0) return false;
