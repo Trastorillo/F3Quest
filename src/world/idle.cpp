@@ -193,7 +193,9 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int an
     if (idle.empty()) {
         if (it != playing_.end() && it->second.clip.anim) {
             Play& p = it->second;
-            if (!running(p)) { playing_.erase(it); return 0; }
+            if (!running(p) || (p.shown < 0 && p.clip.anchor < 0)) { playing_.erase(it); return 0; }  // o no ha llegado a verse
+            p.cut.clear();
+            if (now - p.lastAt < 0.2 && now - std::max(p.start, p.shown) < kFade) p.cut = p.last;
             p.from = p.clip;
             p.fromStart = p.start;
             p.clip = Clip();
@@ -210,6 +212,7 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int an
     if (anchor >= 0) c.loops = 1;
     if (!match.empty()) c.match = load(match).anim;
     Play n;
+    if (it != playing_.end() && now - it->second.lastAt < 0.2 && now - std::max(it->second.start, it->second.shown) < kFade) n.cut = std::move(it->second.last);
     if (it != playing_.end() && running(it->second)) {
         Play& p = it->second;
         if (p.clip.anim == c.anim) return c.anim->duration;
@@ -227,7 +230,7 @@ void IdlePlayer::since(uint32_t ref, float seconds) {
 }
 
 void IdlePlayer::hold(float dt) {
-    for (auto& [ref, p] : playing_) p.start += dt, p.fromStart += dt;
+    for (auto& [ref, p] : playing_) p.start += dt, p.fromStart += dt, p.lastAt += dt, p.shown += p.shown < 0 ? 0 : dt;
     for (auto& [ref, b] : base_) b.start += dt;
 }
 
@@ -262,6 +265,7 @@ float IdlePlayer::sit(uint32_t ref, SitPhase phase, const SeatClips& c, double n
         if (const auto b = base_.find(ref); d > 0 && b != base_.end()) {
             Play& p = playing_[ref];
             p.seat = b->second.clip, p.seatStart = b->second.start;
+            p.cut.clear();
             if (!p.from.anim) p.from = p.seat, p.fromStart = p.seatStart, p.seat = Clip();
         }
         if (d > 0) playing_[ref].clip.hold = true;
@@ -273,6 +277,7 @@ float IdlePlayer::sit(uint32_t ref, SitPhase phase, const SeatClips& c, double n
     if (it == playing_.end() || !it->second.clip.hold) return 0;
     // El actor ya está en la marca: lo que queda de la animación, contado desde su final, se funde con el reposo
     Play& p = it->second;
+    p.cut.clear();
     p.from = p.clip;
     p.from.anchor = 1;
     p.from.match = nullptr;
@@ -304,15 +309,24 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     const bool rest = world.size() == skel.nodes.size();
     if (!p.clip.anim) {  // saliendo
         if (t >= kFade || !rest) { playing_.erase(it); return any; }
-        over(p.from, p.from.time(float(now - p.fromStart)), w);
+        if (p.cut.size() == world.size()) w = p.cut;
+        else over(p.from, p.from.time(float(now - p.fromStart)), w);
         blend(world, w, 1 - t / kFade);
+        p.last = world;
+        p.lastAt = now;
         return true;
     }
     const float len = p.clip.length();
     if (len >= 0 && t >= len && !p.clip.hold) { playing_.erase(it); return any; }
     over(p.clip, p.clip.time(t), w);
-    if (t < kFade) {
-        if (p.from.anim && p.seat.anim && p.from.anchor < 0)  // un gesto de sentado
+    if (p.shown < 0) {
+        p.shown = p.clip.anchor < 0 && t < 2 * kFade ? now : p.start;
+        if (p.shown > p.start + 0.1) p.from = Clip(), p.cut.clear();
+    }
+    const float in = float(now - p.shown);  // lo que lleva entrando
+    if (in < kFade) {
+        if (p.cut.size() == w.size()) f = p.cut;
+        else if (p.from.anim && p.seat.anim && p.from.anchor < 0)  // un gesto de sentado
             poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), f, -1, nullptr, p.seat.anim.get(), p.seat.time(float(now - p.seatStart)));
         else if (p.from.anim) over(p.from, p.from.time(float(now - p.fromStart)), f);
         else if (rest) f = world;
@@ -324,12 +338,13 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
                 for (NifXform& x : f) x = first[size_t(root)] * x;
         }
         if (f.size() == w.size()) {
-            blend(f, w, t / kFade);
+            blend(f, w, in / kFade);
             w.swap(f);
         }
     }
     if (len >= 0 && rest && !p.clip.hold && t > len - kFade) blend(w, world, 1 - (len - t) / kFade);
     world.swap(w);
+    if (in < kFade) p.last = world, p.lastAt = now;
     return true;
 }
 

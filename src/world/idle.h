@@ -75,6 +75,10 @@ private:
         double start = 0, fromStart = 0;
         Clip seat;  // al levantarse: la postura de sentado, debajo de from hasta que acaba de enlazar
         double seatStart = 0;
+        double shown = -1;  // desde cuándo se ve: al que llega andando, hasta que acaba el paso lo lleva la marcha
+        // Cortada a medio enlazar, la siguiente sale de la pose que se veía, no de la que llevaba debajo
+        std::vector<NifXform> last, cut;
+        double lastAt = -1;
     };
     Clip load(const std::string& idle);
     struct Prop { std::string model; NifModel nif; };
