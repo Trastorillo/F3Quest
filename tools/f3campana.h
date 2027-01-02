@@ -308,9 +308,16 @@ int bettyFight(const std::string& dir) {
             a.picks = false, a.go(t.form(cell)), a.w->cellReady(true), t.run(0.5);
             host.setScene(&scene[0], &col[0]), t.run(0.5);
             for (int s : {15, 25, 30, 35}) a.w->quests().setStage(mq, s), t.run(0.3);
+            // Aquí no hay vista que mueva la escena: al combate se le lleva donde anda, como hace ExteriorView::moveRef
+            const auto follow = [&] {
+                const uint32_t mabel = t.form("MabelHendersonRef");
+                const auto at = a.put.find(mabel);
+                const auto* x = host.combatant(mabel);
+                if (at != a.put.end() && x && !host.isDead(mabel)) host.placeActor(mabel, at->second.data(), x->yaw);
+            };
             send("MabelHendersonRef", "MQ04MabelStartMark"), t.run(1);
             a.w->quests().setRemoteVar(t.form("MQ04MabelOvenRef"), 1, 2);
-            CHECK(t.until(200, [&] { if (a.w->menuOpen()) a.w->pressButton(0); return stage() >= 40; }), "Mabel va al horno, explota y la mata: etapa " + std::to_string(stage()) + ", Task3Complete " + std::to_string(var(15)) + ", muerta " + std::to_string(a.w->isDead(t.form("MabelHendersonRef"))));
+            CHECK(t.until(200, [&] { if (a.w->menuOpen()) a.w->pressButton(0); follow(); return stage() >= 40; }), "Mabel va al horno, explota y la mata: etapa " + std::to_string(stage()) + ", Task3Complete " + std::to_string(var(15)) + ", muerta " + std::to_string(a.w->isDead(t.form("MabelHendersonRef"))));
             for (int i = 0; i < 3; ++i) r.p(i).help.close();
             continue;
         }
