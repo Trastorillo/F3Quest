@@ -662,14 +662,15 @@ double CharacterSystem::itemWorth(uint32_t form, float condition) {
     return in->health > 0 ? v * condition : v;
 }
 
-int CharacterSystem::price(uint32_t form, float condition, bool buying) {
+double CharacterSystem::price(uint32_t form, float condition, bool buying) {
     if (form == kCaps) return 1;
     const double barter = std::clamp(getAV(kPlayerRef, av::Barter), 0.0, 100.0) / 100, v = itemWorth(form, condition);
     if (buying) {
         const double p = v * (statsDb_.gmst("fBarterBuyBase", 1.55f) + statsDb_.gmst("fBarterBuyMult", -0.45f) * barter);
         return std::max(1, int(perkValue(entry::BuyPrice, p) + 0.5));
     }
-    return int(v * (statsDb_.gmst("fBarterSellBase", 0.45f) + statsDb_.gmst("fBarterSellMult", 0.45f) * barter) + 0.5);
+    const double p = v * (statsDb_.gmst("fBarterSellBase", 0.45f) + statsDb_.gmst("fBarterSellMult", 0.45f) * barter);
+    return p > 1 ? std::floor(p + 0.5) : std::floor(p * 10 + 0.5) / 10;
 }
 
 uint32_t CharacterSystem::stockOf(uint32_t merchant) {
@@ -682,35 +683,44 @@ int CharacterSystem::merchantCaps(uint32_t merchant) {
     return inventory(box).count(kCaps) + (box != merchant ? inventory(merchant).count(kCaps) : 0);
 }
 
-bool CharacterSystem::trade(uint32_t merchant, uint32_t form, bool buying) {
+// La cuenta de todo el trato se redondea al final, como en el juego: diez balas de media chapa son cinco
+int CharacterSystem::dealTotal(uint32_t merchant, const Lot& buys, const Lot& sells) {
+    Inventory &stock = inventory(stockOf(merchant)), &mine = playerInventory();
+    double total = 0;
+    for (const auto& [f, n] : buys) total += price(f, stock.condition(f), true) * n;
+    for (const auto& [f, n] : sells) total -= price(f, mine.condition(f), false) * n;
+    return int(std::floor(total + 1e-6));
+}
+
+bool CharacterSystem::deal(uint32_t merchant, const Lot& buys, const Lot& sells) {
     const uint32_t box = stockOf(merchant);
-    if (!items_.item(form) || form == kCaps) return false;
-    WorldServices* ws = query ? query->services() : nullptr;
-    if (buying) {
-        const int cost = price(form, inventory(box).condition(form), true);
-        if (!inventory(box).count(form)) return false;
-        if (playerInventory().count(kCaps) < cost) {
-            notice("You don't have enough caps");
-            return false;
-        }
-        if (ws && ws->barterWithFriend(merchant, form, cost, true)) return true;  // de visita
-        if (transfer(box, form, 1, true, true) != 1) return false;
-        removeItem(kPlayerRef, kCaps, cost, true);
-        inventory(box).add(kCaps, cost);
-        return true;
+    if (buys.empty() && sells.empty()) return false;
+    for (const auto& [f, n] : buys)
+        if (const ItemInfo* in = items_.item(f); !in || !in->lootable() || f == kCaps || n <= 0 || inventory(box).count(f) < n) return false;
+    for (const auto& [f, n] : sells)
+        if (!items_.item(f) || f == kCaps || n <= 0 || !mayGive(f) || playerInventory().count(f) < n) return false;
+    const int total = dealTotal(merchant, buys, sells);
+    if (playerInventory().count(kCaps) < total) {
+        notice("You don't have enough caps");
+        return false;
     }
-    const int pay = price(form, playerInventory().condition(form), false);
-    if (merchantCaps(merchant) < pay) {
+    if (merchantCaps(merchant) < -total) {
         notice("They don't have enough caps");
         return false;
     }
-    if (const ItemInfo* in = items_.item(form); ws && !in->quest && in->playable && !actor(kPlayerRef).locked.count(form) &&
-                                                ws->barterWithFriend(merchant, form, pay, false)) return true;
-    if (transfer(box, form, 1, false, true) != 1) return false;
-    const int fromBox = std::min(pay, inventory(box).count(kCaps));
-    if (fromBox > 0) inventory(box).remove(kCaps, fromBox);
-    if (pay > fromBox) inventory(merchant).remove(kCaps, pay - fromBox);
-    if (pay > 0) addItem(kPlayerRef, kCaps, pay, true);
+    WorldServices* ws = query ? query->services() : nullptr;
+    if (ws && ws->dealWithFriend(merchant, buys, sells, total)) return true;  // de visita
+    for (const auto& [f, n] : sells) transfer(box, f, n, false, true);
+    for (const auto& [f, n] : buys) transfer(box, f, n, true, true);
+    if (total > 0) {
+        removeItem(kPlayerRef, kCaps, total, true);
+        inventory(box).add(kCaps, total);
+    } else if (total < 0) {
+        const int fromBox = std::min(-total, inventory(box).count(kCaps));
+        if (fromBox > 0) inventory(box).remove(kCaps, fromBox);
+        if (-total > fromBox) inventory(merchant).remove(kCaps, -total - fromBox);
+        addItem(kPlayerRef, kCaps, -total, true);
+    }
     return true;
 }
 

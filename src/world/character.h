@@ -308,8 +308,14 @@ public:
     // ---- Comercio, reparar y soltar
     static constexpr uint32_t kCaps = 0xF, kLockpick = 0xA, kPipBoy = 0x15038, kPipBoyGlove = 0x25B83;
     double itemWorth(uint32_t form, float condition);
-    int price(uint32_t form, float condition, bool buying);
-    bool trade(uint32_t merchant, uint32_t form, bool buying);  // una unidad
+    double price(uint32_t form, float condition, bool buying);  // lo que no llega a una chapa va por décimas
+    using Lot = std::vector<std::pair<uint32_t, int>>;          // objeto y cuántos
+    int dealTotal(uint32_t merchant, const Lot& buys, const Lot& sells);  // lo que paga el jugador; negativo, lo que le dan
+    bool deal(uint32_t merchant, const Lot& buys, const Lot& sells);      // todo de una vez, con las chapas de la diferencia
+    bool trade(uint32_t merchant, uint32_t form, bool buying) {           // una unidad
+        return buying ? deal(merchant, {{form, 1}}, {}) : deal(merchant, {}, {{form, 1}});
+    }
+    bool mayGive(uint32_t form);           // se puede dejar o vender
     int merchantCaps(uint32_t merchant);
     uint32_t stockOf(uint32_t merchant);   // de dónde sale lo que vende
     float repairLimit(uint32_t who);       // hasta qué estado sabe reparar (0-1)

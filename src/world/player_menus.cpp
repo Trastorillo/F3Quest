@@ -55,6 +55,7 @@ void CharacterMenus::start(Kind k, uint32_t ref) {
     sel_ = side_ = step_ = 0;
     contacts_ = public_ = dev_ = false;
     deleting_.clear();
+    startGoods();
     touch();
 }
 
@@ -202,15 +203,6 @@ bool CharacterMenus::inputPlayer(MenuInput in, const Row* row) {
             }
             return true;
         }
-        case kBarter:
-            if (left || right || in == MenuInput::NextTab || in == MenuInput::PrevTab) side_ = 1 - side_, sel_ = 0;
-            else if (ok && row) cs_.trade(container_, row->id, side_ == 0);
-            else if (in == MenuInput::Back) {
-                cs_.closeMenu();
-                return true;
-            }
-            clampSelection();
-            return true;
         case kRepair:
             if (ok && row) cs_.repairBy(row->id, container_);
             else if (in == MenuInput::Back) {
@@ -639,6 +631,10 @@ void CharacterMenus::pointLine(int line) {
 }
 
 void CharacterMenus::pointPin(float at) {
+    if (amountOf_) {  // la regla de la cantidad
+        if (const int to = int(std::lround(at * float(amountMax_))); to != amount_) amount_ = to, touch();
+        return;
+    }
     const int to = std::clamp(int(std::lround(at * 90)) * 2, 0, 180);
     if (kind_ != kLockpick || to == pin_) return;
     pin_ = to, turned_ = -1;
@@ -649,6 +645,11 @@ void CharacterMenus::pointTab(int top, int sub) {
     // Lo que esté a medias en la página se deja: si no, las pestañas serían para ello
     cursor_ = free_ = snap_ = reading_ = false;
     limb_ = -1, travel_ = 0;
+    if (goodsMenu()) {  // arriba, los dos lados; debajo, los tipos
+        if (top) input(MenuInput::Right);
+        if (sub) input(sub > 0 ? MenuInput::NextTab : MenuInput::PrevTab);
+        return;
+    }
     for (int i = 0; i < std::abs(top); ++i) input(top > 0 ? MenuInput::NextTab : MenuInput::PrevTab);
     if (item_ && sub) item_ = 0, sel_ = itemSel_;
     for (int i = 0; i < std::abs(sub); ++i) input(sub > 0 ? MenuInput::Right : MenuInput::Left);
@@ -979,27 +980,6 @@ bool CharacterMenus::buildPlayer(MenuScreen& s, std::vector<Row>* rows) const {
             }
             s.info.push_back("Each miss tells you how many letters are in the right place.");
             s.footer = "TRIES: " + pad(tries_) + "   A: TRY   B: EXIT";
-            return true;
-        }
-        case kBarter: {
-            s.title = cs_.formName(cs_.baseOf(container_));
-            s.tabs = {"BUY", "SELL"};
-            s.tab = side_;
-            const Inventory& inv = side_ == 0 ? cs_.inventory(cs_.stockOf(container_)) : cs_.playerInventory();
-            int k = 0;
-            for (const InvEntry& e : inv.items()) {
-                const ItemInfo* in = cs_.items().item(e.form);
-                if (!in || !in->playable || in->quest || e.form == CharacterSystem::kCaps || in->kind == ItemKind::Note) continue;
-                MenuLine l;
-                l.text = in->name + (e.count > 1 ? " (" + pad(e.count) + ")" : "");
-                l.value = pad(cs_.price(e.form, e.condition, side_ == 0));
-                l.mark = side_ == 1 && e.equipped;
-                if (k++ == sel_) itemInfo(*in, &e, s.info);
-                ADD_ROW(l, (Row{kRowItem, e.form, 0}));
-            }
-            if (s.lines.empty()) s.lines.push_back({"(NOTHING)", "", false});
-            s.footer = "CAPS: YOU " + pad(cs_.playerInventory().count(CharacterSystem::kCaps)) + "  THEM " +
-                       pad(cs_.merchantCaps(container_));
             return true;
         }
         case kRepair: {

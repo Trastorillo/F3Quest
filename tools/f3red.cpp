@@ -880,6 +880,11 @@ void testWorld() {
         bool no = true;
         for (size_t n = 0; n < whole.size(); ++n) no = no && !unpackDeal({whole.begin(), whole.begin() + long(n)}, bad);
         Deal none = d, many = d;
+        Deal trade;
+        trade.what = Deal::What::kOffer, trade.ref = 0x1234, trade.price = -250, trade.given = 2, trade.items = {{5, 3, 0.5f}, {6, 1, 1}, {7, 40, 1}};
+        Deal over = trade;
+        over.given = 4;
+        check(unpackDeal(packDeal(trade), back) && back.what == Deal::What::kOffer && back.price == -250 && back.given == 2 && back.items.size() == 3 && back.items[2].count == 40 && !unpackDeal(packDeal(over), bad), "un trato entero, con lo que da, lo que se lleva y la diferencia");
         none.what = Deal::What::kTake, none.items.clear();
         many.items.assign(1, {5, kMaxGoods + 1, 1});
         check(no && !unpackDeal(packDeal(none), bad) && !unpackDeal(packDeal(many), bad), "cortado, sin decir qué, o con una cantidad imposible, no vale");

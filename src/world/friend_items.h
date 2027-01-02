@@ -61,7 +61,7 @@ public:
     void putIn(uint32_t box, uint32_t form, int n, float condition) override;
     void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) override;
     void askShop(uint32_t merchant) override;
-    void barter(uint32_t merchant, uint32_t form, int price, bool buying) override;
+    void barter(uint32_t merchant, const std::vector<std::pair<uint32_t, int>>& buys, const std::vector<std::pair<uint32_t, int>>& sells, int total) override;
     void refuse(bool leaving) override;
     void use(const f3net::Use& u) override;
     void doorChanged(uint32_t ref, bool open) override;
@@ -88,9 +88,10 @@ private:
     void showInside(GameWorld& w, uint32_t box);
     void showShop(GameWorld& w, uint32_t merchant);
     void sendInside(GameWorld& w, uint32_t box);
-    void hostTrade(GameWorld& w, const Deal& d);
+    void hostTrade(GameWorld& w, const Deal& d);     // de uno en uno: los invitados con la 4.1 o anterior
+    void hostDeal(GameWorld& w, const Deal& d);
     void hostUse(GameWorld& w, const f3net::Use& u);
-    bool answered(const Deal& d);                // era de un trato pedido: ya no está pendiente
+    bool answered(const Deal& d);                // es del trato pedido: ya no está pendiente
     void asHost(GameWorld& w, const Deal& d);
     void asGuest(GameWorld& w, const Deal& d);
     void toPlayer(GameWorld& w, const Deal& d);
@@ -112,7 +113,9 @@ private:
     uint32_t shown_ = 0;                         // anfitrión: el que está mirando el invitado
     uint32_t shop_ = 0;                          // y de qué comerciante es, si está comprando
     bool askedShop_ = false;                     // asked_ es un comerciante
-    std::vector<Deal> pending_;                  // tratos pedidos sin contestar: sus chapas y sus cosas ya están comprometidas
+    Deal offer_;                                 // trato pedido sin contestar, si tiene objetos: no se pide otro hasta entonces
+    std::chrono::steady_clock::time_point offeredAt_{};
+    bool offerLate_ = false;                     // ya se ha dicho que no contestan
     bool askFirst_ = false, lookOnly_ = false, lockerOpen_ = false;
     bool boxNews_ = false, refused_ = false, changed_ = false;
 };
@@ -133,7 +136,7 @@ public:
     void putIn(uint32_t box, uint32_t form, int n, float condition) override { each_[0]->putIn(box, form, n, condition); }
     void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) override { each_[0]->drop(form, n, condition, cell, pos); }
     void askShop(uint32_t merchant) override { each_[0]->askShop(merchant); }
-    void barter(uint32_t merchant, uint32_t form, int price, bool buying) override { each_[0]->barter(merchant, form, price, buying); }
+    void barter(uint32_t merchant, const std::vector<std::pair<uint32_t, int>>& buys, const std::vector<std::pair<uint32_t, int>>& sells, int total) override { each_[0]->barter(merchant, buys, sells, total); }
     bool lookOnly() const override { return each_[0]->lookOnly(); }
     void refuse(bool leaving) override { each_[0]->refuse(leaving); }
     void toast(bool drunk) override { each_[0]->toast(drunk); }

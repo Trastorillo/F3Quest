@@ -119,12 +119,14 @@ void CharacterMenus::openContainer(uint32_t ref) {
     container_ = ref;
     side_ = 0;
     sel_ = 0;
+    startGoods();
     touch();
 }
 
 void CharacterMenus::close() {
     kind_ = kNone;
     item_ = 0;
+    startGoods();
     touch();
 }
 
@@ -177,8 +179,9 @@ void CharacterMenus::publicChanged() {
 }
 
 void CharacterMenus::boxChanged(uint32_t ref) {
-    if (!(kind_ == kContainer && container_ == ref) && !(kind_ == kBarter && (container_ == ref || cs_.stockOf(container_) == ref))) return;
-    clampSelection();
+    if (!goodsMenu() || (ref != CharacterSystem::kPlayerRef && container_ != ref && !(kind_ == kBarter && cs_.stockOf(container_) == ref))) return;
+    trimDeal();
+    if (!amountOf_ && !leaving_) selectGoods(shownForm_, shownPending_);
     touch();
 }
 
@@ -210,6 +213,7 @@ void CharacterMenus::input(MenuInput in) {
         zoom_ = zoom;
         return;
     }
+    if (goodsMenu()) return void(inputGoods(in, row));
     if (in == MenuInput::Map) in = MenuInput::NextTab;  // en los demás, al otro lado
     if (item_ && (in == MenuInput::NextTab || in == MenuInput::PrevTab)) item_ = 0, sel_ = itemSel_;
     if (kind_ == kPipBoy && !item_ && inputPipBoy(in, row)) return;
@@ -272,22 +276,6 @@ void CharacterMenus::input(MenuInput in) {
         }
         return;
     }
-
-    if (kind_ == kContainer) {
-        if (in == MenuInput::Left || in == MenuInput::Right || in == MenuInput::NextTab || in == MenuInput::PrevTab) {
-            side_ = 1 - side_;
-            sel_ = 0;
-        } else if (in == MenuInput::Accept && row && row->kind == kRowItem) {
-            cs_.transfer(container_, row->id, -1, side_ == 0);
-        } else if (in == MenuInput::Accept && row && row->kind == kRowTakeAll) {
-            std::vector<InvEntry> all = cs_.inventory(container_).items();
-            for (const InvEntry& e : all) cs_.transfer(container_, e.form, -1, true);
-        } else if (in == MenuInput::Back) {
-            cs_.closeMenu();
-            return;
-        }
-        clampSelection();
-    }
 }
 
 MenuScreen CharacterMenus::screen() const {
@@ -301,17 +289,20 @@ MenuScreen CharacterMenus::screen() const {
             if (k == sel_) s.selected = int(i);
             ++k;
         }
+    if (goodsMenu() && !amountOf_ && !leaving_) {
+        const Row* row = sel_ >= 0 && sel_ < int(rows.size()) ? &rows[size_t(sel_)] : nullptr;
+        shownForm_ = row ? row->id : 0, shownPending_ = row && row->index;
+    }
     s.pointing = pointing_, s.scroll = dragged_;
     return s;
 }
 
 void CharacterMenus::build(MenuScreen& s, std::vector<Row>* rows) const {
-    if (buildPlayer(s, rows)) return;
+    if (buildGoods(s, rows) || buildPlayer(s, rows)) return;
     switch (kind_) {
         case kPipBoy: buildPipBoy(s, rows); break;
         case kSpecial: buildSpecial(s, rows); break;
         case kTags: buildTags(s, rows); break;
-        case kContainer: buildContainer(s, rows); break;
         default: break;
     }
 }
@@ -372,40 +363,6 @@ void CharacterMenus::buildTags(MenuScreen& s, std::vector<Row>* rows) const {
         if (!d.empty()) s.info.push_back(d);
     }
     s.footer = "TAGGED " + std::to_string(tagPick_.size()) + "/" + std::to_string(tagCount_) + "   A: TAG";
-}
-
-void CharacterMenus::buildContainer(MenuScreen& s, std::vector<Row>* rows) const {
-    // Del bolsillo de alguien vivo (agachado) o de algo con dueño: es robar (character_crime.cpp)
-    const bool pocket = cs_.pickpocketing(container_);
-    const bool owned = !pocket && cs_.crimeOwnerOf(container_) != 0;
-    s.title = cs_.formName(cs_.baseOf(container_));
-    s.tabs = {pocket ? "THEIR POCKETS" : owned ? "CONTAINER (OWNED)" : "CONTAINER", "YOUR ITEMS"};
-    s.tab = side_;
-    Inventory& inv = side_ == 0 ? cs_.inventory(container_) : cs_.playerInventory();
-    const bool any = std::any_of(inv.items().begin(), inv.items().end(), [&](const InvEntry& e) {
-        const ItemInfo* in = cs_.items().item(e.form);
-        return in && in->lootable();
-    });
-    if (side_ == 0 && any && !pocket) {
-        MenuLine l;
-        l.text = owned ? "STEAL ALL" : "TAKE ALL";
-        ADD_ROW(l, (Row{kRowTakeAll, 0, 0}));
-    }
-    int k = side_ == 0 && any && !pocket ? 1 : 0;
-    for (const InvEntry& e : inv.items()) {
-        const ItemInfo* in = cs_.items().item(e.form);
-        if (!in || !in->lootable() || (!in->playable && side_ == 1)) continue;
-        MenuLine l;
-        l.text = in->name + (e.count > 1 ? " (" + std::to_string(e.count) + ")" : "");
-        l.mark = e.equipped;
-        if (pocket && !(side_ == 0 && e.equipped)) l.value = std::to_string(cs_.pickpocketChance(container_, e.form, 1)) + "%";
-        if (k++ == sel_) itemInfo(*in, &e, s.info);
-        ADD_ROW(l, (Row{kRowItem, e.form, 0}));
-    }
-    if (s.lines.empty()) s.lines.push_back({"(EMPTY)", "", false});
-    s.footer = pocket ? "A: STEAL (RISKY)   B: EXIT"
-               : owned ? "A: STEAL  STICK: SIDE  B: EXIT"
-                       : "A: MOVE  STICK: SIDE  B: EXIT";
 }
 
 void CharacterMenus::buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const {

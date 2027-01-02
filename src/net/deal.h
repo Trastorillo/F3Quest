@@ -34,16 +34,22 @@ struct Deal {
         // contesta. ref: el comerciante. price: las chapas de todo
         kShop = 13,        // del invitado: qué vende (contesta kInside, primero de su caja y luego de él)
         kBuy = 14, kSell = 15,     // del invitado: items[0]
-        kSold = 16, kBought = 17   // del anfitrión: hecho. Se lo ha vendido al invitado, o se lo ha comprado
+        kSold = 16, kBought = 17,  // del anfitrión: hecho. Se lo ha vendido al invitado, o se lo ha comprado
+        // Un trato entero, con todo lo que se compra y se vende a la vez. Lo de arriba, de uno en uno, es de la 4.1 y anteriores:
+        // el anfitrión aún lo atiende. Esas versiones no contestan a este
+        kOffer = 18,       // del invitado. given: cuántos de items, los primeros, pone él. price: lo que paga, o lo que le dan si es negativo
+        kDealt = 19        // del anfitrión: hecho, lo mismo
     } what = What::kOpen;
     enum class Why : uint8_t { kNone = 0, kGone = 1, kLocked = 2, kNotYours = 3, kNotAllowed = 4 } why = Why::kNone;
     bool more = false;
     uint32_t ref = 0, place = 0;           // place: la celda
     float pos[3] = {0, 0, 0};
     int price = 0;                         // va donde place: ningún trato lleva las dos cosas
+    int given = 0;                         // y este donde pos
     std::vector<Goods> items;
 };
 
+inline bool whole(Deal::What w) { return w == Deal::What::kOffer || w == Deal::What::kDealt; }
 inline bool priced(Deal::What w) { return w >= Deal::What::kBuy && w <= Deal::What::kBought; }
 
 std::vector<uint8_t> packDeal(const Deal& d);
