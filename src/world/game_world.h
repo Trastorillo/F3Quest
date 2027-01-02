@@ -559,7 +559,7 @@ public:
     void tune(uint32_t ref) override;
     uint32_t merchantStock(uint32_t merchant) override;
     int itemValue(uint32_t form) override;
-    bool barterWithFriend(uint32_t merchant, uint32_t form, int price, bool buying) override;
+    bool dealWithFriend(uint32_t merchant, const Lot& buys, const Lot& sells, int total) override;
     bool jammed(uint32_t ref) override;
     void lockPicked(uint32_t ref) override;
     void lockBroken(uint32_t ref) override;

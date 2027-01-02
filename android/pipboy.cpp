@@ -183,6 +183,15 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
     if (!m.title.empty()) text(px, 1, row++, m.title);
     if (!m.tabs.empty()) tabRow(m.tabs, m.tab, Hit::kTab);
     if (!m.subtabs.empty()) tabRow(m.subtabs, m.subtab, Hit::kSub);
+    if (!m.filter.empty()) {
+        const std::string f = "< " + m.filter + " >";
+        text(px, 1, row, f);
+        const float mid = 1 + float(f.size()) / 2;
+        pb.textHits.add(0, line(row), cols(mid), line(row + 1), Hit::kSub, -1);
+        pb.textHits.add(cols(mid), line(row), cols(2 + float(f.size())), line(row + 1), Hit::kSub, 1);
+        text(px, kCols - 1 - int(m.load.size()), row, m.load);
+        ++row;
+    }
     fill(px, 0, row * kCellH - 2, kTexW, row * kCellH, kInk);
     // Información: hasta 4 filas, partida por palabras y por saltos de línea
     std::vector<std::string> info;
@@ -204,12 +213,13 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
         }
     }
     if (photo) info.resize(size_t(kPhotoRows));
-    int listEnd = kRows - 1 - (info.empty() ? 0 : int(info.size()) + 1);
+    const int foot = kRows - (m.status.empty() ? 1 : 2);  // desde aquí, la ayuda y lo que va encima
+    int listEnd = foot - (info.empty() ? 0 : int(info.size()) + 1);
     int visible = std::max(1, listEnd - row);
     int first = 0;
     if (m.selected >= visible) first = m.selected - visible + 1;
     static f3::KeptScroll kept;
-    if (m.pointing) first = kept.place(m.title + std::to_string(m.tab) + std::to_string(m.lines.size()), m.selected, visible, int(m.lines.size()), m.scroll, first);
+    if (m.pointing) first = kept.place(m.title + m.filter + std::to_string(m.tab) + std::to_string(m.lines.size()), m.selected, visible, int(m.lines.size()), m.scroll, first);
     else kept.of.clear();
     if (int(m.lines.size()) > visible) pb.textHits.step = line(1);
     for (int i = first; i < int(m.lines.size()) && row < listEnd; ++i, ++row) {
@@ -243,9 +253,9 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
                 }
     }
     if (!info.empty()) {
-        int y0 = (kRows - 1 - int(info.size())) * kCellH - 2;
+        int y0 = (foot - int(info.size())) * kCellH - 2;
         fill(px, 0, y0, kTexW, y0 + 2, kInk);
-        for (size_t i = 0; i < info.size(); ++i) text(px, infoCol, kRows - 1 - int(info.size()) + int(i), info[i]);
+        for (size_t i = 0; i < info.size(); ++i) text(px, infoCol, foot - int(info.size()) + int(i), info[i]);
         if (photo) {
             // En el color de la pantalla, como todo lo demás
             const int x0 = 6, top = y0 + 3, high = kPhotoRows * kCellH - 3;
@@ -260,7 +270,8 @@ void redrawMenu(PipBoy& pb, const f3::MenuScreen& m) {
         }
         if (!m.map.empty()) drawMap(px, m.map, y0 + 2, kTexH - kCellH - 2);
     }
-    fill(px, 0, kTexH - kCellH - 2, kTexW, kTexH - kCellH, kInk);
+    fill(px, 0, foot * kCellH - 2, kTexW, foot * kCellH, kInk);
+    if (!m.status.empty()) text(px, 1, foot, m.status);
     text(px, 1, kRows - 1, m.footer);
     pb.textHits.footer(m.footer, line(kRows - 1), 1, [&](size_t i) { return cols(float(1 + int(i))); });
     for (int y = 0; y < kTexH; y += 3)

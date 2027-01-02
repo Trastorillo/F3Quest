@@ -237,7 +237,7 @@ void CharacterSystem::addItem(uint32_t ref, uint32_t item, int count, bool silen
         }
     }
     if (ref == kPlayerRef) menus_.touch();
-    else menus_.boxChanged(ref);
+    menus_.boxChanged(ref);
 }
 
 void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool silent) {
@@ -248,7 +248,8 @@ void CharacterSystem::removeItem(uint32_t ref, uint32_t item, int count, bool si
     if (ref == kPlayerRef && n) {
         if (!silent) notice(formName(item) + (n > 1 ? " (" + std::to_string(n) + ")" : "") + " removed");
         menus_.touch();
-    } else if (n) menus_.boxChanged(ref);
+    }
+    if (n) menus_.boxChanged(ref);
 }
 
 void CharacterSystem::removeAllItems(uint32_t ref, uint32_t dest) {
@@ -469,14 +470,16 @@ bool CharacterSystem::useRepairKit() {
     return true;
 }
 
+// Lo de misión, el Pip-Boy y lo que un guion no deja quitarse no se dejan
+bool CharacterSystem::mayGive(uint32_t form) {
+    const ItemInfo* in = items_.item(form);
+    return !(in && (in->quest || !in->playable)) && !actor(kPlayerRef).locked.count(form);
+}
+
 int CharacterSystem::transfer(uint32_t container, uint32_t form, int n, bool toPlayer, bool paid) {
     Inventory& from = toPlayer ? inventory(container) : playerInventory();
     Inventory& to = toPlayer ? playerInventory() : inventory(container);
-    if (!toPlayer) {
-        const ItemInfo* in = items_.item(form);
-        if (in && (in->quest || !in->playable)) return 0;  // lo de misión y el Pip-Boy no se dejan
-        if (actor(kPlayerRef).locked.count(form)) return 0;
-    }
+    if (!toPlayer && !mayGive(form)) return 0;
     if (const ItemInfo* in = items_.item(form); toPlayer && in && !in->lootable()) return 0;
     int have = from.count(form);
     if (n < 0 || n > have) n = have;

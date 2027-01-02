@@ -199,6 +199,7 @@ constexpr const char* kUnlocked = "Unlocked. Your friend has to go through this 
 constexpr const char* kHostBusy = "Your friend is busy right now. Try again in a moment.";
 constexpr const char* kNoReply = "Your friend's game is not responding.";
 // Coger y dejar cosas allí (friend_items.h)
+constexpr const char* kNoDeal = "No answer to your deal yet. If your friend has F3Quest 4.1 or older, both of you need to update.";
 constexpr const char* kStays = "This has to stay in your friend's game.";
 constexpr const char* kNotHere = "You cannot leave this in your friend's game.";
 // El Vertibird (cabin_crew.h)

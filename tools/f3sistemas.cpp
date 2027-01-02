@@ -297,12 +297,14 @@ int sistemasCommand(int argc, char** argv) {
     screen("comprar");
     const int caps = cs.playerInventory().count(CharacterSystem::kCaps), theirs = cs.merchantCaps(shop);
     menu.input(MenuInput::Accept);
+    if (menu.screen().lines.back().text == "How many?") menu.input(MenuInput::Accept);
+    menu.input(MenuInput::Alt);
     const int paid = caps - cs.playerInventory().count(CharacterSystem::kCaps);
     check("comprar cuesta chapas y las cobra", paid > 0 && cs.merchantCaps(shop) == theirs + paid, num(paid));
     menu.input(MenuInput::Right);
     screen("vender");
     const int c1 = cs.playerInventory().count(CharacterSystem::kCaps);
-    const int worth = cs.price(gun, cs.itemCondition(P, gun), false);
+    const int worth = int(cs.price(gun, cs.itemCondition(P, gun), false));
     check("vender las da", cs.trade(shop, gun, false) && cs.playerInventory().count(CharacterSystem::kCaps) == c1 + worth, num(worth));
     menu.input(MenuInput::Back);
     cs.open(GameMenu::kRepair, int(shop), [] {});

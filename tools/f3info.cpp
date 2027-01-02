@@ -1797,6 +1797,7 @@ int ropaCommand(int argc, char** argv);  // tools/f3ropa.cpp
 int calcasCommand(int argc, char** argv);  // tools/f3calcas.cpp
 int parpadeoCommand(int argc, char** argv);  // tools/f3parpadeo.cpp
 int casquillosCommand(int argc, char** argv);  // tools/f3casquillos.cpp
+int tratoCommand();  // tools/f3trato.cpp
 int pantallasCommand(int argc, char** argv);  // tools/f3pantallas.cpp
 int guardadoCommand(int argc, char** argv);  // tools/f3guardado.cpp
 int letrerosCommand(int argc, char** argv);  // tools/f3letreros.cpp
@@ -1868,6 +1869,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "ballena") { const int r = ballenaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "vagabundo") { const int r = vagabundoCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "asientos") { const int r = asientosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "trato") return tratoCommand();
     if (cmd == "tienda") { const int r = tiendaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "registro") { const int r = registroCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "marcas") { const int r = marcasCommand(argc, argv); return r == 2 ? usage() : r; }

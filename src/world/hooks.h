@@ -116,8 +116,10 @@ public:
     virtual bool takeFromFriend(uint32_t box, uint32_t form, int n) { (void)box; (void)form; (void)n; return false; }
     virtual bool leaveWithFriend(uint32_t form) { (void)form; return true; }
     virtual void movedInBox(uint32_t box, uint32_t form, int put, float condition) { (void)box; (void)form; (void)put; (void)condition; }
-    // De visita, comprar o vender uno: price, lo que le sale al jugador. true si es de visita: el trato lo cierra el amigo, y llega luego
-    virtual bool barterWithFriend(uint32_t merchant, uint32_t form, int price, bool buying) { (void)merchant; (void)form; (void)price; (void)buying; return false; }
+    // De visita, cerrar un trato (objeto y cuántos): total, lo que paga el jugador, o lo que le dan si es negativo. true si es de visita:
+    // lo cierra el amigo, y llega luego
+    using Lot = std::vector<std::pair<uint32_t, int>>;
+    virtual bool dealWithFriend(uint32_t merchant, const Lot& buys, const Lot& sells, int total) { (void)merchant; (void)buys; (void)sells; (void)total; return false; }
     virtual uint32_t notePlaying() { return 0; }  // holocinta que está sonando
     virtual void stopNote() {}
 };
@@ -131,8 +133,8 @@ public:
     virtual void takeFrom(uint32_t box, uint32_t form, int n) = 0;
     virtual void putIn(uint32_t box, uint32_t form, int n, float condition) = 0;
     virtual void drop(uint32_t form, int n, float condition, uint32_t cell, const float pos[3]) = 0;
-    virtual void askShop(uint32_t merchant) = 0;  // qué vende, y luego comprarle o venderle uno
-    virtual void barter(uint32_t merchant, uint32_t form, int price, bool buying) = 0;
+    virtual void askShop(uint32_t merchant) = 0;  // qué vende, y luego cerrar un trato con él
+    virtual void barter(uint32_t merchant, const std::vector<std::pair<uint32_t, int>>& buys, const std::vector<std::pair<uint32_t, int>>& sells, int total) = 0;
     virtual bool lookOnly() const { return false; }  // solo ha venido a mirar: ni coge ni deja
     virtual void refuse(bool leaving) = 0;     // eso no se puede coger, o dejar
     // De los dos: puertas, cerraduras y ordenadores (net/use.h)

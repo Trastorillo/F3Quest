@@ -10,12 +10,12 @@
 #include <string>
 #include <vector>
 
+#include "world/inventory.h"
+
 namespace f3 {
 
 class CharacterSystem;
 class WorldServices;
-struct ItemInfo;
-struct InvEntry;
 struct PipState;
 struct PipLocal;
 struct LoadPlayer;
@@ -60,11 +60,14 @@ struct MenuScreen {
     int tab = -1;
     std::vector<std::string> subtabs;  // pestañas de abajo
     int subtab = -1;
+    std::string filter;                // entre flechas: qué tipo de objetos se enseña (contenedores y comercio)
+    std::string load;                  // a su derecha: lo que pesa lo que lleva el jugador, y lo que puede
     std::vector<MenuLine> lines;
     int selected = -1;                 // índice en lines
     std::vector<std::string> info;     // texto de la derecha o de debajo: descripción, peso, valor...
     std::shared_ptr<const Image> picture;  // una foto a la izquierda de info
     std::vector<MapDot> map;           // si no está vacío, se pinta un mapa con ellos junto a la lista
+    std::string status;                // encima de la ayuda, en su propio renglón: las chapas de un trato
     std::string footer;                // ayuda de los botones / puntos que quedan
     bool pointing = false;             // se señala con un puntero (menu_pointer.h): la lista no se mueve sola
     int scroll = 0;                    // y renglones que se ha arrastrado
@@ -139,7 +142,7 @@ public:
     bool airOpen() const { return kind_ == kPipBoy && tab_ == 2 && subtab_[2] == kSubRadio && air_; }
     void pauseChanged();            // algo de la pausa que llega de fuera
     void publicChanged();           // ha llegado la lista de balizas públicas
-    void boxChanged(uint32_t ref);  // alguien más ha puesto o quitado algo del contenedor abierto
+    void boxChanged(uint32_t ref);  // ha cambiado lo que hay en un contenedor, o lo que lleva el jugador
 
 private:
     enum RowKind { kRowNone, kRowSpecial, kRowSkill, kRowItem, kRowQuest, kRowNote, kRowDone, kRowTakeAll, kRowSave,
@@ -148,7 +151,7 @@ private:
                    kRowKeyring, kRowFriend, kRowBeacon, kRowDetect, kRowCode, kRowBack,
                    kRowSendPublic, kRowPublic, kRowAnswer, kRowUnblock, kRowMayTake, kRowBlock, kRowSaveFriend, kRowMeta, kRowVoice, kRowMic, kRowContacts, kRowForget,
                    kRowDev, kRowLaser, kRowKind, kRowUndo, kRowHours, kRowFar, kRowServing, kRowGoReport, kRowDismiss, kRowBar, kRowUnbar, kRowDevMode, kRowLive, kRowJetpack, kRowAvatar, kRowSnow,
-                   kRowKeep, kRowDelete };
+                   kRowKeep, kRowDelete, kRowAmount, kRowLeave };
 public:
     // Misión activa (la que se sigue: sus objetivos salen en el mapa). 0: la última con algo por hacer.
     uint32_t activeQuest() const;
@@ -198,7 +201,27 @@ private:
     void buildPipBoy(MenuScreen& s, std::vector<Row>* rows) const;
     void buildSpecial(MenuScreen& s, std::vector<Row>* rows) const;
     void buildTags(MenuScreen& s, std::vector<Row>* rows) const;
+    // Contenedores y comercio (src/world/goods_menus.cpp)
+    struct Goods {
+        const ItemInfo* in = nullptr;
+        InvEntry e;
+        bool pending = false;  // del otro, en el trato sin cerrar
+    };
+    using Deal = std::map<uint32_t, int>;  // objeto -> cuántos
+    bool goodsMenu() const { return kind_ == kContainer || kind_ == kBarter; }
+    void startGoods();
+    std::vector<Goods> goods(int side, int filter) const;  // por orden alfabético, como se enseñan
+    void nextFilter(int dir);
+    void moveGoods(uint32_t form, bool pending, int n);
+    bool inputGoods(MenuInput in, const Row* row);
+    void inputAmount(MenuInput in, const Row* row);
+    void endAmount();
+    bool buildGoods(MenuScreen& s, std::vector<Row>* rows) const;
     void buildContainer(MenuScreen& s, std::vector<Row>* rows) const;
+    void buildBarter(MenuScreen& s, std::vector<Row>* rows) const;
+    void trimDeal();                                  // lo que ya no está no se puede comprar ni vender
+    void selectGoods(uint32_t form, bool pending);    // si sigue en la lista
+    std::vector<std::pair<uint32_t, int>> dealt(const Deal& d) const { return {d.begin(), d.end()}; }
     void itemInfo(const ItemInfo& in, const InvEntry* e, std::vector<std::string>& out) const;
     // Los de player_menus.cpp. true: es cosa suya
     WorldServices* world() const;
@@ -234,6 +257,14 @@ private:
     // Contenedor
     uint32_t container_ = 0;
     int side_ = 0;  // 0 el contenedor (o comprar), 1 el jugador (o vender)
+    int filter_[2] = {0, 0};        // de cada lado: 0, todo
+    Deal buy_, sell_;               // el trato, hasta que se acepta
+    uint32_t amountOf_ = 0;         // de qué se está eligiendo la cantidad
+    bool amountPending_ = false;
+    int amount_ = 0, amountMax_ = 0;
+    bool leaving_ = false;          // ¿salir sin cerrar el trato?
+    mutable uint32_t shownForm_ = 0;  // lo elegido la última vez que se pintó: si la lista cambia, sigue elegido
+    mutable bool shownPending_ = false;
     // Subir de nivel
     int step_ = 0;
     std::map<int, int> points_;
