@@ -24,6 +24,17 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 4.1
+
+- **Animaciones.** Las personas gesticulan al hablar y al escuchar, comen y beben, fuman, se rascan o miran alrededor. Las criaturas y los robots hacen los gestos propios del juego en reposo y al pelear. Es `Settings > Gameplay > Extra Gestures`, encendido de fábrica; apagado, quedan los gestos de hablar, comer y estar sentado.
+- Un golpe solo hace encogerse a quien tiene ya tullida esa parte del cuerpo, como en el original.
+- **Cada uno en su sitio.** Los personajes trabajan, comen, se sientan y duermen donde les toca. Los camareros atienden en la barra, nadie se queda de pie encima de una silla, los guardias vuelven a su puesto después de pelear y quien huye se aleja del peligro.
+- **Tranquility Lane.** Las tareas de Betty se pueden completar, también en la campaña con amigos.
+- **Con amigos.** Todos salen en la brújula. En la campaña, al invitado que cae se le levanta con un estimulante; si no va nadie, se levanta solo a los 20 segundos. Quien entra mientras el anfitrión está en el Vertibird aparece sentado. Conviene que todos tengan la 4.1.
+- `Settings > Controls > Grip Draw/Holster` quita lo de guardar y sacar el arma con el grip derecho lejos de las fundas.
+
+**English:** Many more of the original gestures for people, creatures and robots, and characters that work, eat, sit and sleep where they should. Betty's tasks in Tranquility Lane can be completed. With friends: everyone is on the compass, a fallen guest can be raised with a stimpak in a campaign, and those who join while the host is in the Vertibird appear seated.
+
 ## Estado de la versión 4.0
 
 - **Campaña entre todos.** Al lanzar una baliza puedes abrir la partida como campaña. Tus amigos entran con el código, o desde la lista de balizas si los tienes guardados; no sale en la lista pública.

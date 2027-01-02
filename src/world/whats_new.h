@@ -4,14 +4,14 @@
 #include <ctime>
 
 namespace f3 {
-constexpr int kNews = 400;
-constexpr const char* kNewsTitle = "What's new in F3Quest 4.0";
+constexpr int kNews = 410;
+constexpr const char* kNewsTitle = "What's new in F3Quest 4.1";
 struct NewsItem { const char *what, *more; };
 constexpr NewsItem kNewsItems[] = {
-    {"Campaign together", "Play the story with friends. Send a help beacon to start one."},
-    {"Your character waits", "It lives and levels up in the host's save until you return."},
-    {"Up to 4 players", "Choose 2, 3 or 4 for each beacon. Everyone needs 4.0."},
-    {"Skip Vault 101", "Read what happened and start at its door. It is in New."},
+    {"Better animations", "People, creatures and robots use many more of their gestures."},
+    {"Everyone in their place", "They work, eat, sit and sleep where they should."},
+    {"Help a fallen friend", "In a campaign, touch them with a stimpak. Needs 4.1."},
+    {"Bug fixes", "Tranquility Lane, seats, guards and more."},
 };
 constexpr const char* kNewsHow = "Where to find a Vertibird";
 constexpr const char* kNewsSteps[] = {
