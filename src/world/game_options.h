@@ -60,6 +60,7 @@ struct GameOptions {
     bool laserDot = false;                    // punto rojo donde va a dar el tiro
     // Gestos con las manos (vr_hands.h) y la mira de las armas que la llevan
     bool holsters = true, chestStimpak = true, twoHands = true, scopes = true;
+    bool gripStow = true;                     // el agarre derecho, lejos de las fundas, guarda y saca el arma (VrHandsInput::toggle)
     bool running = false;                     // si se iba corriendo: cada partida empieza como se dejó
     bool holsterTold = false;                 // ya se ha dicho, o ya sabe, cómo se guarda el arma en el cuerpo
     bool handHints = true;                    // pistas junto a las manos al jugar sin mandos (world/hand_hints.h)

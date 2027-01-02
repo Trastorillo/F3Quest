@@ -247,7 +247,7 @@ derecho agarra su pantalla para recolocarla (el stick derecho cambia su tamaño)
 sube la vista a la altura de pie (se mide al entrar y al recentrar la vista). Al moverse, las piernas andan y corren con las animaciones del juego (de pie o agachado, hacia donde se va).
 
 El grip derecho, si la mano no tiene nada que coger, guarda el arma en el inventario, y otro toque la saca. En la cadera o sobre el hombro,
-la deja en esa funda.
+la deja en esa funda. Lo primero se quita en `Settings > Controls > Grip Draw/Holster`; las fundas siguen igual.
 
 ### Sin mandos
 

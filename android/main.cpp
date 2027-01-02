@@ -5302,7 +5302,8 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
     if (!app.options.holsterTold && in.holsters) {
         const bool ready = in.weapon && app.weaponShown && !in.locked && !HandInput::get().on() && !menuInFront(app);
         app.holsterWait = ready ? app.holsterWait + in.dt : 0;
-        if (app.holsterWait > 8) app.game.notify("Squeeze the right grip to put your weapon away or draw it again. At your hip or over your shoulder, it goes in that holster");
+        if (app.holsterWait > 8) app.game.notify(app.options.gripStow ? "Squeeze the right grip to put your weapon away or draw it again. At your hip or over your shoulder, it goes in that holster"
+                                                                    : "Squeeze the right grip at your hip or over your shoulder to put your weapon in that holster or draw it again");
         if (out.change || app.holsterWait > 8) {
             app.options.holsterTold = true;
             if (!app.options.save(optionsPath(app))) LOGE("ajustes: no se pueden guardar en %s", optionsPath(app).c_str());
@@ -5541,7 +5542,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
     if (gripEdge && !app.loose.held() && !app.combat.combat()->grabbingBody() && app.aimedGrab &&
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
         haptic(app, 0.4f, 50);
-    app.gripToggle = gripFree && !app.loose.held() && !app.combat.combat()->grabbingBody();
+    app.gripToggle = gripFree && app.options.gripStow && !app.loose.held() && !app.combat.combat()->grabbingBody();
     if (gw && !menus) app.loose.update(dt, hand, app.player[2], &left);
     showWorn(app);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);

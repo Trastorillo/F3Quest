@@ -385,6 +385,13 @@ int main(int argc, char** argv) {
             for (row = int(optionRows(x, page).size()) - 1; row >= 0 && optionRows(x, page)[size_t(row)].label != "Extra Gestures";) --row;
             check(row >= 0 && optionRows(x, page)[size_t(row)].value == "Off" && changeOption(x, page, row, 1) && x.moreGestures &&
                   optionRows(x, page)[size_t(row)].value == "On" && x.save(f) && y.load(f) && y.moreGestures, "Extra Gestures: apagado de fábrica, se enciende en el menú y se guarda");
+            const auto grip = [&] {
+                const auto rows = optionRows(x, OptionsPage::kControls);
+                for (row = int(rows.size()) - 1; row >= 0 && rows[size_t(row)].label != "Grip Draw/Holster";) --row;
+                return row >= 0 ? rows[size_t(row)].value : std::string();
+            };
+            check(grip() == "On" && changeOption(x, OptionsPage::kControls, row, 1) && !x.gripStow && grip() == "Off" && x.holsters && x.save(f) && y.load(f) && !y.gripStow,
+                  "Grip Draw/Holster: encendido de fábrica, se apaga en el menú sin tocar las fundas, y se guarda");
         }
         for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);
         check(o.volume[GameOptions::kMusic] == 0 && !changeOption(o, OptionsPage::kAudio, 1, -1), "la barra se para en 0");
