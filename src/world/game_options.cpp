@@ -50,7 +50,7 @@ std::vector<Option> handRows() {
 
 Option gestureRow() {
     Option o = flag("Extra Gestures", &GameOptions::moreGestures, "Off", "On");
-    o.about = "More gestures from the original game for people, creatures and robots. Uses more memory.";
+    o.about = "More gestures, more memory.";  // una línea: en este apartado no cabe más
     return o;
 }
 
