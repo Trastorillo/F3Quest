@@ -148,6 +148,9 @@ public:
 
     // ---- Partida (GameWorld): cambios en las referencias de las celdas cargadas. Devuelven false si no está montada.
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
+    // Lo suelto que frena, y que vuelva a chocar donde está ahora (CollisionWorld::looseNear y settle)
+    void looseNear(const float pos[3], float reach, std::vector<uint32_t>& out) const;
+    bool settle(uint32_t ref, const float player[3], float room);
     bool enableRef(uint32_t ref, bool on);
     // Cambia el modelo de un personaje por otro ya montado (f3::buildClothed)
     const f3::CellScene* sceneOf(uint32_t ref);

@@ -15,9 +15,9 @@ const KfAnim* DoorAnimator::animFor(const CellScene& sc, int placement, bool ope
     size_t mi = size_t(sc.placements[size_t(placement)].model);
     if (mi >= sc.modelAnims.size() || !sc.modelAnims[mi]) return nullptr;
     const NifSequences& seqs = *sc.modelAnims[mi];
-    if (const NifSequence* s = seqs.find(open ? "Open" : "Close")) return &s->anim;
+    if (const NifSequence* s = seqs.mover(open ? "Open" : "Close")) return &s->anim;
     // Solo trae una de las dos: la otra es la misma hacia atrás
-    if (const NifSequence* s = seqs.find(open ? "Close" : "Open")) {
+    if (const NifSequence* s = seqs.mover(open ? "Close" : "Open")) {
         if (reverse) *reverse = true;
         return &s->anim;
     }
@@ -56,7 +56,10 @@ bool DoorAnimator::setOpen(CellScene& sc, CollisionWorld& collision, int placeme
     }
     State& s = states_[placement];
     if (!open) {  // se cierra: choca ya, y cerrada
-        collision.poseShapes(sc, placement, std::vector<NifXform>(s.delta.size()));
+        std::vector<NifXform> shut(s.delta.size());
+        const size_t mi = size_t(sc.placements[size_t(placement)].model);
+        hideShapes(sc.models[mi], *sc.modelAnims[mi], nullptr, 0, shut);
+        collision.poseShapes(sc, placement, shut);
         collision.setEnabled(placement, true);
     }
     if (instant) {
@@ -106,7 +109,7 @@ float DoorAnimator::playSequence(const CellScene& sc, int placement, const char*
     if (mi >= sc.modelAnims.size() || !sc.modelAnims[mi]) return -1;
     const NifSequence* q = sc.modelAnims[mi]->findAny(n);
     if (!q || q->anim.duration <= 0) return -1;
-    if (q->anim.tracks.empty()) return lasts(q->anim);  // no mueve nada: solo cuenta el tiempo
+    if (q->anim.tracks.empty() && q->anim.vis.empty()) return lasts(q->anim);  // ni mueve ni esconde nada: solo cuenta el tiempo
     State& s = states_[placement];
     s = {};
     s.anim = &q->anim;
@@ -119,8 +122,20 @@ float DoorAnimator::playSequence(const CellScene& sc, int placement, const char*
     return lasts(q->anim);
 }
 
+void DoorAnimator::rest(const CellScene& sc, int placement) {
+    const Placement& p = sc.placements[size_t(placement)];
+    if (p.actor || p.model < 0 || size_t(p.model) >= sc.modelAnims.size() || !sc.modelAnims[size_t(p.model)] || states_.count(placement)) return;
+    std::vector<NifXform> delta;
+    if (hideShapes(sc.models[size_t(p.model)], *sc.modelAnims[size_t(p.model)], nullptr, 0, delta)) states_[placement].delta = std::move(delta);
+}
+
 void DoorAnimator::update(const CellScene& sc, float dt, CollisionWorld* collision) {
+    if (!rested_) {
+        rested_ = true;
+        for (size_t i = 0; i < sc.placements.size(); ++i) rest(sc, int(i));
+    }
     constexpr float kCollisionStep = 0.25f;  // cada cuánto se mueve la colisión mientras dura la animación
+    std::vector<int> closed;
     for (auto it = states_.begin(); it != states_.end();) {
         State& s = it->second;
         if (!s.running) { ++it; continue; }
@@ -138,19 +153,22 @@ void DoorAnimator::update(const CellScene& sc, float dt, CollisionWorld* collisi
             if (!s.group) collision->setOpened(it->first);
         }
         // Cerrada y quieta: vuelve a su pose guardada
-        if (!s.running && !s.open) { it = states_.erase(it); continue; }
+        if (!s.running && !s.open) { closed.push_back(it->first), it = states_.erase(it); continue; }
         ++it;
     }
+    for (int placement : closed) rest(sc, placement);
 }
 
 void DoorAnimator::pose(const CellScene& sc, int placement, State& s) {
-    const NifModel& m = sc.models[size_t(sc.placements[size_t(placement)].model)];
+    const size_t mi = size_t(sc.placements[size_t(placement)].model);
+    const NifModel& m = sc.models[mi];
     const float len = s.anim->duration;
     float t = s.reverse ? len - s.t : s.t;
     if (s.group && s.anim->cycle != 2 && t >= len) t = s.anim->cycle == 1 ? 2 * len - t : t - len;
     std::map<std::string, KfKey> keys;
     s.anim->sample(s.anim->start + t, keys);
     poseRigidShapes(m, keys, s.delta);
+    hideShapes(m, *sc.modelAnims[mi], s.anim, s.anim->start + t, s.delta);
 }
 
 const std::vector<NifXform>* DoorAnimator::shapeDeltas(int placement) const {

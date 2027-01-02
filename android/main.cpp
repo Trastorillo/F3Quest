@@ -3621,7 +3621,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Exterior: hasta que llega la celda del jugador, se espera quieto (sin caer)
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.stepEase.feet(app.player[2])};
         if (app.exterior.ready(body) && dt > 0 && !app.sittingDown) {
-            const float was[2] = {body[0], body[1]};
+            const float was[3] = {body[0], body[1], body[2]};
             float ground;
             if (app.exteriorSnap && app.exterior.groundHeight(body[0], body[1], 1e6f, -1e6f, ground)) {
                 app.player[2] = body[2] = ground;
@@ -3641,6 +3641,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 still.park(p), still.collide(body);
             }
             if (const f3::Worldspace* ws = app.exterior.world(); ws && ws->border().hold(was, body)) atBorder(app);
+            app.loose.walk(dt, was, body, dx, dy);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
             app.player[2] = easedFeet(app, from, to, body[2], onFoot, dt);
@@ -3649,6 +3650,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         // Sentado: no se mueve ni cae
     } else if (app.ready && app.loaded && dt > 0) {
         float body[3] = {app.player[0] + offX, app.player[1] + offY, app.stepEase.feet(app.player[2])};
+        const float was[3] = {body[0], body[1], body[2]};
         if (!jumpFlies(app)) jump(app);
         const float from[3] = {body[0], body[1], body[2]};
         bool onFoot = app.onGround;
@@ -3657,6 +3659,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
         else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt), onFoot = onFoot && app.onGround;
         const float to[3] = {body[0], body[1], body[2]};
         app.extras.collide(body, app.velZ, app.onGround);
+        app.loose.walk(dt, was, body, dx, dy);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
         app.player[2] = easedFeet(app, from, to, body[2], onFoot, dt);
@@ -5565,7 +5568,7 @@ void updateSystems(App& app, float dt, const XrPosef& head) {
         app.loose.grab(app.aimedGrab, hand, gw->grabCandidates()))
         haptic(app, 0.4f, 50);
     app.gripToggle = gripFree && app.options.gripStow && !app.loose.held() && !app.combat.combat()->grabbingBody();
-    if (gw && !menus) app.loose.update(dt, hand, app.player[2], &left);
+    if (gw && !menus) app.loose.update(dt, hand, app.stepEase.feet(app.player[2]), &left);
     showWorn(app);
     if (!app.game.active()) app.combat.tickWithoutGame(dt);
 }
@@ -5649,6 +5652,25 @@ void connectExtras(App& app) {
         else if (app.ready && app.loaded) app.loaded->collision.trianglesIn(lo, hi, out);
         for (const auto& b : app.extras.batches()) b->collision.trianglesIn(lo, hi, out);
     };
+    // Andando contra ello se aparta (LooseObjects::walk)
+    app.loose.touching = [&app](const float pos[3], float reach, std::vector<uint32_t>& out) {
+        if (app.exterior.active()) {
+            app.exterior.looseNear(pos, reach, out);
+        } else if (app.ready && app.loaded) {
+            std::vector<int> at;
+            app.loaded->collision.looseNear(pos, reach, at);
+            for (int i : at) out.push_back(app.loaded->scene.placements[size_t(i)].refId);
+        }
+        app.extras.looseNear(pos, reach, out);
+    };
+    app.loose.pushable = [&app](uint32_t ref) { return app.game.world() && app.game.world()->pushable(ref); };
+    app.loose.nearby = [&app] { return app.game.world() ? app.game.world()->pushCandidates() : std::vector<uint32_t>(); };
+    app.loose.solid = [&app](uint32_t ref, const float player[3], float room) {
+        if (bool done; app.extras.settle(ref, player, room, done)) return done;
+        if (app.exterior.active()) return app.exterior.settle(ref, player, room);
+        const int pi = placementOfRef(app, ref);
+        return pi < 0 || app.loaded->collision.settle(app.loaded->scene, pi, player, room);
+    };
     app.extras.onBatch = [&app](ExtraRefs::Batch& b, bool up) {
         if (!app.systemsUp) return;
         if (up) app.combat.addArea(&b.scene, &b.collision);
@@ -5704,8 +5726,9 @@ void connectGame(App& app) {
         }
     };
     app.game.onMoveRef = [&app](uint32_t ref, const float pos[3], const float rot[3]) {
-        // Algo suelto que ya no está donde lo puso el juego (se cogió antes): su malla de choque sigue allí, no vale
-        if (app.loose.grabbable(ref)) app.loose.unsolid(ref);
+        // Algo suelto que ya no está donde lo puso el juego (se cogió o se apartó): su malla de choque sigue allí. Chocará donde
+        // está ahora en cuanto se le pueda poner sin encerrar al jugador
+        if (app.loose.grabbable(ref) && !app.loose.moving(ref)) app.loose.unsolid(ref), app.loose.settleLater(ref);
         if (app.extras.moveRef(ref, pos, rot)) return;
         if (app.exterior.active()) {
             if (!app.exterior.moveRef(ref, pos, rot)) app.extras.want(ref);

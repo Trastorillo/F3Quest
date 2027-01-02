@@ -182,6 +182,22 @@ bool ExtraRefs::setSolid(uint32_t ref, bool on) {
     return true;
 }
 
+void ExtraRefs::looseNear(const float pos[3], float reach, std::vector<uint32_t>& out) const {
+    std::vector<int> at;
+    for (const auto& b : batches_) {
+        b->collision.looseNear(pos, reach, at);
+        for (int i : at) out.push_back(b->scene.placements[size_t(i)].refId);
+    }
+}
+
+bool ExtraRefs::settle(uint32_t ref, const float player[3], float room, bool& done) {
+    Batch* b = nullptr;
+    int i = 0;
+    if (!find(ref, &b, &i)) return false;
+    done = b->collision.settle(b->scene, i, player, room);
+    return true;
+}
+
 bool ExtraRefs::place(uint32_t ref, const f3::NifModel*& model, const float*& m) {
     Batch* b = nullptr;
     const f3::Placement* p = find(ref, &b);

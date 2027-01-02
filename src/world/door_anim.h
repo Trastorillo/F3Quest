@@ -36,15 +36,19 @@ public:
     // Lo mismo con una secuencia por su nombre
     float playSequence(const CellScene& sc, int placement, const char* name, float since = 0, CollisionWorld* collision = nullptr);
     static const char* groupName(int group);  // nullptr si no es de objeto
-    // Avanza el reloj. collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta, y las puertas al acabar.
+    // Avanza el reloj. La primera vez esconde lo que empieza escondido (la colisión ya lo sabe: CollisionWorld::build).
+    // collision: la de la celda; lo que mueve un PlayGroup choca donde se pinta, y las puertas al acabar.
     void update(const CellScene& sc, float dt, CollisionWorld* collision = nullptr);
     // Desplazamiento de cada forma de la colocación (nullptr: está en su pose guardada)
     const std::vector<NifXform>* shapeDeltas(int placement) const;
     bool moving(int placement) const;
     bool swinging(int placement) const;  // abriéndose o cerrándose (un PlayGroup no cuenta)
-    void clear() { states_.clear(); }
+    void clear() { states_.clear(), rested_ = false; }
 
 private:
+    // Las piezas que un modelo lleva escondidas mientras nadie lo anima (hideShapes)
+    void rest(const CellScene& sc, int placement);
+    bool rested_ = false;
     struct State {
         const KfAnim* anim = nullptr;
         bool reverse = false;  // sin "Close": "Open" hacia atrás

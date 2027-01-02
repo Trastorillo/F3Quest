@@ -340,7 +340,7 @@ void nifFooting(const uint8_t* data, size_t size, NifModel& model, bool walls) {
     }
 }
 
-float nifLooseMass(const uint8_t* data, size_t size) {
+float nifLooseMass(const uint8_t* data, size_t size, float* heaviest) {
     Header h;
     if (!parseHeader(data, size, h, nullptr)) return 0;
     float mass = 0;
@@ -354,6 +354,7 @@ float nifLooseMass(const uint8_t* data, size_t size) {
         const uint8_t motion = uint8_t(r.u16() & 0xFF);
         if (r.bad || !(m > 0) || motion == 6 || motion == 7) return 0;  // 6: lo mueve una animación; 7: fijo
         mass += m;
+        if (heaviest) *heaviest = std::max(*heaviest, m);
     }
     return mass;
 }
@@ -1588,9 +1589,32 @@ void parseSequence(const uint8_t* data, const Header& h, uint32_t b, KfAnim& ani
             r.i32();                  // controlador
             int prio = r.u8();        // prioridad
             std::string node = str(r.i32());
-            r.i32(); r.i32(); r.i32(); r.i32();  // propiedad, tipo de controlador, ids
+            r.i32();                  // propiedad
+            const std::string controller = str(r.i32());
+            r.i32(); r.i32();         // ids
             if (node.empty()) continue;
             std::string it = typeOf(interp);
+            if (controller == "NiVisController" && it == "NiBoolInterpolator") {
+                KfVis v;
+                v.node = lower(node);
+                Reader b = blockReader(interp);
+                const uint8_t fixed = b.u8();  // 2: no lo trae
+                const int32_t keys = b.i32();
+                if (typeOf(keys) == "NiBoolData") {
+                    Reader d = blockReader(keys);
+                    const uint32_t count = d.u32();
+                    if (count) d.u32();  // tipo de interpolación
+                    for (uint32_t k = 0; k < count; ++k) {
+                        const float t = d.f32();
+                        const uint8_t on = d.u8();
+                        if (d.bad) break;
+                        v.times.push_back(t), v.values.push_back(on);
+                    }
+                }
+                if (v.values.empty() && !b.bad && fixed < 2) v.times.push_back(0), v.values.push_back(fixed);
+                if (!v.values.empty()) anim.vis.push_back(std::move(v));
+                continue;
+            }
             KfTrack tr;
             tr.node = lower(node);
             tr.priority = prio;
@@ -1736,7 +1760,8 @@ bool loadNifSequences(const uint8_t* data, size_t size, NifSequences& out, std::
         if (h.typeNames[h.blockType[b]] != "NiControllerSequence") continue;
         NifSequence s;
         parseSequence(data, h, b, s.anim, &s.name);
-        if (!s.anim.tracks.empty()) out.sequences.push_back(std::move(s));
+        out.hides = out.hides || !s.anim.vis.empty();
+        if (!s.anim.tracks.empty() || !s.anim.vis.empty()) out.sequences.push_back(std::move(s));
         else if (s.anim.duration > 0) out.still.push_back(std::move(s));
     }
     return true;
@@ -1754,9 +1779,19 @@ const NifSequence* namedSequence(const std::vector<NifSequence>& list, const std
 }  // namespace
 
 const NifSequence* NifSequences::find(const std::string& name) const { return namedSequence(sequences, name); }
+const NifSequence* NifSequences::mover(const std::string& name) const {
+    const NifSequence* s = find(name);
+    return s && !s->anim.tracks.empty() ? s : nullptr;
+}
 const NifSequence* NifSequences::findAny(const std::string& name) const {
     const NifSequence* s = find(name);
     return s ? s : namedSequence(still, name);
+}
+
+bool KfVis::seen(float t) const {
+    size_t k = 0;
+    while (k + 1 < times.size() && times[k + 1] <= t + 1e-4f) ++k;
+    return values.empty() || values[k];
 }
 
 void sampleKfTrack(const KfTrack& tr, float t, KfKey& k) {
@@ -1871,6 +1906,51 @@ void poseSkeleton(const NifModel& skel, const std::map<std::string, KfKey>& pose
         w.t[0] += fix->target[0];
         w.t[1] += fix->target[1];
     }
+}
+
+namespace {
+// ¿Está escondido un nodo antes de que nadie ponga una secuencia? El fichero no lo marca: lo dice la secuencia con la que empieza. Las paredes
+// que se rompen de la mansión de Point Lookout traen a la vez la entera y la rota, y el agujero asoma a mitad de Forward
+bool hiddenAtRest(const NifSequences& seqs, const std::string& node) {
+    const auto track = [&](const char* name) -> const KfVis* {
+        if (const NifSequence* s = seqs.find(name))
+            for (const KfVis& v : s->anim.vis) if (v.node == node) return &v;
+        return nullptr;
+    };
+    const auto never = [](const KfVis& v) { return std::none_of(v.values.begin(), v.values.end(), [](uint8_t on) { return on != 0; }); };
+    for (const char* idle : {"Idle", "SpecialIdle"}) if (const KfVis* v = track(idle)) return never(*v);
+    if (const KfVis* v = track("Close")) return !v->values.back();
+    for (const char* first : {"Forward", "Open"}) if (const KfVis* v = track(first)) return !v->values.front() && !never(*v);
+    return false;
+}
+}  // namespace
+
+bool hideShapes(const NifModel& model, const NifSequences& seqs, const KfAnim* anim, float t, std::vector<NifXform>& delta) {
+    if (!seqs.hides) return false;
+    std::map<std::string, bool> gone;  // los nodos que nombra alguna; los que no salen en esta, como en reposo
+    for (const NifSequence& s : seqs.sequences)
+        for (const KfVis& v : s.anim.vis)
+            if (const auto it = gone.try_emplace(v.node, false); it.second) it.first->second = hiddenAtRest(seqs, v.node);
+    if (anim)
+        for (const KfVis& v : anim->vis) gone[v.node] = !v.seen(t);
+    const auto hidden = [&](const std::string& name) {
+        const auto it = gone.find(lower(name));
+        return it != gone.end() && it->second;
+    };
+    std::vector<uint8_t> off(model.nodes.size());
+    for (size_t i = 0; i < off.size(); ++i) {
+        const NifNode& n = model.nodes[i];
+        off[i] = (n.parent >= 0 && off[size_t(n.parent)]) || hidden(n.name);
+    }
+    delta.resize(model.shapes.size());
+    bool any = false;
+    for (size_t i = 0; i < model.shapes.size(); ++i) {
+        const NifShape& sh = model.shapes[i];
+        if (!(sh.parentNode >= 0 && size_t(sh.parentNode) < off.size() && off[size_t(sh.parentNode)]) && !hidden(sh.name)) continue;
+        delta[i].s = 0;
+        any = true;
+    }
+    return any;
 }
 
 void poseRigidShapes(const NifModel& model, const std::map<std::string, KfKey>& pose, std::vector<NifXform>& delta) {

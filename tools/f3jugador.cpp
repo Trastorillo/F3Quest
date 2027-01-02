@@ -8,6 +8,8 @@
 #include <cstring>
 #include <sstream>
 
+#include "script/script_data.h"
+
 namespace f3 {
 namespace {
 constexpr uint32_t kPlayer = QuestRuntime::kPlayerRef;
@@ -42,6 +44,17 @@ void VrPlayer::fail(const std::string& s) {
         if (w_.enabled(a) && w_.refPos(a, p) && std::hypot(p[0] - h[0], p[1] - h[1]) < 120 && std::fabs(p[2] - h[2]) < 100)
             say("  al lado: " + w_.editorIdOf(a) + " a " + std::to_string(int(std::hypot(p[0] - h[0], p[1] - h[1]))));
     }
+    if (const CollisionWorld* cw = collision(); cw && scene()) {  // qué lo frena
+        float near2[2];
+        int pl = -1;
+        const float gap = cw->bodyGap(h[0], h[1], h[2] + 30, h[2] + 110, 80, near2, pl);
+        if (pl >= 0) {
+            const Placement& p = scene()->placements[size_t(pl)];
+            char line[256];
+            std::snprintf(line, sizeof line, "  choca con %08X %s a %.0f, por (%.0f, %.0f)", p.refId, scene()->modelKeys[size_t(p.model)].c_str(), gap, near2[0], near2[1]);
+            say(line);
+        }
+    }
     if (const CellScene* sc = scene())
         for (const Door& d : sc->doors)
             if (std::hypot(d.pos[0] - h[0], d.pos[1] - h[1]) < 200)
@@ -51,6 +64,24 @@ void VrPlayer::fail(const std::string& s) {
 uint32_t VrPlayer::find(const std::string& s) const {
     if (const Record* r = esm_.byEditorId(s)) return r->formId;
     return uint32_t(std::strtoul(s.c_str(), nullptr, 16));
+}
+
+bool VrPlayer::variable(uint32_t owner, const std::string& name, uint32_t& index) const {
+    uint32_t script = 0;
+    if (const auto q = db_.quests.find(owner); q != db_.quests.end()) script = q->second.script;
+    else if (const Record* b = esm_.byFormId(w_.baseOf(owner))) {
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (esm_.subRecords(*b, subs, scratch))
+            for (const SubRecord& s : subs)
+                if (s.type == fourcc("SCRI") && s.size >= 4) std::memcpy(&script, s.data, 4);
+    }
+    const Record* r = script ? esm_.byFormId(script) : nullptr;
+    ScriptCode sc;
+    if (!r || !loadScript(esm_, *r, sc)) return false;
+    for (const ScriptVar& x : sc.vars)
+        if (low(x.name) == low(name)) return index = x.index, true;
+    return false;
 }
 
 void VrPlayer::moved(const float pos[3], float yaw) {
@@ -89,6 +120,62 @@ void VrPlayer::doorSet(uint32_t ref, bool open) {
             if (open) swings_.push_back({d.placement, t_ + 1});
             else collision()->setEnabled(d.placement, true);
         }
+}
+
+int VrPlayer::looseAt(uint32_t ref) const {
+    const CellScene* sc = scene();
+    for (size_t i = 0; sc && i < sc->placements.size(); ++i)
+        if (sc->placements[i].refId == ref) return int(i);
+    return -1;
+}
+
+// Como connectExtras (android/main.cpp)
+void VrPlayer::looseScene() {
+    if (looseIn_ != scene()) looseIn_ = scene(), loose_.clear();
+    if (loose_.place) return;
+    loose_.place = [this](uint32_t ref, const NifModel*& model, const float*& m) {
+        const int i = w_.enabled(ref) ? looseAt(ref) : -1;
+        if (i < 0 || scene()->placements[size_t(i)].hidden || scene()->placements[size_t(i)].actor) return false;
+        model = &scene()->models[size_t(scene()->placements[size_t(i)].model)], m = scene()->placements[size_t(i)].m;
+        return true;
+    };
+    loose_.move = [this](uint32_t ref, const float pos[3], const float rot[3]) {
+        if (const int i = looseAt(ref); i >= 0) movePlacement(const_cast<Placement&>(scene()->placements[size_t(i)]), pos, rot);
+    };
+    loose_.unsolid = [this](uint32_t ref) {
+        const int i = looseAt(ref);
+        if (i < 0) return;
+        collision()->setEnabled(i, false);
+        char id[16];
+        std::snprintf(id, sizeof id, "%08X", ref);
+        say("aparta " + std::string(id) + " " + scene()->modelKeys[size_t(scene()->placements[size_t(i)].model)]);
+    };
+    loose_.onRest = [this](uint32_t ref, const float pos[3], const float rot[3]) {
+        w_.leftAt(ref, pos, rot);
+        char id[80];
+        std::snprintf(id, sizeof id, "%08X se queda en (%.0f, %.0f, %.0f)", ref, pos[0], pos[1], pos[2]);
+        say(id);
+    };
+    loose_.gather = [this](const float lo[3], const float hi[3], std::vector<CollisionTri>& out) { collision()->trianglesIn(lo, hi, out); };
+    loose_.touching = [this](const float pos[3], float reach, std::vector<uint32_t>& out) {
+        std::vector<int> at;
+        collision()->looseNear(pos, reach, at);
+        for (int i : at) out.push_back(scene()->placements[size_t(i)].refId);
+    };
+    loose_.pushable = [this](uint32_t ref) { return w_.pushable(ref); };
+    loose_.nearby = [this] { return w_.pushCandidates(); };
+    loose_.solid = [this](uint32_t ref, const float player[3], float room) {
+        const int i = looseAt(ref);
+        return i < 0 || collision()->settle(*scene(), i, player, room);
+    };
+}
+
+void VrPlayer::objectMoved(uint32_t ref) {
+    if (!scene() || !collision()) return;
+    looseScene();
+    if (!loose_.grabbable(ref) || loose_.moving(ref)) return;
+    collision()->setEnabled(looseAt(ref), false);
+    loose_.settleLater(ref);
 }
 
 bool VrPlayer::doorMoving(uint32_t ref) const {
@@ -184,6 +271,13 @@ bool VrPlayer::walkTo(const float to[3], float stop) {
     const float ahead[3] = {path_[0][0], path_[0][1], h[2]};
     turnTo(ahead);
     if (d > 1) stick_[0] = dx / d, stick_[1] = dy / d;
+    // Enganchado en una esquina: un paso a un lado, y a la siguiente al otro, como haría cualquiera
+    if (std::hypot(h[0] - stuck_[0], h[1] - stuck_[1]) > 30) stuck_[0] = h[0], stuck_[1] = h[1], stuck_[2] = t_;
+    if (t_ - stuck_[2] > 1) {
+        const int n = int(t_ - stuck_[2]);
+        const float turn = (n & 1 ? 1.2f : -1.2f) * (1 + float(n % 8) / 8), x = stick_[0], y = stick_[1];
+        stick_[0] = x * std::cos(turn) - y * std::sin(turn), stick_[1] = x * std::sin(turn) + y * std::cos(turn);
+    }
     // Una puerta cerrada por delante
     int door;
     aim(&door);
@@ -263,6 +357,36 @@ void VrPlayer::step() {
         else if (down && down(ref)) punch_ = 0, say(arg(1) + " cae"), next();
         else if (spent > 60) fail("no tumba a " + arg(1));
     }
+    else if (c == "disparar" && (arg(1).empty() || arg(1) == "no")) defend_ = arg(1).empty(), next();
+    else if (c == "disparar") {
+        const uint32_t ref = find(arg(1));
+        aim_ = ref, gunZ_ = num(3, 110), aimZ_ = num(4, 6);
+        // Hay bidones que, al estallar, su guion se los lleva lejos en vez de quitarlos
+        float now[3];
+        if (w_.refPos(ref, now)) {
+            if (spent <= 0) std::memcpy(aimFrom_, now, sizeof now);
+            if (std::hypot(now[0] - aimFrom_[0], now[1] - aimFrom_[1]) > 800) return aim_ = 0, say(arg(1) + " se va de su sitio"), next();
+        }
+        if (!w_.enabled(ref) || w_.combatHooks().isDead(ref)) aim_ = 0, say(arg(1) + (w_.enabled(ref) ? " muere" : " desaparece")), next();
+        else if (spent > num(2, 30)) aim_ = 0, fail("no acaba con " + arg(1)), next();
+    } else if (c == "equipar") {
+        if (!cs_ || !cs_->useItem(find(arg(1)))) fail("no se pone " + arg(1));
+        next();
+    } else if (c == "hasta") {
+        const size_t dot = arg(1).find('.');
+        const uint32_t owner = find(arg(1).substr(0, dot));
+        uint32_t index = 0;
+        const bool known = dot != std::string::npos && variable(owner, arg(1).substr(dot + 1), index);
+        if (!known) fail("no hay " + arg(1)), next();
+        else if (w_.quests().getRemoteVar(owner, index) >= num(2, 1)) next();
+        else if (spent > num(3, 120)) fail(arg(1) + " vale " + std::to_string(int(w_.quests().getRemoteVar(owner, index)))), next();
+    } else if (c == "cerca") {
+        float h[3];
+        head(h);
+        w_.refPos(find(arg(1)), to);
+        if (std::hypot(to[0] - h[0], to[1] - h[1]) < num(2, 200)) next();
+        else if (spent > num(3, 120)) fail(arg(1) + " no llega"), next();
+    }
     else if (c == "machacar") mashUntil_ = num(1, 0) > 0 ? t_ + num(1, 0) : -1, next();
     else if (c == "elige") {
         std::string all;
@@ -300,6 +424,53 @@ void VrPlayer::step() {
         whens_.push_back(w);
         next();
     } else if (c == "pipboy") say(w_.openPipBoy() ? "abre el Pip-Boy" : "el Pip-Boy no se abre"), next();
+    else if (c == "capas") layers(), next();
+    else if (c == "recto") {  // x,y [s]: con el stick hacia ahí, sin malla de navegación
+        float h[3];
+        head(h);
+        if (std::sscanf(arg(1).c_str(), "%f,%f", &to[0], &to[1]) != 2) return fail("recto x,y"), next();
+        const float dx = to[0] - h[0], dy = to[1] - h[1], d = std::hypot(dx, dy);
+        if (d < 12 || spent > num(2, 5)) say("recto: se queda a " + std::to_string(int(d))), next();
+        else turnTo(to), stick_[0] = dx / d, stick_[1] = dy / d;
+    }
+    else if (c == "quitar") {  // le quita la colisión, para seguir probando más allá de un estorbo
+        const uint32_t ref = find(arg(1));
+        int n = 0;
+        for (size_t i = 0; scene() && i < scene()->placements.size(); ++i)
+            if (scene()->placements[i].refId == ref) collision()->setEnabled(int(i), false), ++n;
+        if (!n) fail("no está " + arg(1));
+        next();
+    }
+    else if (c == "cazar") {  // va a por cada uno hasta que no quede ninguno en pie
+        uint32_t left = 0;
+        if (int(spent / 10) != int((spent - dt_) / 10))
+            for (size_t i = 1; i < s.size(); ++i)
+                if (const uint32_t ref = find(s[i]); ref && w_.enabled(ref) && !w_.combatHooks().isDead(ref) && w_.refPos(ref, to))
+                    say("  queda " + s[i] + " en (" + std::to_string(int(to[0])) + ", " + std::to_string(int(to[1])) + ", " + std::to_string(int(to[2])) + ")");
+        for (size_t i = 1; i < s.size() && !left; ++i)
+            if (const uint32_t ref = find(s[i]); ref && w_.enabled(ref) && !w_.combatHooks().isDead(ref)) left = ref;
+        if (!left) next();
+        else if (spent > 90) fail("no acaba con " + w_.editorIdOf(left) + (w_.refPos(left, to) ? " en (" + std::to_string(int(to[0])) + ", " + std::to_string(int(to[1])) + ", " + std::to_string(int(to[2])) + ")" : "")), next();
+        else if (w_.refPos(left, to)) walkTo(to, 150);
+    }
+    else if (c == "vigilar") {  // sin moverse, dónde está cada uno cada 5 s
+        if (int(spent / 5) != int((spent - dt_) / 5))
+            for (size_t i = 2; i < s.size(); ++i)
+                if (const uint32_t ref = find(s[i]); ref && w_.enabled(ref) && w_.refPos(ref, to)) {
+                    float h[3];
+                    head(h);
+                    say("  " + s[i] + (w_.combatHooks().isDead(ref) ? " muerto" : "") + " en (" + std::to_string(int(to[0])) + ", " + std::to_string(int(to[1])) + ", " + std::to_string(int(to[2])) + ") a " + std::to_string(int(std::hypot(to[0] - h[0], to[1] - h[1]))));
+                }
+        if (spent > num(1, 60)) next();
+    }
+    else if (c == "experto") {  // puntería de quien llega aquí con la partida avanzada
+        if (cs_) cs_->setAV(QuestRuntime::kPlayerRef, av::SmallGuns, 100), cs_->setAV(QuestRuntime::kPlayerRef, av::Perception, 10);
+        next();
+    }
+    else if (c == "poner") {  // x,y,z: aparece ahí
+        if (std::sscanf(arg(1).c_str(), "%f,%f,%f", &to[0], &to[1], &to[2]) != 3) fail("poner x,y,z");
+        w_.setPlayerPos(to, w_.playerYaw()), moved(to, w_.playerYaw()), next();
+    }
     else if (c == "fin") over_ = true, next();
     else fail("paso desconocido " + c), next();
 }
@@ -454,6 +625,54 @@ void VrPlayer::pressMenu() {
     menuSince_ = -1;
 }
 
+// Todo lo que hay debajo (o encima) de la cabeza en vertical, con su referencia: qué sujeta al jugador
+void VrPlayer::layers() const {
+    const CollisionWorld* cw = collision();
+    const CellScene* sc = scene();
+    if (!cw || !sc) return say("sin colisión");
+    float h[3], o[3], g;
+    head(h);
+    say("pies en (" + std::to_string(int(h[0])) + ", " + std::to_string(int(h[1])) + ", " + std::to_string(int(h[2])) + "), mandos " +
+        (w_.controlsEnabled() ? "sí" : "no") + ", pelear " + (w_.fightingEnabled() ? "sí" : "no") + ", usar " + (w_.activationEnabled() ? "sí" : "no"));
+    const float dir[3] = {0, 0, -1};
+    for (float z = h[2] + 200; z > h[2] - 1200;) {
+        o[0] = h[0], o[1] = h[1], o[2] = z;
+        CollisionWorld::RayHit hit;
+        if (!cw->raycast(o, dir, z - h[2] + 1200, hit)) break;
+        z -= hit.t;
+        char line[256];
+        const Placement* p = hit.placement >= 0 ? &sc->placements[size_t(hit.placement)] : nullptr;
+        std::snprintf(line, sizeof line, "   z %.0f%s %08X %s", z, hit.behind ? " (por detrás)" : "", p ? p->refId : 0, p ? sc->modelKeys[size_t(p->model)].c_str() : "?");
+        say(line);
+        z -= 1;
+    }
+    // Lo que se pinta ahí y la colisión se salta, o no
+    for (size_t i = 0; i < sc->placements.size(); ++i) {
+        const Placement& p = sc->placements[i];
+        if (p.actor || p.model < 0) continue;
+        for (const NifShape& sh : sc->models[size_t(p.model)].shapes)
+            for (size_t t = 0; t + 2 < sh.indices.size(); t += 3) {
+                float v[3][3];
+                for (int k = 0; k < 3; ++k) {
+                    const float* q = &sh.positions[size_t(sh.indices[t + size_t(k)]) * 3];
+                    for (int r = 0; r < 3; ++r) v[k][r] = p.m[r] * q[0] + p.m[4 + r] * q[1] + p.m[8 + r] * q[2] + p.m[12 + r];
+                }
+                const float d = (v[1][1] - v[2][1]) * (v[0][0] - v[2][0]) + (v[2][0] - v[1][0]) * (v[0][1] - v[2][1]);
+                if (std::fabs(d) < 1e-3f) continue;
+                const float a = ((v[1][1] - v[2][1]) * (h[0] - v[2][0]) + (v[2][0] - v[1][0]) * (h[1] - v[2][1])) / d;
+                const float b = ((v[2][1] - v[0][1]) * (h[0] - v[2][0]) + (v[0][0] - v[2][0]) * (h[1] - v[2][1])) / d;
+                if (a < 0 || b < 0 || a + b > 1) continue;
+                const float z = a * v[0][2] + b * v[1][2] + (1 - a - b) * v[2][2];
+                char line[320];
+                std::snprintf(line, sizeof line, "   pintado z %.0f %08X %s %s%s%s%s%s", z, p.refId, sc->modelKeys[size_t(p.model)].c_str(), sh.name.c_str(),
+                              p.hidden ? " OCULTO" : "", sh.unlit ? " sinluz" : "", sh.alphaBlend ? " mezcla" : "", sh.alphaTest ? " recorte" : "");
+                say(line);
+            }
+    }
+    if (cw->supportHeight(h[0], h[1], h[2] + 28, h[2] - 1200, g)) say("   sostén a " + std::to_string(int(g)));
+    if (cw->hiddenFloor(h[0], h[1], h[2] + 28, h[2] - 1200, g)) say("   suelo que no se pinta a " + std::to_string(int(g)));
+}
+
 void VrPlayer::frame(float t, float dt) {
     t_ = t, dt_ = dt;
     if (!placed_) {
@@ -510,15 +729,30 @@ void VrPlayer::frame(float t, float dt) {
     const float ox = h[0] - player_[0], oy = h[1] - player_[1];
     if (cw && !sitting_) {
         float body[3] = {h[0], h[1], player_[2]};
+        const float was[3] = {body[0], body[1], body[2]};
         cw->move(body, dx, dy, velZ_, dt);
+        looseScene();
+        loose_.walk(dt, was, body, dx, dy);
+        loose_.update(dt, LooseObjects::Hand(), -1e9f);
         player_[0] = body[0] - ox, player_[1] = body[1] - oy, player_[2] = body[2];
+        // Caídas: desde dónde y hasta dónde
+        if (velZ_ == 0) {
+            if (falling_ && fellFrom_ - body[2] > 60)
+                say("cae de z " + std::to_string(int(fellFrom_)) + " a z " + std::to_string(int(body[2])) + " en (" + std::to_string(int(body[0])) + ", " + std::to_string(int(body[1])) + ")");
+            falling_ = false, fellFrom_ = body[2];
+        } else if (falling_ = true; fellFrom_ - body[2] > 3000 && fellFrom_ > -1e8f) {
+            fail("cae al vacío desde z " + std::to_string(int(fellFrom_)));
+            fellFrom_ = -1e9f;
+        }
     }
     int door;
     const uint32_t now = aim(&door);
     if (use && !useLatched_) {
         lastPress_ = t_;
         const uint32_t id = door >= 0 ? scene()->doors[size_t(door)].refId : now;
-        const bool ok = id && !menu && w_.activationEnabled() && w_.activate(id);
+        const bool can = id && !menu && w_.activationEnabled();
+        // Las que llevan a otra celda las cruza la vista (main.cpp): activarlas solo dice que no están cerradas
+        const bool ok = can && (w_.activate(id) || (door >= 0 && scene()->doors[size_t(door)].teleport && w_.useTeleportDoor(id)));
         if (ok) got_ = id;
         else ++ignored_;
         say("A con " + (id ? w_.editorIdOf(id) + " (" + w_.useText(id) + ")" : std::string("nada delante")) + (ok ? "" : ": nada"));

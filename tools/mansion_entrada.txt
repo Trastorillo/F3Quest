@@ -1,0 +1,21 @@
+ruta DLC04MQ01 Point Lookout: el barco y la mansión asaltada
+ etapa MQ09 60
+ hecha DLC04MQ01 10 60
+ dar Caps001 2000
+ hablar DLC04CatherineREF SetStage_DLC04MQ01_20
+ hablar DLC04TobarREF DLC04AboutPointLookout
+ hecha DLC04MQ01 30
+ dar DLC04BoatTicket 1
+ hecha DLC04MQ01 50 20
+ usar DLC04CapitalDuchessTravelActivatorREF 1
+ hecha DLC04MQ01 100 60
+ es DLC04PlayerArriveTriggerREF.doOnce 5 120
+ notiene DLC04BoatTicket
+ dar WeapAssaultRifle 1
+ dar Ammo556mm 2000
+ hablar DLC04TobarREF SetStage_DLC04MQ01_120
+ hecha DLC04MQ01 120
+ entrar DLC04MQ01MansionExtTriggerREF
+ hecha DLC04MQ01 130
+ entrar DLC04ManSiegeStartTriggerREF
+ hecha DLC04MQ01 150

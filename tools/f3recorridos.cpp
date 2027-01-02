@@ -23,6 +23,7 @@
 #include "script/bytecode.h"
 #include "script/opcodes.h"
 #include "world/character.h"
+#include "world/combat.h"
 #include "world/furniture.h"
 #include "world/idle.h"
 #include "world/game_world.h"
@@ -91,11 +92,12 @@ std::string join(const Words& w, size_t from = 0) {
 int recorridosCommand(int argc, char** argv) {
     if (argc < 5) return 2;
     std::string only, out;  // out: dónde dejar la partida al acabar, para seguir desde ahí con otra ruta
-    bool verbose = false, saving = false;
+    bool verbose = false, saving = false, fighting = false;
     for (int i = 5; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--detalle") verbose = true;
         else if (a == "--guardar") saving = true;
+        else if (a == "--con-combate") fighting = true;  // con --salida
         else if (a == "--salida" && i + 1 < argc) out = argv[++i];
         else only = low(a);
     }
@@ -508,6 +510,9 @@ int recorridosCommand(int argc, char** argv) {
         }
         if (!out.empty() && why.empty()) {
             if (!run(30, [&] { return world.canSave(); })) why = "no se puede guardar";
+            // Para seguirla en "partida --escena" o en las gafas, con la sección del combate del motor
+            CombatWorld real(esm, data);
+            if (fighting) h.combat = &real, world.setHooks(h);
             const std::vector<uint8_t> now = world.saveGame();
             std::ofstream f(out, std::ios::binary);
             if (!f.write(reinterpret_cast<const char*>(now.data()), std::streamsize(now.size()))) why = "no se puede escribir " + out;

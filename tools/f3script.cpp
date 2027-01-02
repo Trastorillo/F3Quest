@@ -43,11 +43,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <array>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "data/esm.h"
@@ -62,6 +64,8 @@
 #include "world/combat.h"
 #include "world/collision.h"
 #include "world/cell.h"
+#include "world/destruction.h"
+#include "world/door_anim.h"
 #include "world/actor.h"
 #include "world/actor.h"
 #include "world/character.h"
@@ -78,6 +82,8 @@
 #include "f3jugador.h"
 
 using namespace f3;
+
+bool openGameArchives(const f3::EsmFile& esm, const std::string& dir, f3::GameData& gd, std::string* err);  // tools/f3info.cpp
 
 namespace {
 
@@ -493,8 +499,9 @@ public:
         movePlacement(*extra(ref), to, rot ? rot : none);
     }
     // Cada paso: los pedidos que están aquí, a escena; los que se han ido, fuera
-    void updateExtras() {
+    void updateExtras(float dt) {
         if (!scene_ || !world) return;
+        anim_.update(*scene_, dt, cw_.get());
         for (uint32_t ref : wanted_) {
             RefPlace at;
             at.ref = ref, at.base = world->refBase(ref);
@@ -511,7 +518,11 @@ public:
         }
         wanted_.clear();
         for (auto& e : extras_)
-            for (Placement& p : e->scene.placements) p.hidden = p.disabled = !world->enabled(p.refId) || !world->sameSpaceAsPlayer(p.refId);
+            for (size_t i = 0; i < e->scene.placements.size(); ++i) {
+                const Placement& p = e->scene.placements[i];
+                const bool on = world->enabled(p.refId) && world->sameSpaceAsPlayer(p.refId);
+                if (p.disabled == on) showObject(e->scene, e->cw, int(i), on);
+            }
     }
     void dropExtras() {
         for (auto& e : extras_) combat.removeArea(&e->scene);
@@ -603,14 +614,20 @@ public:
     }
     void enableRef(uint32_t ref, bool on) {
         const int pi = placementOf(ref);
-        if (pi < 0) return;
-        scene_->placements[size_t(pi)].hidden = scene_->placements[size_t(pi)].disabled = !on;
-        cw_->setActors(*scene_);
+        if (pi >= 0) showObject(*scene_, *cw_, pi, on);
+        else if (on) wanted_.insert(ref);
+    }
+    // PlayGroup: una pared que revienta, un suelo que se hunde. Como app.game.onPlayGroup
+    DoorAnimator anim_;
+    float playGroup(uint32_t ref, int group, float since) {
+        const int pi = placementOf(ref);
+        return pi < 0 ? -1.0f : anim_.playGroup(*scene_, pi, group, since, cw_.get());
     }
     // La celda en la que está el jugador; true si está lista
     bool enter(uint32_t cell) {
         if (cell == cell_) return scene_ != nullptr;
         dropExtras();
+        anim_ = {};
         combat.setScene(nullptr, nullptr);
         scene_.reset();
         cw_.reset();
@@ -1071,6 +1088,7 @@ public:
     }
     void moveRef(uint32_t ref, const float pos[3], const float* rot) override {
         if (stage) stage->moveRef(ref, pos, rot);
+        if (vr) vr->objectMoved(ref);
         // Los que andan (paquetes) se mueven en cada paso: como mucho una línea cada 2 s por personaje
         auto it = lastMove_.find(ref);
         if (it != lastMove_.end() && t - it->second < 2.0f) return;
@@ -1126,7 +1144,8 @@ public:
         return d;
     }
     std::map<std::pair<uint32_t, int>, float> groups_;
-    float animGroup(uint32_t ref, int group, float) override {
+    float animGroup(uint32_t ref, int group, float since) override {
+        if (const float d = stage ? stage->playGroup(ref, group, since) : -1; d >= 0) return d;
         const uint32_t base = world ? world->baseOf(ref) : 0;
         auto [it, first] = groups_.try_emplace({base, group}, -1.0f);
         if (first && base) it->second = modelGroupTime(esm_, meshes_, base, group);
@@ -1309,7 +1328,13 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (std::string(argv[i]) == "--mujer") female = true;
             if (std::string(argv[i]) == "--sin-enchufes") plugs = false;
             if (std::string(argv[i]) == "--escena") staged = true;
-            if (std::string(argv[i]) == "--jugador" && i + 1 < argc) vrSteps = argv[++i], staged = stay = true;
+            if (std::string(argv[i]) == "--jugador" && i + 1 < argc) {  // los pasos, o un fichero con uno por línea
+                vrSteps = argv[++i], staged = stay = true;
+                if (std::ifstream f(vrSteps); f) {
+                    vrSteps.clear();
+                    for (std::string line; std::getline(f, line);) vrSteps += line.substr(0, line.find('#')) + ";";
+                }
+            }
             if (std::string(argv[i]) == "--celda" && i + 1 < argc) startCell = argv[++i];
             if (std::string(argv[i]) == "--hora" && i + 1 < argc) startHour = std::atoi(argv[++i]);
             if (std::string(argv[i]) == "--fotos-asiento" && i + 1 < argc) seatShots = argv[++i];
@@ -1381,10 +1406,8 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             std::string dir = argv[2];
             size_t sl = dir.find_last_of("/\\");
             dir = sl == std::string::npos ? "." : dir.substr(0, sl);
-            for (const char* n : {"Fallout - Meshes.bsa", "Fallout - Textures.bsa", "Fallout - Misc.bsa"}) {
-                auto a = std::make_unique<BsaArchive>();
-                if (a->open(dir + "/" + n, &err2)) faceData.addArchive(std::move(a));
-            }
+            // También los de los DLC: sin ellos la mansión de Point Lookout no tiene suelo
+            if (!openGameArchives(esm, dir, faceData, &err2)) { std::fprintf(stderr, "error: %s\n", err2.c_str()); return 1; }
             FaceState::get().reset();
             race = std::make_unique<RaceMenuAuto>(esm, faceData);
             race->hold = 1;
@@ -1464,7 +1487,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
         std::map<std::string, int> msgSeen;
         uint32_t lastTarget = 0;
         float lastShot = -10, spin = 0;
-        uint32_t shotAt = 0, stageWeapon = 0;  // --escena
+        uint32_t shotAt = 0, stageWeapon = 0, vrShot = 0;  // --escena
         const Quest* cg01 = db.questByEdid("CG01");
         QuestPilot pilot(esm, db, world, character);
         // Pruebas de escenas: solo responder, sin desplazarse ni ganar combates automáticamente.
@@ -1740,12 +1763,40 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                     if (stageWeapon) stage->combat.equipPlayerWeapon(stageWeapon);
                     else stage->combat.unequipPlayerWeapon();
                 }
+                if (vr && vr->shooting() && world.fightingEnabled() && view.t - lastShot > 0.5f) {  // al que tenga a la vista
+                    shotAt = vr->shooting() == QuestRuntime::kPlayerRef ? 0 : vr->shooting();
+                    float nearest = 1500;
+                    for (const Combatant& c : stage->combat.combatants()) {
+                        if (shotAt || c.off || c.state == Combatant::kDead || c.state == Combatant::kDown || !world.hostile(c.ref, QuestRuntime::kPlayerRef)) continue;
+                        const float d = std::hypot(c.pos[0] - pi.eye[0], c.pos[1] - pi.eye[1], c.pos[2] - pi.eye[2]);
+                        if (d < nearest && stage->combat.canSee(c, pi.eye)) nearest = d, vrShot = c.ref;
+                    }
+                    if (!shotAt) shotAt = std::exchange(vrShot, 0u);
+                    // No se dispara con un amigo en medio: se vuelve contra el jugador
+                    float aimAt[3];
+                    if (shotAt && world.refPos(shotAt, aimAt)) {
+                        const float ax = aimAt[0] - pi.eye[0], ay = aimAt[1] - pi.eye[1], l2 = std::max(1.0f, ax * ax + ay * ay);
+                        for (const Combatant& c : stage->combat.combatants()) {
+                            if (!shotAt || c.ref == shotAt || c.off || c.state == Combatant::kDead || world.hostile(c.ref, QuestRuntime::kPlayerRef)) continue;
+                            const float bx = c.pos[0] - pi.eye[0], by = c.pos[1] - pi.eye[1], k = (bx * ax + by * ay) / l2;
+                            if (k > 0 && k < 1.5f && std::hypot(bx - k * ax, by - k * ay) < 110) shotAt = 0;
+                        }
+                    }
+                    if (shotAt) lastShot = view.t, std::printf("[%6.2f]   (jugador) dispara a %s, le quedan %d\n", view.t, formName(esm, shotAt).c_str(), stage->combat.clip());
+                }
+                if (vr && vr->shooting() && stage->combat.clip() <= 0 && stage->combat.playerWeapon()) {  // ni quién lleva balas
+                    if (!stage->combat.reserve()) stage->combat.addAmmo(stage->combat.playerWeapon()->ammo, 1000);
+                    pi.reload = true;
+                }
+                if (vr && vr->shooting()) character.restoreAV(QuestRuntime::kPlayerRef, av::Health, 1000);  // aquí se mira la misión, no quién gana
                 if (shotAt && view.t - lastShot < 0.1f) {
                     // Como con el mando: la boca del arma delante del jugador y el gatillo
                     float at[3];
                     world.refPos(shotAt, at);
-                    for (int k = 0; k < 3; ++k) pi.muzzle[k] = pi.eye[k] - (k == 2 ? 20.0f : 0.0f);
-                    at[2] += 6;
+                    const bool body = std::any_of(stage->combat.combatants().begin(), stage->combat.combatants().end(), [&](const Combatant& c) { return c.ref == shotAt; });
+                    // A un objeto, con el arma a la altura de los ojos de un adulto: se tira por encima de una media puerta
+                    for (int k = 0; k < 3; ++k) pi.muzzle[k] = pi.eye[k] + (k == 2 ? (body ? -20.0f : vr ? vr->gunHeight() - 90 : 20.0f) : 0.0f);
+                    at[2] += body ? 65.0f : vr ? vr->aimHeight() : 6.0f;  // al pecho
                     float l = 0;
                     for (int k = 0; k < 3; ++k) pi.aim[k] = at[k] - pi.muzzle[k], l += pi.aim[k] * pi.aim[k];
                     for (float& v : pi.aim) v /= std::sqrt(l);
@@ -1771,7 +1822,7 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
             if (vr) vr->frame(view.t, step);
             if (vr && vr->over()) break;
             world.tick(step);
-            if (stage) stage->updateExtras(), stage->measure(view.t, step, view.idles), stage->crowd(view.t, step);
+            if (stage) stage->updateExtras(step), stage->measure(view.t, step, view.idles), stage->crowd(view.t, step);
             if (stage) {
                 float eye[3];
                 world.refPos(QuestRuntime::kPlayerRef, eye);

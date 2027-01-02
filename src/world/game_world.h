@@ -314,6 +314,10 @@ public:
     uint32_t pickUsable(uint32_t flat, const float eye[3], const float dir[3]);
     // Lo que se podría coger con la mano aquí (falta que su modelo tenga masa: LooseObjects::grabbable)
     std::vector<uint32_t> grabCandidates();
+    // Lo que se aparta al andar contra ello, y todo lo que hay así aquí: lo mismo y los objetos móviles (MSTT: tablones, cajas,
+    // carritos, esqueletos). Ni puertas, ni muebles, ni lo que en el original va clavado (STAT) aunque su modelo tenga masa
+    bool pushable(uint32_t id);
+    std::vector<uint32_t> pushCandidates();
     // Se ha parado ahí después de soltarlo: ese es su sitio (se guarda en la partida)
     void leftAt(uint32_t id, const float pos[3], const float rot[3]);
     // Solo se coge con la mano, no se activa (los juguetes de CG01: su OnActivate está vacío)
