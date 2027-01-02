@@ -234,6 +234,7 @@ public:
     bool sells(uint32_t id);                          // comercia ahora: alguna frase suya abre la tienda
     void openShop(uint32_t id);
     bool lendable(uint32_t form);                     // puede cambiar de partida
+    bool missionThing(uint32_t form);
     bool mayLend(uint32_t id);                        // ese suelto, también por cuál es
     bool boxLocked(uint32_t id);
     // Puertas y ordenadores de la visita (friend_use.cpp)
@@ -597,6 +598,7 @@ public:
     int factionRank(uint32_t ref, uint32_t faction) override;
     int reaction(uint32_t a, uint32_t b) override;
     bool isTeammate(uint32_t ref) override { return x_.teammates.count(ref) != 0; }
+    bool guestTarget(uint32_t ref) override;          // campaign.cpp
     bool isEssential(uint32_t ref) override;
     bool questCompleted(uint32_t quest) override { return rt_.completed(quest); }
     bool isGhost(uint32_t ref) override { return x_.ghosts.count(ref) != 0; }

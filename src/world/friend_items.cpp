@@ -54,7 +54,18 @@ void FriendItems::use(const f3net::Use& u) {
 
 // ------------------------------------------------------------------ en el mundo
 
-bool GameWorld::lendable(uint32_t form) { return !x_.questItems.count(form) && hooks_.actors->canLend(form); }
+bool GameWorld::lendable(uint32_t form) { return !x_.questItems.count(form) && !missionThing(form) && hooks_.actors->canLend(form); }
+
+// Las cosas sin marcar que son de una misión llevan su nombre delante (MQ04Undies), y los guiones las buscan en el anfitrión
+bool GameWorld::missionThing(uint32_t form) {
+    const Record* r = esm_.byFormId(form);
+    if (!r || r->type != fourcc("MISC")) return false;
+    const std::string id = esm_.editorId(*r);
+    return std::any_of(db_.quests.begin(), db_.quests.end(), [&](const auto& q) {
+        const std::string& e = q.second.edid;
+        return e.size() >= 4 && id.compare(0, e.size(), e) == 0;
+    });
+}
 
 GameWorld::Lend GameWorld::lendKind(uint32_t id) {
     RefState* s = ref(id);

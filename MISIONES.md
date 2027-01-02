@@ -35,7 +35,7 @@ misión, no que se pueda llegar andando ni que el combate esté equilibrado. Tam
 | MQ01 | 00014E87 | bien | Piloto (175). Recorrido: muere Three Dog antes de hablar (250 y arranca MQSearch) | |
 | MQ02 | 00014E88 | arreglada | 4 recorridos (el piloto no la recorre): normal, antena ya cogida, laboratorio ya visitado, muere Three Dog a medias. La antena se cogía sola y la radio no se sintonizaba | Que la radio cambie sola al poner la antena |
 | MQ03 | 00014E89 | bien | Piloto y recorrido de Rivet City al Refugio 112 (200) | |
-| MQ04 | 00014E8A | arreglada | Piloto y 3 recorridos: los cuatro juegos (Timmy, el matrimonio, la lámpara, el cuchillo), el patín, y la salida de emergencia (la opción de la terminal, puesta a mano). La lámpara nunca caía | La lámpara cayendo; el horno y el robot |
+| MQ04 | 00014E8A | arreglada | Piloto y 6 recorridos: los cuatro juegos (Timmy, el matrimonio, la lámpara, el cuchillo), el patín, separar a los Rockwell hablando con Janet o con la ropa del sótano, y la salida de emergencia (la opción de la terminal, puesta a mano). La lámpara nunca caía; Janet se quedaba en el sótano si el jugador subía antes que ella, y no discutían | La lámpara cayendo; el horno y el robot |
 | MQ05 | 00014E8B | bien | Piloto (200) | Interfono de la Ciudadela; otros caminos |
 | MQ06 | 00014E8C | bien | Piloto (200), entrando con la ventaja Child at Heart | Entrar habiendo hecho MQ07 |
 | MQ07 | 00014E8D | arreglada | 3 recorridos: comprarlos, el plan de Squirrel, a tiros (el piloto no la recorre). El plan se atascaba en la etapa 40 | Crimson aparece de golpe junto a Forty; en el original baja andando por la casa |

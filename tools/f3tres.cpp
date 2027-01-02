@@ -2,6 +2,7 @@
 //   red tres salas <Data>           la pregunta, la lista pública hasta que se llena, verse, la voz, irse, volver y echar a uno
 //   red tres cuatro <Data>          lo mismo con cuatro, y los asientos del Vertibird
 //   red tres campana <Data>         la campaña entre todos (f3campana.h)
+//   red tres betty <Data>           los encargos de Tranquility Lane con un invitado; con «pelea» detrás, los golpes y el horno
 //   red tres fuera <Data>           la partida nueva que se salta el Refugio, y la campaña desde ella
 //   red tres mundo <Data>           lo que hace un invitado con los objetos, los contenedores y las puertas lo ve el otro
 //   red tres pelea <Data> <celda>   los dos invitados contra los mismos enemigos
@@ -1064,6 +1065,7 @@ int tresCommand(int argc, char** argv) {
     if (mode == "salas" && argc > 4) bad = rooms(argv[4]);
     if (mode == "cuatro" && argc > 4) bad = four(argv[4]);
     if (mode == "campana" && argc > 4) bad = campaign(argv[4]);
+    if (mode == "betty" && argc > 4) bad = argc > 5 ? bettyFight(argv[4]) : betty(argv[4]);
     if (mode == "fuera" && argc > 4) bad = outside(argv[4]);
     if (mode == "mundo" && argc > 4) bad = world(argv[4]);
     if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
