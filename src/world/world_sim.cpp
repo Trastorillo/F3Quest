@@ -552,7 +552,11 @@ bool GameWorld::pickSandbox(RefState& a, const Package& p, const float c[3], flo
     const uint32_t now = a.sittingOn ? a.sittingOn : r.last;
     for (uint32_t f : hereRefs_) {
         const RefState* o = ref(f);
-        if (!o || f == now || !o->enabled || flat(o->pos, c) >= radius || std::fabs(o->pos[2] - a.pos[2]) >= 200) continue;
+        // El radio cuenta también la altura: el centro de Gob está bajo el suelo para dejarle solo lo de detrás de la barra, y
+        // no los taburetes de los clientes
+        if (!o || f == now || !o->enabled || o->noSandbox || std::hypot(o->pos[0] - c[0], o->pos[1] - c[1], o->pos[2] - c[2]) > radius) continue;
+        // Los niños, solo lo que dice que es también para ellos
+        if (const Record* base = a.child ? esm_.byFormId(o->base) : nullptr; base && !(base->flags & 0x20000000)) continue;
         if (o->baseType == fourcc("FURN") && !a.creature && !(p.cannot & kNoFurniture)) {
             SeatSpot s;  // las camas no: para dormir hay otro paquete
             if (mayUse(a, f) && seatSpot(f, freePlace(f, a.ref), s) && !s.bed() && reachable(a, f, s)) all.push_back({0, f});

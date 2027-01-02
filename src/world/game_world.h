@@ -641,6 +641,7 @@ private:
         bool selfEnabled = true;  // Enable/Disable sobre ella
         uint32_t enableParent = 0;  // XESP
         bool enableOpposite = false;
+        bool noSandbox = false;   // XIBS: nadie lo usa por su cuenta en un sandbox
         bool actor = false;
         bool creature = false;
         bool bornDead = false;    // cadáver colocado en los datos (placedDead)
