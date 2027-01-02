@@ -986,6 +986,9 @@ Se prueba con `f3info red tres salas|mundo|local <Data>` y `f3info red tres pele
 Se prueba con `f3info red tres cuatro|campana|fuera <Data>` y `servidor/prueba/cuatro.mjs`.
 
 **Sin comprobar [S]:** cuatro gafas de verdad, una historia larga entre varios, y el rendimiento con tres cuerpos más.
+- **Entrar con el anfitrión en el Vertibird** (después de la 4.0): quien llega aparece ya sentado, vuele o esté posado, lo lleve el anfitrión o un invitado. Antes solo era
+  así volando, y si el aparato aún no se sabía al llegar, aparecía en el aire. Se intenta durante 4 s (`FriendVisit::kBoard`). Hay cuatro asientos y como mucho cuatro
+  jugadores: siempre queda uno. Se prueba con `f3info red tres entrar <Data>`.
 
 ## 22. Las cacerías de fin de semana (después de la 4.0)
 

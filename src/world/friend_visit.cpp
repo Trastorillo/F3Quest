@@ -266,6 +266,7 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
     role_ = kThere;
     w->together = party_;
     follow_ = {}, farAt_ = -100;
+    fresh_ = true, boardAt_ = -1;
     loads_ = w->loads();
     stuck_ = -1;
     health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
@@ -369,7 +370,8 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
     if (!heard_ || !ready) return;
     float at[3];
     const uint32_t place = w->playerSpace(at);
-    const auto aboard = [&] { return pose_.ride.on && pose_.ride.flying && pose_.ride.seat != f3net::Ride::kNone && takeAboard && takeAboard(pose_); };
+    const auto aboard = [&](bool landed = false) { return pose_.ride.on && (pose_.ride.flying || landed) && pose_.ride.seat != f3net::Ride::kNone && takeAboard && takeAboard(pose_); };
+    if (boardAt_ >= 0 && (now - boardAt_ > kBoard || aboard(!look_))) boardAt_ = -1;
     // En el mismo mundo pero lejos: ha hecho un viaje rápido, o el invitado se aleja demasiado
     if (pose_.place == place && std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]) > kLeash && now - farAt_ > 2) {
         farAt_ = now;
@@ -386,7 +388,10 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
             break;
         }
         case f3net::Follow::Do::kBeside:
-            if (!aboard() && beside) beside(pose_);
+            if (const bool fresh = std::exchange(fresh_, false); !aboard(fresh && !look_)) {
+                if (beside) beside(pose_);
+                if (fresh) boardAt_ = now;
+            }
             break;
         default: break;
     }

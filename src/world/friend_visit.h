@@ -126,7 +126,7 @@ public:
     std::function<void(const std::vector<uint8_t>& hero)> keepHero;
     std::function<void()> loaded;                                    // el mundo ha cambiado entero (se ha ido o ha vuelto)
     std::function<void(const f3net::Pose& host)> beside;             // ponerse al lado del anfitrión
-    std::function<bool(const f3net::Pose& host)> takeAboard;         // el anfitrión va volando en el Vertibird: subirse con él. false: no se puede
+    std::function<bool(const f3net::Pose& host)> takeAboard;         // el anfitrión va en el Vertibird: subirse con él. false: no se puede
     std::function<void(const std::string&)> log;
     std::function<void(const f3net::Actors&)> sawActors;             // para grabarlo (tools/f3internet.cpp)
 
@@ -170,6 +170,9 @@ private:
     FriendTrades* all_ = nullptr;
     int seat_ = 0;
     bool heard_ = false, seen_ = false, met_ = false, back_ = false, told_ = false;
+    static constexpr double kBoard = 4;     // s para sentarlo desde que llega: el aparato se sabe un poco después que la postura, y puede no estar listo
+    bool fresh_ = false;                    // recién llegado: si el anfitrión va en el Vertibird, aunque esté posado, entra sentado
+    double boardAt_ = -1;                   // desde cuándo se intenta
     double since_ = -1, stuck_ = -1, farAt_ = -100;
     double backAt_ = -1, keptAt_ = -100;
     double cutAt_ = -100;  // último corte: al volver llega de golpe lo atrasado, también una despedida que no es querida
