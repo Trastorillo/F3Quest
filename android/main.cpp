@@ -5273,6 +5273,10 @@ f3::VrHandsOutput updateHands(App& app, float dt, bool rightGrip, bool leftGrip,
         return 0;
     };
     in.helpCompanion = [&](uint32_t item, const float* hand) {
+        if (in.has(item) && app.help.raise(hand, f3::CollisionWorld::kRadius + 10 * in.scale)) {  // un amigo caído, en la campaña
+            c.removeItem(f3::CharacterSystem::kPlayerRef, item, 1, true);
+            return true;
+        }
         auto* combat = app.combat.combat();
         if (!combat || app.coop.guest() || !in.has(item)) return false;
         for (const auto& a : combat->combatants()) {

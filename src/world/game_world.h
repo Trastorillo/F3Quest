@@ -536,11 +536,12 @@ public:
         uint32_t space = 0;                      // mundo o celda interior donde está
         float pos[3] = {0, 0, 0};
         bool here = false;                       // se está jugando con él: es él, no su baliza
+        bool down = false;                       // y ha caído (en la campaña)
     };
     void setFriends(const std::vector<Friend>& all);
     std::vector<FriendMark> friendMarks(bool worldMap) override;
     std::string refText(uint32_t ref);           // cómo está ahora, para corregir fallos (Port Dev)
-    const Friend* companion() const;             // con quien se está jugando, o nullptr
+    const std::vector<Friend>& friends() const { return friends_; }  // here: con quienes se está jugando
     bool friendAt(const Friend& f, bool worldMap, float pos[3]);  // false: no está en ese mapa, ni hay puerta que lleve
     uint32_t playerSpace(float pos[3]);          // mundo o celda del jugador, y dónde
     void radioSignal(bool found);                // los sonidos del juego al encontrar o perder una señal

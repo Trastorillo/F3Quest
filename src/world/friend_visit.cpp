@@ -17,7 +17,7 @@ void FriendVisit::stop() {
     link_.close();
     items_.closed(link_);
     items_.start(FriendItems::kNobody, nullptr);
-    actorsAt_ = 0, fellAt_ = -1, guestFell_ = making_ = false;
+    actorsAt_ = 0, fellAt_ = -1, guestFell_ = guestDown_ = mayHelp_ = raised_ = making_ = false;
     alias_.clear();
     role_ = kOff;
     follow_ = {}, last_ = {};
@@ -77,7 +77,7 @@ void FriendVisit::host(double now, GameWorld* w) {
         items_.closed(link_), items_.start(FriendItems::kNobody, nullptr);
         link_.newWorld();
         link_.post(f3net::packParty({f3net::Party::What::kReload}));
-        heroIn_ = {}, again_ = true;
+        heroIn_ = {}, again_ = true, guestDown_ = false;
         return;
     }
     if (!link_.friendId() || other || link_.silence(now) > kLost) {
@@ -93,7 +93,7 @@ void FriendVisit::host(double now, GameWorld* w) {
             friend_ = who;
             loads_ = loads;
         }
-        met_ = seen_ = false, last_ = {};
+        met_ = seen_ = guestDown_ = false, last_ = {};
         if (was && party_ && w) w->autosaveSoon();  // cómo ha quedado su personaje
         if (was) say(fell ? News::kGuestFell : lost ? News::kGuestLost : News::kGuestLeft);
         return;
@@ -125,6 +125,13 @@ void FriendVisit::mail(double now, GameWorld* w) {
                 if (!member_ || p.a != member_ || again_ || !heroIn_.add(p, f3net::kMaxHero)) continue;
                 if (w->keepMember(member_, owner ? owner() : "", heroIn_.bytes)) if (log) log("campaña: guardado " + GameWorld::onlineName(heroIn_.bytes));
                 heroIn_ = {};
+            } else if (p.what == W::kDown) {
+                if (!met_ || again_ || p.b || guestDown_ == (p.a == 1)) continue;
+                guestDown_ = p.a == 1;
+                if (guestDown_) link_.post(f3net::packParty({W::kDown, 1}));
+                if (guestFalls) guestFalls(guestDown_);
+            } else if (p.what == W::kRaise) {
+                if (met_ && !again_ && !guestDown_ && wantsRaise) wantsRaise(int(p.a) - 1);
             } else if (met_ && !again_) {
                 if (all_) all_->asking = &items_, w->guestSeat(seat_);
                 w->partyAsks(seat_, friend_, p);
@@ -139,14 +146,41 @@ void FriendVisit::mail(double now, GameWorld* w) {
             } else if (p.what == W::kReload) {
                 if (role_ != kThere) continue;
                 items_.start(FriendItems::kNobody, nullptr);
-                role_ = kCalling, again_ = true, world_.clear(), news_.clear(), since_ = now, stuck_ = -1, fellAt_ = -1, told_ = false;
+                role_ = kCalling, again_ = true, world_.clear(), news_.clear(), since_ = now, stuck_ = -1, fellAt_ = -1, mayHelp_ = raised_ = told_ = false;
                 link_.askWorld();
                 say(News::kAgain);
+            } else if (p.what == W::kDown || p.what == W::kRaise) {
+                if (role_ != kThere) continue;
+                if (p.what == W::kRaise) raised_ |= fellAt_ >= 0;
+                else if (!p.b) mayHelp_ |= fellAt_ >= 0 && p.a == 1;
+                else if (otherFalls) otherFalls(int(p.b) - 1, p.a == 1);
             } else if (news_.size() < 4096) news_.push_back(std::move(p));
         }
     }
     if (role_ != kThere || !w || !w->visiting()) return;
     for (const f3net::Party& p : std::exchange(news_, {})) w->partyNews(p);
+}
+
+void FriendVisit::raise() {
+    if (guestDown()) link_.post(f3net::packParty({f3net::Party::What::kRaise, 1}));
+}
+
+void FriendVisit::askRaise(int other) {
+    if (party_ && role_ == kThere) link_.post(f3net::packParty({f3net::Party::What::kRaise, uint32_t(1 + other)}));
+}
+
+void FriendVisit::tellDown(int other, bool down) {
+    if (party_ && guestHere()) link_.post(f3net::packParty({f3net::Party::What::kDown, down ? 1u : 2u, uint32_t(1 + other)}));
+}
+
+// En pie otra vez, con media salud
+void FriendVisit::standUp(GameWorld& w) {
+    ActorHooks& a = w.actorHooks();
+    a.restoreAV(kHookPlayerRef, kHealth, std::max(1.0, a.getPermanentAV(kHookPlayerRef, kHealth) / 2 - a.getAV(kHookPlayerRef, kHealth)));
+    if (const double rads = a.getAV(kHookPlayerRef, kRads); rads > 800) a.restoreAV(kHookPlayerRef, kRads, rads - 800);
+    w.combatHooks().visitorUp();
+    fellAt_ = -1, mayHelp_ = raised_ = false;
+    link_.post(f3net::packParty({f3net::Party::What::kDown, 2}));
 }
 
 // Con qué personaje de la campaña se entra: se pregunta en la partida propia, antes de irse
@@ -232,6 +266,7 @@ void FriendVisit::call(double now, GameWorld* w, bool ready) {
     role_ = kThere;
     w->together = party_;
     follow_ = {}, farAt_ = -100;
+    fresh_ = true, boardAt_ = -1;
     loads_ = w->loads();
     stuck_ = -1;
     health_ = w->actorHooks().getAV(kHookPlayerRef, kHealth);
@@ -254,7 +289,7 @@ void FriendVisit::saveHero(GameWorld& w) {
 void FriendVisit::home(GameWorld& w, News why) {
     // Si ha caído, vuelve vivo y con la salud que tenía al llegar
     if (fellAt_ >= 0 || w.combatHooks().visitorFell()) {
-        why = News::kFell;
+        if (!party_) why = News::kFell;  // en una campaña no se vuelve por eso
         const double now = w.actorHooks().getAV(kHookPlayerRef, kHealth);
         if (now < health_) w.actorHooks().restoreAV(kHookPlayerRef, kHealth, health_ - now);
     }
@@ -283,18 +318,23 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
     if (back_) {  // lo último que ha dejado allí, antes de irse
         if (backAt_ < 0) {
             backAt_ = now;
+            if (party_ && w->combatHooks().visitorFell()) standUp(*w);
             if (party_) return saveHero(*w);  // y cómo queda su personaje
         }
         if (link_.allHeard() || link_.silence(now) > 1 || now - backAt_ > 2) return home(*w, News::kBack);
     }
-    if (party_ && w->combatHooks().visitorFell()) {  // en la campaña no se va: al rato lo levantan, al lado del anfitrión
-        if (fellAt_ < 0) fellAt_ = now, say(News::kDowned);
-        if (now - fellAt_ <= kDown) return;
-        ActorHooks& a = w->actorHooks();
-        fellAt_ = -1;
-        a.restoreAV(kHookPlayerRef, kHealth, std::max(1.0, a.getPermanentAV(kHookPlayerRef, kHealth) / 2 - a.getAV(kHookPlayerRef, kHealth)));
-        if (const double rads = a.getAV(kHookPlayerRef, kRads); rads > 800) a.restoreAV(kHookPlayerRef, kRads, rads - 800);
-        w->combatHooks().visitorUp();
+    if (party_ && w->combatHooks().visitorFell()) {  // en la campaña no se va: lo levanta un amigo donde esté, o al rato, al lado del anfitrión
+        if (!link_.friendId()) return home(*w, News::kEnded);
+        if (link_.silence(now) > kLost) return home(*w, News::kLostHost);
+        if (fellAt_ < 0) {
+            fellAt_ = now, mayHelp_ = raised_ = false;
+            link_.post(f3net::packParty({f3net::Party::What::kDown, 1}));
+            say(News::kDowned);
+        }
+        if (!raised_ && now - fellAt_ <= (mayHelp_ ? kDownHelp : kDown)) return;
+        const bool helped = raised_;
+        standUp(*w);
+        if (helped) return say(News::kRaised);
         follow_ = {};
         if (heard_ && ready) {
             const float to[3] = {pose_.eye[0], pose_.eye[1], pose_.feetZ};
@@ -330,7 +370,8 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
     if (!heard_ || !ready) return;
     float at[3];
     const uint32_t place = w->playerSpace(at);
-    const auto aboard = [&] { return pose_.ride.on && pose_.ride.flying && pose_.ride.seat != f3net::Ride::kNone && takeAboard && takeAboard(pose_); };
+    const auto aboard = [&](bool landed = false) { return pose_.ride.on && (pose_.ride.flying || landed) && pose_.ride.seat != f3net::Ride::kNone && takeAboard && takeAboard(pose_); };
+    if (boardAt_ >= 0 && (now - boardAt_ > kBoard || aboard(!look_))) boardAt_ = -1;
     // En el mismo mundo pero lejos: ha hecho un viaje rápido, o el invitado se aleja demasiado
     if (pose_.place == place && std::hypot(at[0] - pose_.eye[0], at[1] - pose_.eye[1]) > kLeash && now - farAt_ > 2) {
         farAt_ = now;
@@ -347,7 +388,10 @@ void FriendVisit::there(double now, GameWorld* w, bool ready) {
             break;
         }
         case f3net::Follow::Do::kBeside:
-            if (!aboard() && beside) beside(pose_);
+            if (const bool fresh = std::exchange(fresh_, false); !aboard(fresh && !look_)) {
+                if (beside) beside(pose_);
+                if (fresh) boardAt_ = now;
+            }
             break;
         default: break;
     }
@@ -385,7 +429,7 @@ void FriendVisit::update(double now, GameWorld* w, bool ready, const f3net::Pose
         const bool received = !events.empty();
         for (const Fight& e : events) guestFell_ |= role_ == kHost && e.type == Fight::Fell;
         if (!seat_) w->combatHooks().visitLook(look_);
-        w->combatHooks().visitFight(seat_, seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, w->menuOpen() || w->hookMenuOpen(), events);
+        w->combatHooks().visitFight(seat_, seen_ && !back_ ? &pose_ : nullptr, role_ == kThere, w->menuOpen() || w->hookMenuOpen() || fallen(), events);
         if (role_ == kThere && (received || !events.empty())) items_.playerChanged();
         if (seen_) for (const auto& event : events) link_.post(f3net::packFight(event));
     }

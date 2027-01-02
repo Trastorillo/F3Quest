@@ -25,7 +25,11 @@ struct Party {
         kNote = 11,      // a: una nota
         kShop = 12,      // a: con quien hablaba le abre la tienda
         kReload = 13,    // el anfitrión ha cargado otra partida: se pide el mundo otra vez
-        kNo = 14         // a: 0, está ocupado; 1, ahora no quiere ir
+        kNo = 14,        // a: 0, está ocupado; 1, ahora no quiere ir
+        // Los dos, desde la 4.1. Quien no los conoce los tira
+        kDown = 15,      // a: 1, ha caído; 2, ya está en pie. Del invitado, él, y el anfitrión se lo repite: sabe que pueden levantarlo.
+                         // Del anfitrión con b: el otro invitado b - 1
+        kRaise = 16      // un estimulante. Al anfitrión, a: para el otro invitado a - 1. Al invitado: es para él
     } what = What::kPick;
     uint32_t a = 0, b = 0, c = 0;
     std::vector<uint8_t> bytes{};

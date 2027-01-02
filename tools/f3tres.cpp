@@ -23,6 +23,7 @@
 #include "script/opcodes.h"
 #include "world/collision.h"
 #include "world/combat.h"
+#include "world/compass.h"
 #include "world/friend_body.h"
 
 namespace {
@@ -724,6 +725,59 @@ int cabin(const std::string& dir) {
     return 0;
 }
 
+// Entrar en la partida de quien va en el Vertibird: directamente sentado
+int arriving(const std::string& dir) {
+    Room r;
+    if (!r.open(dir) || !r.start()) return 1;
+    Table& t = *r.t;
+    Friend &a = t.a, &b = t.b, &c = t.c;
+    a.go(t.form("MegatonWorld")), b.go(t.form("Vault101a")), c.go(t.form("Vault101a"));
+    t.run(0.5);
+    CHECK(r.raise(2), "Alice pone su baliza");
+    Vertibird craft;
+    a.w->playerSpace(craft.pos);
+    craft.here = true, craft.power = 1;
+    bool inside = true, pilot = true;
+    a.dress = [&](f3net::Pose& p) {
+        p.ride.on = true, p.ride.flying = craft.flying, p.ride.power = 1;
+        std::memcpy(p.ride.pos, craft.pos, sizeof craft.pos);
+        p.ride.seat = !inside ? f3net::Ride::kNone : pilot ? f3net::Ride::kPilot : f3net::Ride::kPassenger;
+        if (inside) craft.toWorld(kVertibirdSeats[pilot ? 0 : 1].eye, p.eye), p.feetZ = p.eye[2] - 87;
+    };
+    bool sits = false;
+    double blocked = -1;  // hasta cuándo no se puede sentar
+    b.help.visit().takeAboard = [&](const f3net::Pose&) {
+        if (blocked == 0) blocked = t.now + 1;
+        return sits = t.now >= blocked;
+    };
+    const auto enter = [&](const std::string& what, bool want) {
+        if (!a.help.relay().in()) r.raise(2);  // al irse el último se apaga
+        a.told.clear(), sits = false;
+        const bool in = r.come(b);
+        t.run(6);
+        CHECK(in && sits == want, what);
+    };
+    const auto leave = [&] {
+        b.pause(help_text::kBack);
+        t.until(8, [&] { return !b.help.visit().away(); });
+        b.go(t.form("Vault101a")), t.run(12);
+    };
+    enter("posado y Alice a los mandos: Bob entra sentado", true), leave();
+    pilot = false;
+    enter("posado y Alice de pasajera: también", true), leave();
+    craft.flying = true, craft.pos[2] += 4000;
+    enter("volando: también", true), leave();
+    pilot = true, blocked = 0;
+    enter("si al llegar aún no se puede, en cuanto se puede", true), leave();
+    blocked = -1, craft.flying = false, craft.pos[2] -= 4000, inside = false;
+    enter("con Alice fuera, a su lado como siempre", false);
+    inside = true, t.run(3);
+    CHECK(!sits, "y si ella se sube después, él decide");
+    a.dress = nullptr;
+    for (int i = 0; i < 3; ++i) r.p(i).help.close();
+    return 0;
+}
+
 int world(const std::string& dir) {
     Room r;
     if (!r.open(dir) || !r.start()) return 1;
@@ -1070,6 +1124,7 @@ int tresCommand(int argc, char** argv) {
     if (mode == "mundo" && argc > 4) bad = world(argv[4]);
     if (mode == "pelea" && argc > 5) bad = fight(argv[4], argv[5]);
     if (mode == "vertibird" && argc > 4) bad = flight(argv[4]);
+    if (mode == "entrar" && argc > 4) bad = arriving(argv[4]);
     if (mode == "cabina" && argc > 4) bad = cabin(argv[4]);
     if (mode == "local" && argc > 4) bad = local(argv[4]);
     if (mode == "anfitrion" && argc > 7) return hosting(argv[4], argv[5], argv[6], std::atof(argv[7]), argc < 9);

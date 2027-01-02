@@ -245,12 +245,6 @@ bool GameWorld::friendAt(const Friend& f, bool worldMap, float pos[3]) {
     return false;
 }
 
-const GameWorld::Friend* GameWorld::companion() const {
-    for (const Friend& f : friends_)
-        if (f.here) return &f;
-    return nullptr;
-}
-
 std::vector<WorldServices::FriendMark> GameWorld::friendMarks(bool worldMap) {
     std::vector<FriendMark> out;
     for (const Friend& f : friends_) {

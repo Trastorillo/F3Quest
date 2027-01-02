@@ -177,8 +177,8 @@ anterior, en la que la señal aparecía sola:
    Hecho: apartado 14.
    Si la elige quien pidió ayuda, el otro vuelve a la suya y él sigue donde está. En los dos casos se quita la baliza.
 
-**La flecha de la brújula** no está puesta. La idea del principio era que la señal apuntase hacia el amigo; lo decidido
-después habla del mapa y la radio. Se puede añadir **[por decidir]**.
+**La flecha de la brújula** se puso más tarde, con el amigo ya en la partida (apartado 21). La idea del principio era que la señal apuntase hacia el amigo; lo decidido
+después habla del mapa y la radio.
 
 **¿Hace falta pantalla de carga?** Sí, al menos en la primera versión, y solo para quien acude; quien pidió ayuda sigue
 jugando. El terreno y los edificios son los mismos, pero la partida no: en una un personaje está muerto, una puerta abierta
@@ -494,7 +494,7 @@ ve más que un APK, y eso conviene tenerlo presente.
 10. **Textos de la baliza: decidido**. `SEND HELP BEACON` / `REMOVE HELP BEACON` y
     `DETECT LOCAL FRIENDS`. Los avisos los he propuesto yo; están todos juntos en `src/world/help_signal.h` (`help_text`).
 11. **Sonido de la baliza:** *puesto, el pitido en morse del juego* (apartado 13), porque las voces de socorro no valen.
-12. **¿Flecha en la brújula hacia el amigo?** Sin poner.
+12. **¿Flecha en la brújula hacia el amigo?** *Puesta, para todos* (apartado 21).
 13. **Cómo se llega al amigo: decidido, viajando desde el mapa**. Los avisos del viaje son
     propuesta mía, en `help_text`; `BACK TO MY OWN BUSINESS` está decidido.
 
@@ -973,7 +973,11 @@ Se prueba con `f3info red tres salas|mundo|local <Data>` y `f3info red tres pele
 - **La historia** la lleva la partida del anfitrión (`world/campaign.cpp`, `net/party.h`). Quien habla, activa o elige en ese momento hace de protagonista. Las respuestas salen en
   las gafas de todos y vale la primera; las tiendas se abren a quien habló. Misiones, objetivos, experiencia y notas llegan a todos. Para cruzar a otro sitio se pregunta
   al anfitrión. Las voces son las del juego: hablan a uno, no a un grupo.
-- **Caer** no echa de la partida: a los 5 s se levanta al lado del anfitrión.
+- **Caer** no echa de la partida. Después de la 4.0, el caído espera 20 s: cualquiera de los otros puede levantarlo donde está tocándole con un estimulante (se gasta), y
+  si no va nadie se levanta solo al lado del anfitrión. En los dos casos, con media salud. Mientras, los enemigos lo dejan, lo saben todos y sale en rojo en su brújula.
+  Necesita *Chest Stimpak*. Son dos avisos nuevos (`Party::kDown`, `kRaise`), siempre a través del anfitrión; uno de la 4.0 no los entiende, y con él siguen siendo 5 s. Si cae
+  el anfitrión, carga su partida como siempre. En las visitas normales el caído vuelve a la suya, como antes.
+- **En la brújula** salen todos los amigos con los que se juega (también en las visitas), o la puerta que lleva a donde están.
 - **Tranquility Lane (MQ04)**: el invitado puede pegar a los nueve vecinos (`GameWorld::guestTarget`), que es lo que pide Betty; a nadie más que no sea enemigo del
   anfitrión. Los objetos de una misión que no llevan la marca del juego, como la ropa de Janet, van a la mochila del anfitrión (`missionThing`): los guiones solo miran ahí.
   En una visita normal, el invitado no puede cogerlos ni pegar a los vecinos.
@@ -985,3 +989,6 @@ Se prueba con `f3info red tres salas|mundo|local <Data>` y `f3info red tres pele
 Se prueba con `f3info red tres cuatro|campana|betty|fuera <Data>` (`betty <Data> pelea`, con combate) y `servidor/prueba/cuatro.mjs`.
 
 **Sin comprobar [S]:** cuatro gafas de verdad, una historia larga entre varios, y el rendimiento con tres cuerpos más.
+- **Entrar con el anfitrión en el Vertibird** (después de la 4.0): quien llega aparece ya sentado, vuele o esté posado, lo lleve el anfitrión o un invitado. Antes solo era
+  así volando, y si el aparato aún no se sabía al llegar, aparecía en el aire. Se intenta durante 4 s (`FriendVisit::kBoard`). Hay cuatro asientos y como mucho cuatro
+  jugadores: siempre queda uno. Se prueba con `f3info red tres entrar <Data>`.

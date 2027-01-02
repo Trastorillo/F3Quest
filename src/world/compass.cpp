@@ -62,23 +62,24 @@ const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, 
                     info_.marks.push_back(k);
                 }
         }
-        // Él en otro sitio: la puerta por la que se va
-        if (const GameWorld::Friend* f = info_.shown ? w.companion() : nullptr) {
-            CompassMark k;
-            k.kind = CompassMark::kFriend;
-            if (f->space != w.playerSpace(k.pos) && w.friendAt(*f, false, k.pos)) info_.marks.push_back(k);
-        }
+        // Los que están en otro sitio: la puerta por la que se va
+        if (info_.shown)
+            for (const GameWorld::Friend& f : w.friends()) {
+                CompassMark k;
+                k.kind = CompassMark::kFriend, k.hostile = f.down;
+                if (f.here && f.space != w.playerSpace(k.pos) && w.friendAt(f, false, k.pos)) info_.marks.push_back(k);
+            }
         still_ = info_.marks.size();
     }
-    if (const GameWorld::Friend* f = info_.shown ? w.companion() : nullptr) {
-        float me[3];
-        if (f->space == w.playerSpace(me)) {
+    if (info_.shown)
+        for (const GameWorld::Friend& f : w.friends()) {
+            float me[3];
+            if (!f.here || f.space != w.playerSpace(me)) continue;
             CompassMark k;
-            k.kind = CompassMark::kFriend;
-            std::memcpy(k.pos, f->pos, sizeof(k.pos));
+            k.kind = CompassMark::kFriend, k.hostile = f.down;  // en rojo, el que ha caído
+            std::memcpy(k.pos, f.pos, sizeof(k.pos));
             info_.marks.push_back(k);
         }
-    }
     if (info_.shown && combat) {
         std::vector<CombatWorld::Sensed> who = combat->sensed();
         if (who.size() > kMaxActors) who.resize(kMaxActors);  // vienen del más cercano al más lejano
