@@ -192,6 +192,8 @@ public:
     virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
     virtual bool isFrozen(uint32_t ref) { (void)ref; return false; }       // IA parada: ni se mueve su animación
+    // El .kf con el que acusa un golpe en esa parte (ya tullida), del árbol IDLE. "": ninguno
+    virtual std::string hitIdle(uint32_t ref, int limb) { (void)ref; (void)limb; return {}; }
     virtual bool gettingUp(uint32_t ref) { (void)ref; return false; }      // aún en un asiento: primero se levanta
     // Valor de actor (pasa por ActorHooks); comodidad para el combate
     virtual double actorValue(uint32_t ref, int av) = 0;
@@ -499,6 +501,11 @@ public:
     // 3 disparar, 4 poner mina, 6 saltar. active: la está haciendo ahora
     virtual int playerAction(bool* active) { if (active) *active = false; return 0; }
     virtual void notePlayerAction(int action) { (void)action; }
+    // Gestos (world_manners.cpp). Carpeta de su esqueleto ("creatures\\ghoul"); "" si no se sabe
+    virtual std::string animFolder(uint32_t ref) { (void)ref; return {}; }
+    virtual bool alerted(uint32_t ref) { (void)ref; return false; }   // le han avisado, o ha notado algo y aún no pelea
+    virtual bool cowering(uint32_t ref) { (void)ref; return false; }  // huye y ya no va a ningún sitio
+    virtual bool taunt(uint32_t ref, const std::string& kf) { (void)ref; (void)kf; return false; }  // un gesto en plena pelea, si está quieto
     // Muerto tendido: boca arriba (IsFacingUp) y sobre el costado derecho (IsLeftUp)
     virtual bool facingUp(uint32_t ref) { (void)ref; return true; }
     virtual bool leftUp(uint32_t ref) { (void)ref; return false; }

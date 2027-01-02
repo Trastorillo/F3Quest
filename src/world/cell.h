@@ -53,6 +53,7 @@ struct ActorRig {
     std::shared_ptr<const KfAnim> anim;
     PoseFix fix;
     bool anchored = false;
+    bool creature = false;  // sus gestos van encima del reposo, con las convenciones de sus .kf (IdlePlayer::pose)
 };
 
 struct Placement {

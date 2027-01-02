@@ -287,7 +287,7 @@ float IdlePlayer::sit(uint32_t ref, SitPhase phase, const SeatClips& c, double n
     return 0;
 }
 
-bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vector<NifXform>& world) {
+bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vector<NifXform>& world, const ActorRig* creature, float restT) {
     bool any = false;
     const KfAnim* under = nullptr;
     float underT = 0;
@@ -299,6 +299,15 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     }
     // Un gesto va encima de la postura; sentarse y levantarse (ancladas) la llevan ellas
     auto over = [&](const Clip& c, float at, std::vector<NifXform>& out) {
+        if (creature) {
+            const KfAnim* still = creature->anim.get();
+            const float d = still ? still->duration : 0;
+            std::map<std::string, KfKey> keys;
+            layeredKeys({{c.anim.get(), at, 1}, {still, d > 0 ? std::fmod(std::max(0.0f, restT), d) : 0, 1}}, keys);
+            PoseFix fix = creature->fix;
+            poseSkeleton(skel, keys, out, &fix);
+            return;
+        }
         poseIdle(skel, *c.anim, at, out, c.anchor, c.match.get(), c.anchor < 0 ? under : nullptr, underT);
     };
     auto it = playing_.find(ref);

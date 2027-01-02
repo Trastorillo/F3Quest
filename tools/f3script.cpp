@@ -650,7 +650,7 @@ public:
             }
             if (!own) {
                 rigWorld(rig, t + p.animPhase, pose);
-                idles.pose(c.ref, *rig.skeleton, t, pose);
+                idles.pose(c.ref, rig, t, p.animPhase, pose);
             }
             if (world) posture(t, dt, c.ref, p, *rig.skeleton, pose);
             perch(t, dt, c.ref, p, *rig.skeleton, pose);
@@ -1005,7 +1005,7 @@ private:
                     if (e->scene.placements[k].refId == p.refId) own = &e->scene, at = int(k);
         if (!combat.actorPose(own, at, w)) {
             rigWorld(rig, t + p.animPhase, w);
-            idles.pose(p.refId, *rig.skeleton, t, w);
+            idles.pose(p.refId, rig, t, p.animPhase, w);
         }
         float look[3];
         heads_.apply(p.refId, p.m, *rig.skeleton, world->lookPoint(p.refId, eye, look) ? look : nullptr, t, w);

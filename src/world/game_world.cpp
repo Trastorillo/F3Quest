@@ -3807,6 +3807,7 @@ void GameWorld::runPackages(float dt) {
                 packageArrived(id, *p);
                 break;
             case kPackFind:
+                if (!grabbed(id)) break;
                 fetchArrived(id);
                 packageArrived(id, *p);
                 break;
@@ -4151,7 +4152,10 @@ double GameWorld::call(const ScriptCall& c) {
     }
     ActorHooks& A = *hooks_.actors;
     CombatHooks& C = *hooks_.combat;
-    if (f == "GetAV" || f == "GetActorValue") return A.getAV(t, int(argNum(c, 0)));
+    if (f == "GetAV" || f == "GetActorValue") {
+        const int v = int(argNum(c, 0));  // 25 a 31: lo que le queda a cada parte. Se pregunta por el golpe en una ya tullida
+        return mannerAsk_.who == t && t && mannerAsk_.hit >= 0 && v >= 25 && v <= 31 ? 0 : A.getAV(t, v);
+    }
     if (f == "GetBaseAV" || f == "GetBaseActorValue") return A.getBaseAV(t, int(argNum(c, 0)));
     if (f == "GetHealthPercentage") {
         double b = A.getBaseAV(t, 16);

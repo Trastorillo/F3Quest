@@ -764,6 +764,7 @@ bool ActorBuilder::buildCreature(const Record& crea, NifModel& out, std::string&
     const auto* bones = &sk->frame0;
 
     rig.anchored = info.anchored;
+    rig.creature = true;
     key = "crea|" + lower(info.skeleton);
     for (const std::string& p : info.parts) key += "|" + lower(p);
 

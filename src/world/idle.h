@@ -54,7 +54,11 @@ public:
     void forget(uint32_t ref) { playing_.erase(ref); base_.erase(ref); }
     // Esqueleto del personaje en este instante, mezclado con el reposo (o lo que hubiera en world) al entrar y salir.
     // false: no tiene ninguna, world se queda como estaba.
-    bool pose(uint32_t ref, const NifModel& skeleton, double now, std::vector<NifXform>& world);
+    // phase: el desfase de su reposo (Placement::animPhase), que las criaturas llevan debajo del gesto
+    bool pose(uint32_t ref, const ActorRig& rig, double now, float phase, std::vector<NifXform>& world) {
+        return pose(ref, *rig.skeleton, now, world, rig.creature ? &rig : nullptr, float(now) + phase);
+    }
+    bool pose(uint32_t ref, const NifModel& skeleton, double now, std::vector<NifXform>& world, const ActorRig* creature = nullptr, float rest = 0);
     // Los objetos del gesto que está haciendo, con esa pose. Cada uno cuelga del hueso que dice su modelo ("Prn")
     void objects(uint32_t ref, const NifModel& skeleton, double now, const std::vector<NifXform>& world, std::vector<IdleObject>& out);
 

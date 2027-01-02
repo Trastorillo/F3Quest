@@ -330,6 +330,10 @@ public:
     std::function<const std::vector<NifXform>*(const CellScene* scene, int placement)> objectDeltas;
     int detectionLevel(uint32_t actor, uint32_t target) override;  // detection.cpp
     int knockedState(uint32_t ref) override;
+    std::string animFolder(uint32_t ref) override;
+    bool alerted(uint32_t ref) override;
+    bool cowering(uint32_t ref) override;
+    bool taunt(uint32_t ref, const std::string& kf) override;
     int friendHits(uint32_t ref) override { auto it = friendHits_.find(ref); return it == friendHits_.end() ? 0 : it->second; }
     bool attacked(uint32_t ref) override { return attacked_.count(ref) != 0; }
     int playerAction(bool* active) override {

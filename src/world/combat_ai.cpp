@@ -37,6 +37,8 @@ bool busyClip(const Combatant& a) {
         case kClipAid:
         case kClipReload: case kClipHit: case kClipEquip: case kClipUnequip: case kClipBlockHit: case kClipGetUp:
             return !a.anim.finished();
+        case kClipTaunt:  // encogido, hasta que se mueva
+            return a.moveSpeed <= 1 && (a.anim.loop ? a.state == Combatant::kFlee && a.fleeWait > 0 : !a.anim.finished());
         default:
             return false;
     }

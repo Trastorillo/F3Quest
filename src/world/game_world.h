@@ -605,6 +605,7 @@ public:
     // Sin sentido, o con la IA parada por un guion: ni anda ni pelea ni se entera de nada
     bool radiusApplies(uint32_t actor, uint32_t target) override;
     void warned(uint32_t ref, uint32_t target, int number) override;
+    std::string hitIdle(uint32_t ref, int limb) override;
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0 || x_.noAi.count(ref) != 0; }
     bool isFrozen(uint32_t ref) override { return x_.noAi.count(ref) != 0; }
     bool gettingUp(uint32_t id) override { const RefState* s = ref(id); return s && s->sittingOn && s->sitStep; }
@@ -769,12 +770,14 @@ private:
         bool endless = false;  // se repite hasta que se quite
         bool stops = false;    // (0x80) si se cumple y nada de dentro vale, no se sigue mirando: no hay gesto
         float rest = 0;        // s hasta que el mismo personaje puede repetirlo
+        bool loose = false;    // (0x40) suelto: solo se usa por su nombre
+        bool hit = false;      // pregunta por el golpe recibido (GetHitLocation)
+        bool off = false;      // el de quien está apagado o sin sentido (pregunta GetUnconscious)
         std::vector<std::vector<Condition>> groups;  // cada grupo, sus condiciones unidas por OR
         std::vector<size_t> kids;
     };
     struct SeatAsk { uint32_t who = 0, base = 0; int type = 0, state = 0; };
     std::vector<SeatIdle> seatIdles_;
-    std::vector<size_t> mannerRoots_;  // las ramas de lo que hace cada uno por su cuenta (world_manners.cpp)
     SeatAsk seatAsk_;  // por quién se pregunta al árbol, como si ya estuviera en ese estado
     std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
     std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
@@ -1128,10 +1131,15 @@ private:
     bool eatSeat(RefState& a, const Package& p, const float c[3], float radius, Roam& r);
     void barTalk();
     // ---- Gestos por su cuenta: hablar, escuchar, comer, estar sentado (world_manners.cpp)
-    struct MannerAsk { uint32_t who = 0, item = 0; bool talk = false, eat = false; };
+    struct MannerAsk {
+        uint32_t who = 0, item = 0;  // item: lo que come, bebe o coge
+        bool talk = false, eat = false, cower = false, grab = false;
+        int hit = -1, level = 0;     // dónde le acaban de dar; a qué altura está lo que coge (0: en el suelo)
+    };
     MannerAsk mannerAsk_;  // por quién se pregunta al árbol, y qué está haciendo
     struct Manner {
         bool mine = false, talk = false;  // el gesto puesto es de aquí, y de una charla
+        bool off = false;                 // el de estar apagado
         uint32_t item = 0;                // lo que come
         double bite = 0;                  // cuándo toca el siguiente bocado
     };
@@ -1145,7 +1153,13 @@ private:
     bool endlessIdle(const std::string& idle);
     uint32_t talkingWith(uint32_t id);  // con quién está en una conversación, o 0
     bool lineIdle(uint32_t idle, uint32_t who, uint32_t other);  // el gesto de la frase, si se cumplen sus condiciones
-    const SeatIdle* pickManner(uint32_t id, uint32_t other, uint32_t item, bool eat);
+    std::map<std::string, std::vector<size_t>> idleRoots_;  // carpeta del esqueleto -> las ramas de su árbol, en orden
+    const std::vector<size_t>& idleRootsOf(uint32_t id);
+    const SeatIdle* pickManner(const MannerAsk& ask, uint32_t other);
+    bool grabbed(uint32_t id);
+    void fightManner(uint32_t id, const RefState& a);
+    std::map<uint32_t, double> grabUntil_;  // cogiendo algo, hasta cuándo
+    std::map<uint32_t, double> fightNext_;  // peleando: cuándo vuelve a mirar si amenaza
     uint32_t mealOf(uint32_t id, const Package& p);
     void runManner(uint32_t id, bool now);  // now: empieza una frase, elige otro aunque esté con uno
     void runManners();

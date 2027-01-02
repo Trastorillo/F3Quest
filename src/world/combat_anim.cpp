@@ -546,7 +546,9 @@ void CombatAnimState::setOver(std::shared_ptr<const KfAnim> a) {
 void CombatAnimState::advance(float dt) {
     t += dt * rate;
     if (cur && cur->duration > 0) {
-        if (loop) t = std::fmod(t, cur->duration);
+        if (loop && clip == kClipTaunt && cur->loopStart >= 0 && cur->loopStop > cur->loopStart) {
+            if (t > cur->loopStop) t = cur->loopStart + std::fmod(t - cur->loopStart, cur->loopStop - cur->loopStart);
+        } else if (loop) t = std::fmod(t, cur->duration);
         else t = std::min(t, cur->duration);
     }
     if (prev && prev->duration > 0) {

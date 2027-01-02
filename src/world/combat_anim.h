@@ -35,6 +35,7 @@ enum CombatClip {
     kClipWalkRest, kClipRunRest,       // andar y correr con el arma guardada (fuera de combate)
     kClipGetUp,    // se levanta del suelo (inconsciente que vuelve en sí)
     kClipAid,      // se pone un estimulante
+    kClipTaunt,    // un gesto en plena pelea: amenazar, encogerse de miedo (sale del árbol IDLE)
     kClipCount
 };
 

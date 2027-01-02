@@ -83,7 +83,7 @@ bool GameWorld::reachable(const RefState& a, uint32_t furniture, const SeatSpot&
 void GameWorld::loadSeatIdles() {
     if (!seatIdles_.empty()) return;
     seatIdles_.emplace_back();
-    struct Raw { SeatIdle node; uint32_t parent = 0, prev = 0; };
+    struct Raw { SeatIdle node; uint32_t parent = 0, prev = 0; std::string folder; };
     std::map<uint32_t, Raw> all;
     std::map<uint32_t, std::vector<uint32_t>> kids;
     std::vector<SubRecord> subs;
@@ -97,6 +97,7 @@ void GameWorld::loadSeatIdles() {
             Condition c;
             if (s.type == fourcc("MODL")) {
                 n.node.kf.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                n.folder = n.node.kf;
                 if (n.node.kf.size() < 4 || n.node.kf[n.node.kf.size() - 3] != '.') n.node.kf.clear();  // solo la carpeta
             } else if (s.type == fourcc("ANAM") && s.size >= 8) {
                 std::memcpy(&n.parent, s.data, 4);
@@ -104,10 +105,13 @@ void GameWorld::loadSeatIdles() {
             } else if (s.type == fourcc("DATA") && s.size >= 3) {
                 n.node.endless = s.data[2] == 255;  // veces que se repite, como mucho
                 n.node.stops = (s.data[0] & 0x80) != 0;
+                n.node.loose = (s.data[0] & 0x40) != 0;
                 int16_t rest = 0;
                 if (s.size >= 6) std::memcpy(&rest, s.data + 4, 2);
                 n.node.rest = std::max<float>(rest, 0);
             } else if (s.type == fourcc("CTDA") && readCondition(s, c)) {
+                n.node.off |= c.function == 242;
+                n.node.hit |= c.function == 391;
                 group.push_back(c);
                 if (!(c.flags & 1)) n.node.groups.push_back(std::move(group)), group.clear();
             }
@@ -119,29 +123,41 @@ void GameWorld::loadSeatIdles() {
         });
         all[r.formId] = std::move(n);
     }
-    for (const auto& [id, n] : all) kids[n.parent].push_back(id);
-    std::function<size_t(uint32_t)> add = [&](uint32_t id) {
-        const size_t at = seatIdles_.size();
-        seatIdles_.push_back(all[id].node);
-        std::vector<uint32_t> rest = kids[id];
+    // Los sueltos no cuelgan de nadie. Las ramas de arriba, por la carpeta del esqueleto al que le sirven
+    std::map<std::string, std::vector<uint32_t>> tops;
+    for (const auto& [id, n] : all) {
+        if (n.node.loose) continue;
+        if (n.parent) { kids[n.parent].push_back(id); continue; }
+        std::string f = n.folder;
+        for (char& c : f) c = char(std::tolower(uint8_t(c)));
+        if (const size_t at = f.find("\\idleanims"); at != std::string::npos) tops[f.substr(0, at)].push_back(id);
+    }
+    std::function<size_t(uint32_t)> add;
+    // En el orden en el que las mira el original: cada una dice cuál va antes
+    const auto inOrder = [&](std::vector<uint32_t> rest, const std::function<void(uint32_t)>& each) {
         for (uint32_t prev = 0; !rest.empty();) {
             auto it = std::find_if(rest.begin(), rest.end(), [&](uint32_t k) { return all[k].prev == prev; });
             if (it == rest.end()) it = rest.begin();
             prev = *it;
             rest.erase(it);
-            const size_t child = add(prev);
-            seatIdles_[at].kids.push_back(child);
+            each(prev);
         }
+    };
+    add = [&](uint32_t id) {
+        const size_t at = seatIdles_.size();
+        seatIdles_.push_back(all[id].node);
+        inOrder(kids[id], [&](uint32_t k) {
+            const size_t child = add(k);
+            seatIdles_[at].kids.push_back(child);
+        });
         return at;
     };
-    // En el orden en el que las mira el original. La de los muebles es también la de sentarse y levantarse
-    for (const char* top : {"FurnitureIdles", "DialogueIdles", "EatIdles"}) {
-        const Record* r = esm_.byEditorId(top);
-        if (!r || !all.count(r->formId)) continue;
-        const size_t first = add(r->formId);
-        if (!std::strcmp(top, "FurnitureIdles")) seatIdles_[0].kids.push_back(first);
-        mannerRoots_.push_back(first);
-    }
+    const Record* sit = esm_.byEditorId("FurnitureIdles");
+    for (const auto& [folder, ids] : tops)
+        inOrder(ids, [&, &roots = idleRoots_[folder]](uint32_t k) {
+            roots.push_back(add(k));
+            if (sit && sit->formId == k) seatIdles_[0].kids.push_back(roots.back());  // también la de sentarse y levantarse
+        });
 }
 
 // La animación que le toca (state: 1 la postura, 2 sentarse, 4 levantarse). Si le atacan, el árbol da la salida rápida.

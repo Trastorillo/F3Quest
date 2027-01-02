@@ -172,6 +172,9 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             auto it = k.w.walkers_.find(k.t);
             return it != k.w.walkers_.end() && it->second.speed > 0 ? 1 : 0;
         }},
+        // Lo que está cogiendo, mientras se le busca gesto
+        {"GetUsedItemActivate", FN(k.w.mannerAsk_.who == k.t && k.w.mannerAsk_.grab)},
+        {"GetUsedItemLevel", FN(k.w.mannerAsk_.who == k.t ? k.w.mannerAsk_.level : 0)},
         {"IsRunning", [](const Call& k) -> double {
             if (k.t == kPlayer) return k.w.env_.running ? 1 : 0;
             auto it = k.w.walkers_.find(k.t);
@@ -180,9 +183,10 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"GetForceSneak", FN(k.w.x_.forceSneak)},
         {"SetForceSneak", DO(if (k.t == kPlayer) k.w.x_.forceSneak = k.on(0))},
         {"IsWeaponOut", FN(k.combat().isInCombat(k.t) || (k.t == kPlayer && k.w.playerWeapon()))},
-        {"GetIsAlerted", FN(k.combat().isInCombat(k.t))},
+        {"GetIsAlerted", FN(k.combat().isInCombat(k.t) || (k.w.mannerAsk_.who == k.t && k.t && k.combat().alerted(k.t)))},
         {"GetCurrentAIPackage", [](const Call& k) -> double {
             // Los guiones solo distinguen: 4 dormir, 5 combate, 6 diálogo
+            if (k.w.mannerAsk_.who == k.t && k.t && k.w.mannerAsk_.talk) return 6;
             if (k.combat().isInCombat(k.t)) return 5;
             const GameWorld::Package* p = k.T ? k.w.package(k.T->current) : nullptr;
             if (!p) return -1;
@@ -190,7 +194,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
             return p->type == 4 ? 4 : 0;
         }},
         {"GetCurrentAIProcedure", [](const Call& k) -> double {
-            // 0 ir, 3 esperar, 4 diálogo, 7 vagar, 8 dormir, 10 comer, 11 seguir, 12 escoltar, 13 combate
+            // 0 ir, 3 esperar, 4 diálogo, 7 vagar, 8 dormir, 10 comer, 11 seguir, 12 escoltar, 13 combate, 16 huir
+            if (k.w.mannerAsk_.who == k.t && k.t && k.w.mannerAsk_.cower) return 16;
             if (k.combat().isInCombat(k.t)) return 13;
             if (k.w.mannerAsk_.who == k.t && k.t && (k.w.mannerAsk_.talk || k.w.mannerAsk_.eat)) return k.w.mannerAsk_.talk ? 4 : 10;
             const GameWorld::Package* p = k.T ? k.w.package(k.T->current) : nullptr;
@@ -390,7 +395,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"GetVATSMode", FN(k.combat().vatsMode())},
         {"SetVATSTarget", DO(k.combat().setVatsTarget(k.t, k.c.args.empty() || k.on(0)))},
         {"IsLimbGone", FN(k.combat().isLimbGone(k.t, int(k.num(0))))},
-        {"GetHitLocation", FN(k.combat().hitLocation(k.t))},
+        {"GetHitLocation", FN(k.w.mannerAsk_.who == k.t && k.t ? k.w.mannerAsk_.hit : k.combat().hitLocation(k.t))},
         {"GetKillingBlowLimb", FN(k.combat().killingBlowLimb(k.t))},
         {"PushActorAway", DO(k.combat().pushActorAway(k.form(0), k.t, float(k.num(1))))},
         {"AttachAshPile", DO(k.combat().attachAshPile(k.t, k.form(0)))},

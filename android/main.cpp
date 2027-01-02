@@ -3988,7 +3988,7 @@ void posePalettes(App& app, const EyesView& eyes, const f3::CellScene& scene, co
         inHand.clear();
         if (!(combat && app.combat.actorPose(&scene, int(pi), world))) {
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
-            if (app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world) && combat)
+            if (app.idles.pose(p.refId, scene.rigs[size_t(ri)], app.animTime, p.animPhase, world) && combat)
                 app.idles.objects(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world, inHand);
         }
         turnHead(app, p, *scene.rigs[size_t(ri)].skeleton, world);
@@ -4999,7 +4999,7 @@ void initSystems(App& app) {
         std::vector<f3::IdleObject> inHand;
         if (!app.combat.actorPose(&sc, pi, w)) {
             f3::rigWorld(rig, app.animTime + p.animPhase, w);
-            if (app.idles.active(p.refId) && app.idles.pose(p.refId, *rig.skeleton, app.animTime, w)) app.idles.objects(p.refId, *rig.skeleton, app.animTime, w, inHand);
+            if (app.idles.active(p.refId) && app.idles.pose(p.refId, rig, app.animTime, p.animPhase, w)) app.idles.objects(p.refId, *rig.skeleton, app.animTime, w, inHand);
         }
         turnHead(app, p, *rig.skeleton, w);
         app.combat.notePose(&sc, pi, w, &inHand);  // su arma va con esta pose

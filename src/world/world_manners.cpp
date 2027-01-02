@@ -1,4 +1,5 @@
-// Los gestos que cada uno hace por su cuenta: al hablar, al escuchar, comiendo y sentado sin hacer nada.
+// Los gestos que cada uno hace por su cuenta: al hablar, al escuchar, comiendo, sentado o de pie sin hacer nada, al coger
+// algo, al recibir un golpe en una parte tullida y en plena pelea. También las criaturas, cada una con los suyos.
 //
 // Como en el original, salen del árbol IDLE del ESM: el primer nodo cuyas condiciones se cumplen. Se elige al empezar cada
 // frase (quien habla y quien escucha) y, si no, en cuanto se acaba el anterior. Comiendo, un bocado cada 1 a 6 s. Quien
@@ -17,6 +18,9 @@ namespace f3 {
 
 namespace {
 constexpr float kMannerReach = 2000;  // más lejos del jugador nadie hace gestos (fAIIdleAnimationDistance)
+// Lo que pasa entre un gesto al azar y el siguiente. El original lo saca de un ajuste que no está en los datos
+constexpr double kIdleWait = 1;
+constexpr float kLowItem = 30;  // por encima de los pies, ya no se agacha a cogerlo
 constexpr uint8_t kPackEat = 3;
 constexpr uint32_t kDefaultFood = 18;  // DOBJ: lo que come quien no lleva nada de comer
 
@@ -70,19 +74,35 @@ bool GameWorld::lineIdle(uint32_t idle, uint32_t who, uint32_t other) {
     return true;
 }
 
-const GameWorld::SeatIdle* GameWorld::pickManner(uint32_t id, uint32_t other, uint32_t item, bool eat) {
+// El árbol de su esqueleto: las personas, todas el mismo; las criaturas, el de su carpeta
+const std::vector<size_t>& GameWorld::idleRootsOf(uint32_t id) {
+    static const std::vector<size_t> none;
     loadSeatIdles();
-    mannerAsk_ = {id, item, other != 0, eat};
+    const RefState* a = ref(id);
+    if (!a || !a->actor) return none;
+    std::string folder = a->creature ? hooks_.combat->animFolder(id) : "characters\\_male";
+    for (char& c : folder) c = char(std::tolower(uint8_t(c)));
+    const auto it = idleRoots_.find(folder);
+    return it == idleRoots_.end() ? none : it->second;
+}
+
+const GameWorld::SeatIdle* GameWorld::pickManner(const MannerAsk& ask, uint32_t other) {
+    const std::vector<size_t>& roots = idleRootsOf(ask.who);
+    const uint32_t id = ask.who;
+    mannerAsk_ = ask;
     bool stop = false;
-    const std::function<const SeatIdle*(size_t)> look = [&](size_t i) -> const SeatIdle* {
+    // hit: alguna condición del camino pregunta por el golpe. Recibiendo uno, los demás gestos no valen
+    const std::function<const SeatIdle*(size_t, bool)> look = [&](size_t i, bool hit) -> const SeatIdle* {
         const SeatIdle& n = seatIdles_[i];
+        hit = hit || n.hit;
         for (const std::vector<Condition>& g : n.groups)
             if (!evalConditions(g, id, other, rt_)) return nullptr;
         for (size_t k : n.kids) {
-            const SeatIdle* in = look(k);
+            const SeatIdle* in = look(k, hit);
             if (in || stop) return in;
         }
         if (!n.kf.empty()) {
+            if (ask.hit >= 0 && !hit) return nullptr;
             const auto r = idleRest_.find({id, n.id});
             return r == idleRest_.end() || time_ >= r->second ? &n : nullptr;
         }
@@ -90,9 +110,53 @@ const GameWorld::SeatIdle* GameWorld::pickManner(uint32_t id, uint32_t other, ui
         return nullptr;
     };
     const SeatIdle* out = nullptr;
-    for (size_t k = 0; k < mannerRoots_.size() && !out && !stop; ++k) out = look(mannerRoots_[k]);
+    for (size_t k = 0; k < roots.size() && !out && !stop; ++k) out = look(roots[k], false);
     mannerAsk_ = MannerAsk();
     return out;
+}
+
+// Le han dado en una parte que ya tiene tullida: el gesto con el que lo acusa
+std::string GameWorld::hitIdle(uint32_t id, int limb) {
+    const RefState* a = ref(id);
+    if (!a || limb < 0 || a->sittingOn || isUnconscious(id)) return {};
+    MannerAsk ask;
+    ask.who = id, ask.hit = limb;
+    const SeatIdle* n = pickManner(ask, 0);
+    return n ? n->kf : std::string();
+}
+
+// Antes de coger algo, el gesto de agacharse o alargar la mano. true: ya lo ha hecho (o no tiene)
+bool GameWorld::grabbed(uint32_t id) {
+    const auto f = fetching_.find(id);
+    const RefState* a = ref(id);
+    const RefState* item = f == fetching_.end() ? nullptr : ref(f->second);
+    if (!a || !item || !item->enabled) return true;
+    if (const auto g = grabUntil_.find(id); g != grabUntil_.end()) {
+        if (time_ < g->second) return false;
+        grabUntil_.erase(g);
+        return true;
+    }
+    MannerAsk ask;
+    ask.who = id, ask.item = item->base, ask.grab = true;
+    ask.level = item->pos[2] - a->pos[2] < kLowItem ? 0 : 1;
+    const SeatIdle* n = pickManner(ask, 0);
+    const float d = n ? gesture(id, name(n->id)) : 0;
+    if (d <= 0) return true;
+    grabUntil_[id] = time_ + d;
+    return false;
+}
+
+// Peleando: amenazas de las criaturas, y encogerse quien huye y ya no tiene a dónde ir. Los pinta el combate
+void GameWorld::fightManner(uint32_t id, const RefState& a) {
+    double& next = fightNext_[id];
+    if (!hooks_.combat->taunt(id, "")) next = time_ + kIdleWait;  // cuenta desde que se queda quieto
+    if (time_ < next) return;
+    next = time_ + kIdleWait;
+    MannerAsk ask;
+    ask.who = id, ask.cower = hooks_.combat->cowering(id);
+    if (!a.creature && !ask.cower) return;
+    const SeatIdle* n = pickManner(ask, 0);
+    if (n && hooks_.combat->taunt(id, n->kf) && n->rest > 0) idleRest_[{id, n->id}] = time_ + n->rest;
 }
 
 // Lo que come: lo que dice el paquete; si no, algo de comer que lleve; si no, algo de la lista del juego. No se gasta
@@ -125,22 +189,28 @@ uint32_t GameWorld::mealOf(uint32_t id, const Package& p) {
 
 void GameWorld::runManner(uint32_t id, bool now) {
     const RefState* a = ref(id);
-    if (!a || !a->actor || a->creature || id == QuestRuntime::kPlayerRef) return;
+    if (!a || !a->actor || id == QuestRuntime::kPlayerRef) return;
     const auto had = manners_.find(id);
+    const float* me = player().pos;
+    const bool near = a->enabled && here(*a) && !hooks_.combat->isDead(id) && !x_.noAi.count(id) &&
+                      std::hypot(std::hypot(a->pos[0] - me[0], a->pos[1] - me[1]), a->pos[2] - me[2]) < kMannerReach;
+    const bool fights = near && hooks_.combat->isInCombat(id);
+    if (fights) fightManner(id, *a);
     const uint32_t other = talkingWith(id);
     const Package* p = a->current ? package(a->current) : nullptr;
     const auto walk = walkers_.find(id);
     const bool still = walk == walkers_.end() || walk->second.speed <= 0;
     const bool seated = a->sittingOn && a->sitStep == kSeated && !a->sitLeave;
+    const auto at = roam_.find(id);
+    const bool posing = at != roam_.end() && at->second.posing;
+    const bool off = near && x_.unconscious.count(id);  // sin sentido: solo los robots tienen su postura de apagados
     SeatSpot spot;
-    bool can = a->enabled && here(*a) && (!a->sittingOn || (seated && seatSpot(a->sittingOn, a->sitPlace, spot) && spot.seat())) && !(p && !p->idles.empty()) &&
-               !hooks_.combat->isDead(id) && !hooks_.combat->isInCombat(id) && !isUnconscious(id) && !hooks_.combat->isRestrained(id) &&
-               !hooks_.combat->knockedState(id);
-    const bool eat = can && p && p->type == kPackEat && !a->packageDone && (seated || (!a->furnitureGoal && a->arrivedAt == a->current && still));
-    const float* me = player().pos;
-    can = can && (seated || (still && (other || eat))) &&
-          std::hypot(std::hypot(a->pos[0] - me[0], a->pos[1] - me[1]), a->pos[2] - me[2]) < kMannerReach;
-    if (!can || (had != manners_.end() && had->second.talk && !other)) {
+    bool can = near && !fights && (!a->sittingOn || (seated && seatSpot(a->sittingOn, a->sitPlace, spot) && spot.seat())) && !(p && !p->idles.empty() && !off) &&
+               !hooks_.combat->isRestrained(id) && !hooks_.combat->knockedState(id);
+    const bool eat = can && !off && p && p->type == kPackEat && !a->packageDone && (seated || (!a->furnitureGoal && a->arrivedAt == a->current && still));
+    // De pie y parado, aunque no hable ni coma: fumar, rascarse, mirar a los lados. En un marcador de gestos, los del marcador
+    can = can && (seated || (still && (other || eat || (!posing && !a->furnitureGoal))));
+    if (!can || (had != manners_.end() && ((had->second.talk && !other) || (had->second.off && !off)))) {
         if (had == manners_.end()) return;
         const bool mine = had->second.mine && !seatBusy(*a) && time_ < gestureUntil_[id];
         const bool talked = had->second.talk;
@@ -158,12 +228,17 @@ void GameWorld::runManner(uint32_t id, bool now) {
     if (eat && !other) {
         if (time_ < m.bite) return;
     }
-    const SeatIdle* n = pickManner(id, other, m.item, eat);
+    MannerAsk ask;
+    ask.who = id, ask.item = m.item, ask.talk = other != 0, ask.eat = eat;
+    const SeatIdle* n = pickManner(ask, other);
+    if (n && off && !n->off) n = nullptr;
     if (!n) {
-        if (!now) gestureUntil_[id] = time_ + 1;
+        if (!now) gestureUntil_[id] = time_ + kIdleWait;
         return;
     }
     const float d = gesture(id, name(n->id));
+    m.off = off;
+    if (!other && !eat && !seated && !off && d > 0 && gestureUntil_[id] < 1e17) gestureUntil_[id] += kIdleWait;
     m.mine = d > 0;
     if (n->rest > 0) idleRest_[{id, n->id}] = time_ + n->rest;
     if (eat && !other) m.bite = time_ + std::max(d, 0.0f) + 1 + double(std::rand() % 1000) / 200;

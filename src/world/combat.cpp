@@ -1251,10 +1251,17 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
         }
         return;
     }
-    // Reacción: un tirón si no está atacando
-    std::shared_ptr<const KfAnim> hk = v.anims ? v.anims->hitPart[std::clamp(part, 0, 5)] : nullptr;
-    if (!hk && v.anims) hk = v.anims->hit;
-    if (v.state != Combatant::kMelee && v.state != Combatant::kBlock && hk && rnd() < 0.6f &&
+    // Acusa el golpe si no está atacando. Como el original (Actor::HitMe), solo en una parte ya tullida, y el gesto sale del
+    // árbol IDLE, también el de cada criatura. Sin mundo (f3info), un tirón de vez en cuando
+    std::shared_ptr<const KfAnim> hk;
+    if (query) {
+        if (v.limb[part] <= 0)
+            if (const std::string kf = query->hitIdle(v.ref, v.lastHitLimb); !kf.empty()) hk = anims_.load(BsaArchive::normalize("meshes\\" + kf));
+    } else if (v.anims && rnd() < 0.6f) {
+        hk = v.anims->hitPart[std::clamp(part, 0, 5)];
+        if (!hk) hk = v.anims->hit;
+    }
+    if (v.state != Combatant::kMelee && v.state != Combatant::kBlock && hk && hk->duration > 0 &&
         !(v.anim.clip == kClipEquip && !v.anim.finished())) {
         v.anim.play(hk, kClipHit, false, 1, 0.08f, true);
         v.driven = true;
@@ -2674,6 +2681,43 @@ int CombatWorld::knockedState(uint32_t ref) {
     if (c->state == Combatant::kDown || c->pushTime > 0) return 1;
     if (c->anim.clip == kClipGetUp && !c->anim.finished()) return 2;
     return 0;
+}
+
+std::string CombatWorld::animFolder(uint32_t ref) {
+    const Combatant* c = combatant(ref);
+    if (!c) return {};
+    std::string d = c->animDir;
+    if (d.rfind("meshes\\", 0) == 0) d.erase(0, 7);
+    while (!d.empty() && d.back() == '\\') d.pop_back();
+    return d;
+}
+
+bool CombatWorld::alerted(uint32_t ref) {
+    const Combatant* c = combatant(ref);
+    if (!c || c->off || c->state == Combatant::kDead || c->state == Combatant::kDown) return false;
+    if (c->alert || c->warnAt) return true;
+    if (c->aggression <= 0 || !hostileTo(*c, kHookPlayerRef)) return false;
+    const int lv = detectionLevel(ref, kHookPlayerRef);
+    return lv == kNoticed || lv == kLost;
+}
+
+bool CombatWorld::cowering(uint32_t ref) {
+    const Combatant* c = combatant(ref);
+    return c && !c->off && c->state == Combatant::kFlee && c->fleeWait > 0 && c->moveSpeed <= 1;
+}
+
+// En plena pelea manda el combate: solo si está quieto y sin hacer otra cosa, y cualquier cosa que haga lo corta.
+// kf vacío: solo dice si podría
+bool CombatWorld::taunt(uint32_t ref, const std::string& kf) {
+    Combatant* c = combatant(ref);
+    if (!c || c->off || !c->anims || c->ragdoll || c->moveSpeed > 1 || c->swimming || c->anim.clip != kClipIdle || c->anim.blend < 1) return false;
+    if (kf.empty()) return true;
+    const auto k = anims_.load(BsaArchive::normalize("meshes\\" + kf));
+    if (!k || k->duration <= 0) return false;
+    c->anim.play(k, kClipTaunt, k->loopStart >= 0 && cowering(ref), 1, 0.25f, true);
+    c->driven = true;
+    if (onClip) onClip(*c, kClipTaunt, kf);
+    return true;
 }
 
 bool CombatWorld::facingUp(uint32_t ref) {

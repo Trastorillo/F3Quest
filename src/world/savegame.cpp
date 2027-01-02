@@ -959,7 +959,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     looking_.clear();
     ownSpot_.clear(), startSpot_.clear(), goBack_.clear();
     barTalk_ = askedBar_ = 0;
-    manners_.clear(), mannerNow_.clear(), gestureUntil_.clear(), idleRest_.clear();
+    manners_.clear(), mannerNow_.clear(), grabUntil_.clear(), fightNext_.clear(), gestureUntil_.clear(), idleRest_.clear();
     bool spots = false;
     origamiFound_.clear();
     kitsGiven_ = -1;
