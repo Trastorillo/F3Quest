@@ -548,6 +548,10 @@ public:
     void stopNote() override;
     void passHours(double hours, bool sleeping) override;
     bool saveOnRest = false, saveOnWait = false, saveOnTravel = false;  // guardado automático (menú Ajustes)
+    // Ajuste Extra Gestures: la gente de pie, las criaturas y los robots, los golpes, las amenazas y el miedo. Apagado, solo
+    // los de hablar, comer y estar sentado: los demás suman animaciones en memoria
+    static inline bool gesturesByDefault = false;  // las pruebas del PC pueden pedirlos (F3_GESTOS=1)
+    bool moreGestures = gesturesByDefault;
     std::string clock() override;
     std::vector<Station> stations() override;
     uint32_t station() const override { return friendTuned_ ? friendTuned_ : x_.station; }
@@ -605,6 +609,7 @@ public:
     // Sin sentido, o con la IA parada por un guion: ni anda ni pelea ni se entera de nada
     bool radiusApplies(uint32_t actor, uint32_t target) override;
     void warned(uint32_t ref, uint32_t target, int number) override;
+    bool gestures() const override { return moreGestures; }
     std::string hitIdle(uint32_t ref, int limb) override;
     bool isUnconscious(uint32_t ref) override { return x_.unconscious.count(ref) != 0 || x_.noAi.count(ref) != 0; }
     bool isFrozen(uint32_t ref) override { return x_.noAi.count(ref) != 0; }
@@ -770,6 +775,7 @@ private:
         bool endless = false;  // se repite hasta que se quite
         bool stops = false;    // (0x80) si se cumple y nada de dentro vale, no se sigue mirando: no hay gesto
         float rest = 0;        // s hasta que el mismo personaje puede repetirlo
+        bool basic = false;    // rama de sentarse, hablar o comer: también sin el ajuste Extra Gestures
         bool loose = false;    // (0x40) suelto: solo se usa por su nombre
         bool hit = false;      // pregunta por el golpe recibido (GetHitLocation)
         bool off = false;      // el de quien está apagado o sin sentido (pregunta GetUnconscious)

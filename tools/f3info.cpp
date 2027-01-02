@@ -25,6 +25,7 @@
 #include "data/nif.h"
 #include "preview.h"
 #include "hit_boxes.h"
+#include "world/game_world.h"
 #include "world/new_year_decor.h"
 #include "world/fx.h"
 #include "world/halo.h"
@@ -91,6 +92,7 @@ int main(int argc, char** argv) {
     auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (int r = soundCommand(argc, argv); r >= 0) return r;
     if (const char* e = std::getenv("F3_SOLIDOS")) CombatWorld::solidByDefault = std::atoi(e) != 0;  // Solid NPCs in Combat, en cualquier orden
+    if (const char* e = std::getenv("F3_GESTOS")) GameWorld::gesturesByDefault = std::atoi(e) != 0;  // Extra Gestures
     if (std::getenv("F3_RELIEVE")) nifRelief = true;  // cualquier orden, como en el modo Quality
     {
         // Las figuras de origami, desde la carpeta del repositorio o desde F3_ORIGAMI (vacía: sin ellas)
@@ -380,6 +382,9 @@ int main(int argc, char** argv) {
                   optionRows(x, page)[size_t(row)].value == "Off" && x.save(f) && y.load(f) && !y.solidNpcs && y.save(f) && x.load(f) && !x.solidNpcs, "Solid NPCs in Combat: se apaga en el menú y sigue apagado al volver");
             resetOptions(x, page);
             check(x.solidNpcs && x.save(f) && y.load(f) && y.solidNpcs, "Solid NPCs in Combat: restablecer lo enciende, y se guarda");
+            for (row = int(optionRows(x, page).size()) - 1; row >= 0 && optionRows(x, page)[size_t(row)].label != "Extra Gestures";) --row;
+            check(row >= 0 && optionRows(x, page)[size_t(row)].value == "Off" && changeOption(x, page, row, 1) && x.moreGestures &&
+                  optionRows(x, page)[size_t(row)].value == "On" && x.save(f) && y.load(f) && y.moreGestures, "Extra Gestures: apagado de fábrica, se enciende en el menú y se guarda");
         }
         for (int i = 0; i < 30; ++i) changeOption(o, OptionsPage::kAudio, 1, -1);
         check(o.volume[GameOptions::kMusic] == 0 && !changeOption(o, OptionsPage::kAudio, 1, -1), "la barra se para en 0");

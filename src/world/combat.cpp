@@ -1252,9 +1252,9 @@ void CombatWorld::applyDamage(Combatant& v, float dmg, int part, uint32_t attack
         return;
     }
     // Acusa el golpe si no está atacando. Como el original (Actor::HitMe), solo en una parte ya tullida, y el gesto sale del
-    // árbol IDLE, también el de cada criatura. Sin mundo (f3info), un tirón de vez en cuando
+    // árbol IDLE, también el de cada criatura. Sin el ajuste Extra Gestures, un tirón de vez en cuando
     std::shared_ptr<const KfAnim> hk;
-    if (query) {
+    if (query && query->gestures()) {
         if (v.limb[part] <= 0)
             if (const std::string kf = query->hitIdle(v.ref, v.lastHitLimb); !kf.empty()) hk = anims_.load(BsaArchive::normalize("meshes\\" + kf));
     } else if (v.anims && rnd() < 0.6f) {

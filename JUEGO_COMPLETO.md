@@ -113,6 +113,10 @@ entre sistemas. Las puertas con destino pasan por `GameWorld::useTeleportDoor`.
 - En una pelea, el 80 % del tiempo se iba en mirar si cada enemigo ve a su blanco. Ahora `lineOfSight` para en lo primero
   que tapa, y cada uno mira unas diez veces por segundo (`seesTarget`): mismos tiros y aciertos, y 16 asaltantes pasan de
   0,48 a 0,16 ms por fotograma en el PC. Que los lejanos pensaran menos veces casi no ahorraba y les cambiaba el paso: no.
+- **Settings > Gameplay > Extra Gestures** (apagado de fábrica, porque gasta más memoria; `masGestos`) añade los gestos del original
+  que no son de hablar, comer o estar sentado: gente de pie, criaturas, robots apagados, golpes, amenazas y miedo. Salen del árbol
+  IDLE de cada esqueleto (`world_manners.cpp`). Con él, el golpe solo se acusa en una parte ya tullida, como en el original;
+  sin él, un tirón al azar como siempre. En las pruebas, `F3_GESTOS=1`.
 - Con **Settings > Gameplay > Solid NPCs in Combat** encendido (de fábrica, desde la 2.6; se guarda como `bSolidCombat` y se aplica
   al momento), peleando no atraviesan el escenario: `CombatWorld::movePrecise` cuenta con el ancho y
   el alto del cuerpo, resbala por lo que toca y no cae por las rendijas del suelo. Si se atascan lo rodean y, si ni así,

@@ -1211,7 +1211,7 @@ void applyOptions(App& app, bool changed) {
     pipboySetColor(app.pip, f3::GameOptions::color(o.pipColor), o.pipColor == 0);
     if (app.pip.large != o.pipFront) app.pip.large = o.pipFront, app.pip.floatingSet = false;
     if (f3::GameWorld* w = app.game.world())
-        w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel;
+        w->saveOnRest = o.saveOnRest, w->saveOnWait = o.saveOnWait, w->saveOnTravel = o.saveOnTravel, w->moreGestures = o.moreGestures;
     if (f3::CombatWorld* c = app.systemsUp ? app.combat.combat() : nullptr)
         c->byPlayer = o.damageByPlayer(), c->toPlayer = o.damageToPlayer(), c->vatsClassic = o.vatsMode == 1,
         c->bulletCamera = o.bulletCamera, c->preciseMoves = o.solidNpcs;

@@ -192,6 +192,8 @@ public:
     virtual bool isGhost(uint32_t ref) { (void)ref; return false; }        // SetGhost: no recibe daño
     virtual bool isUnconscious(uint32_t ref) { (void)ref; return false; }  // ni anda ni pelea
     virtual bool isFrozen(uint32_t ref) { (void)ref; return false; }       // IA parada: ni se mueve su animación
+    // Ajuste Extra Gestures. Sin él, al recibir un golpe, un tirón de vez en cuando
+    virtual bool gestures() const { return false; }
     // El .kf con el que acusa un golpe en esa parte (ya tullida), del árbol IDLE. "": ninguno
     virtual std::string hitIdle(uint32_t ref, int limb) { (void)ref; (void)limb; return {}; }
     virtual bool gettingUp(uint32_t ref) { (void)ref; return false; }      // aún en un asiento: primero se levanta

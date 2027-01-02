@@ -18,6 +18,7 @@ struct GameOptions {
     int newsSeen = 0;           // las últimas novedades leídas (world/whats_new.h)
     bool vertibird = false;     // el que se pilota (world/vertibird.h), de prueba: se apaga al cerrar el juego
     bool solidNpcs = true;                    // peleando no atraviesan paredes ni muebles (CombatWorld::preciseMoves)
+    bool moreGestures = false;                // todos los gestos del original, a cambio de memoria (GameWorld::moreGestures)
     float brightness = 0.5f, hudOpacity = 1;  // 0 a 1; el brillo, 0,5 es sin tocar
     int hudColor = 0, pipColor = 0;           // kColors
     bool handHealth = false;                  // la salud, junto a la mano izquierda en vez de en el visor

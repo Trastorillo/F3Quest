@@ -153,6 +153,8 @@ void GameWorld::loadSeatIdles() {
         return at;
     };
     const Record* sit = esm_.byEditorId("FurnitureIdles");
+    for (const char* top : {"FurnitureIdles", "DialogueIdles", "EatIdles"})
+        if (const Record* r = esm_.byEditorId(top); r && all.count(r->formId)) all[r->formId].node.basic = true;
     for (const auto& [folder, ids] : tops)
         inOrder(ids, [&, &roots = idleRoots_[folder]](uint32_t k) {
             roots.push_back(add(k));

@@ -48,6 +48,12 @@ std::vector<Option> handRows() {
     return out;
 }
 
+Option gestureRow() {
+    Option o = flag("Extra Gestures", &GameOptions::moreGestures, "Off", "On");
+    o.about = "More gestures from the original game for people, creatures and robots. Uses more memory.";
+    return o;
+}
+
 // Las del original que aquí hacen algo, en su orden. No están las de los gráficos del PC, el punto de mira, invertir el
 // eje Y ni la asignación de teclas. Las de Controles, menos la primera, son de las gafas.
 const std::vector<Option>& options(OptionsPage p) {
@@ -56,7 +62,7 @@ const std::vector<Option>& options(OptionsPage p) {
     static const std::vector<Option> kAll[int(OptionsPage::kCount)] = {
         {list("Difficulty", &G::difficulty, {"Very Easy", "Easy", "Normal", "Hard", "Very Hard"}),
          flag("Save on Rest", &G::saveOnRest), flag("Save on Wait", &G::saveOnWait),
-         flag("Save on Travel", &G::saveOnTravel), flag("Solid NPCs in Combat", &G::solidNpcs, "Off", "On")},
+         flag("Save on Travel", &G::saveOnTravel), flag("Solid NPCs in Combat", &G::solidNpcs, "Off", "On"), gestureRow()},
         {bar("Brightness", &G::brightness), bar("HUD Opacity", &G::hudOpacity), list("HUD Color", &G::hudColor, kColorNames),
          flag("Health Bar", &G::handHealth, "HUD", "Left Hand"),
          list("Pip-Boy Color", &G::pipColor, kColorNames),
@@ -102,7 +108,7 @@ const std::vector<Named>& saved() {
     static const std::vector<Named> kSaved = {
         r("reposoPunoAdelante", &HandRest::ahead), r("reposoPunoDerecha", &HandRest::right), r("reposoPalma", &HandRest::palm),
         n("iDifficulty", &G::difficulty, 4), b("bSaveOnRest", &G::saveOnRest), b("bSaveOnWait", &G::saveOnWait),
-        b("bSaveOnTravel", &G::saveOnTravel), b("bSolidCombat", &G::solidNpcs), b("rescueFlight", &G::rescueFlight), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
+        b("bSaveOnTravel", &G::saveOnTravel), b("bSolidCombat", &G::solidNpcs), b("masGestos", &G::moreGestures), b("rescueFlight", &G::rescueFlight), f("brillo", &G::brightness), f("fHudOpacity", &G::hudOpacity),
         n("colorVisor", &G::hudColor, G::kColors - 1), n("colorPipBoy", &G::pipColor, G::kColors - 1), b("saludEnMano", &G::handHealth), b("pipBoyDelante", &G::pipFront),
         b("bDialogueSubtitles", &G::dialogueSubs), b("bGeneralSubtitles", &G::generalSubs),
         n("alturaSubtitulos", &G::subtitleHeight, 2), b("menusQuietos", &G::menusFixed), n("menusTamano", &G::menuSize, 3), n("menusDistancia", &G::menuDistance, 2),

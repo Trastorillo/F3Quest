@@ -1,5 +1,6 @@
 // Los gestos que cada uno hace por su cuenta: al hablar, al escuchar, comiendo, sentado o de pie sin hacer nada, al coger
 // algo, al recibir un golpe en una parte tullida y en plena pelea. También las criaturas, cada una con los suyos.
+// Sin el ajuste Extra Gestures (GameWorld::moreGestures), solo las personas al hablar, al comer y sentadas.
 //
 // Como en el original, salen del árbol IDLE del ESM: el primer nodo cuyas condiciones se cumplen. Se elige al empezar cada
 // frase (quien habla y quien escucha) y, si no, en cuanto se acaba el anterior. Comiendo, un bocado cada 1 a 6 s. Quien
@@ -110,7 +111,8 @@ const GameWorld::SeatIdle* GameWorld::pickManner(const MannerAsk& ask, uint32_t 
         return nullptr;
     };
     const SeatIdle* out = nullptr;
-    for (size_t k = 0; k < roots.size() && !out && !stop; ++k) out = look(roots[k], false);
+    for (size_t k = 0; k < roots.size() && !out && !stop; ++k)
+        if (moreGestures || seatIdles_[roots[k]].basic) out = look(roots[k], false);
     mannerAsk_ = MannerAsk();
     return out;
 }
@@ -130,7 +132,7 @@ bool GameWorld::grabbed(uint32_t id) {
     const auto f = fetching_.find(id);
     const RefState* a = ref(id);
     const RefState* item = f == fetching_.end() ? nullptr : ref(f->second);
-    if (!a || !item || !item->enabled) return true;
+    if (!moreGestures || !a || !item || !item->enabled) return true;
     if (const auto g = grabUntil_.find(id); g != grabUntil_.end()) {
         if (time_ < g->second) return false;
         grabUntil_.erase(g);
@@ -191,11 +193,12 @@ void GameWorld::runManner(uint32_t id, bool now) {
     const RefState* a = ref(id);
     if (!a || !a->actor || id == QuestRuntime::kPlayerRef) return;
     const auto had = manners_.find(id);
+    if (a->creature && !moreGestures && had == manners_.end()) return;
     const float* me = player().pos;
     const bool near = a->enabled && here(*a) && !hooks_.combat->isDead(id) && !x_.noAi.count(id) &&
                       std::hypot(std::hypot(a->pos[0] - me[0], a->pos[1] - me[1]), a->pos[2] - me[2]) < kMannerReach;
     const bool fights = near && hooks_.combat->isInCombat(id);
-    if (fights) fightManner(id, *a);
+    if (fights && moreGestures) fightManner(id, *a);
     const uint32_t other = talkingWith(id);
     const Package* p = a->current ? package(a->current) : nullptr;
     const auto walk = walkers_.find(id);
@@ -203,13 +206,13 @@ void GameWorld::runManner(uint32_t id, bool now) {
     const bool seated = a->sittingOn && a->sitStep == kSeated && !a->sitLeave;
     const auto at = roam_.find(id);
     const bool posing = at != roam_.end() && at->second.posing;
-    const bool off = near && x_.unconscious.count(id);  // sin sentido: solo los robots tienen su postura de apagados
+    const bool off = near && moreGestures && x_.unconscious.count(id);  // sin sentido: solo los robots tienen su postura de apagados
     SeatSpot spot;
-    bool can = near && !fights && (!a->sittingOn || (seated && seatSpot(a->sittingOn, a->sitPlace, spot) && spot.seat())) && !(p && !p->idles.empty() && !off) &&
+    bool can = near && !fights && (moreGestures || (!a->creature && !isUnconscious(id))) && (!a->sittingOn || (seated && seatSpot(a->sittingOn, a->sitPlace, spot) && spot.seat())) && !(p && !p->idles.empty() && !off) &&
                !hooks_.combat->isRestrained(id) && !hooks_.combat->knockedState(id);
     const bool eat = can && !off && p && p->type == kPackEat && !a->packageDone && (seated || (!a->furnitureGoal && a->arrivedAt == a->current && still));
     // De pie y parado, aunque no hable ni coma: fumar, rascarse, mirar a los lados. En un marcador de gestos, los del marcador
-    can = can && (seated || (still && (other || eat || (!posing && !a->furnitureGoal))));
+    can = can && (seated || (still && (other || eat || (moreGestures && !posing && !a->furnitureGoal))));
     if (!can || (had != manners_.end() && ((had->second.talk && !other) || (had->second.off && !off)))) {
         if (had == manners_.end()) return;
         const bool mine = had->second.mine && !seatBusy(*a) && time_ < gestureUntil_[id];
