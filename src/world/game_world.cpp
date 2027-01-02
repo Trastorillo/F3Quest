@@ -760,6 +760,7 @@ void GameWorld::tick(float dt) {
     }
     if (menuOpen() || hookMenu_) {
         rt_.runMenuMode();
+        if (conversation_ && !hookMenu_ && cellReady_) runManner(conversation_, false);  // escucha mientras el jugador elige tema
         if (pipBoyOpen_ && voiceRef_) runTalks(dt, voiceRef_);  // la holocinta sigue con el Pip-Boy abierto
         return;
     }
@@ -828,6 +829,7 @@ void GameWorld::tick(float dt) {
     if (hookMenu_) return;
     runSeats(dt);
     runPackages(dt);
+    runManners();
     runWanderer(dt);
     burnObjects(dt);
     hooks_.combat->tick(dt);
@@ -1303,13 +1305,14 @@ void GameWorld::startLine(Talk& t) {
     }
     if (t.response < in.responses.size()) {  // gestos de la frase
         const Response& rs = in.responses[t.response];
-        if (rs.speakerIdle && s && here(*s)) {
-            gesture(t.speaker, name(rs.speakerIdle));
-            speechIdles_.insert(t.speaker);
+        for (const auto& [who, other, idle] : {std::tuple(t.speaker, t.target, rs.speakerIdle), std::tuple(t.target, t.speaker, rs.listenerIdle)}) {
+            const RefState* a = ref(who);
+            if (!a || !here(*a) || who == QuestRuntime::kPlayerRef) continue;
+            if (idle && lineIdle(idle, who, other)) gesture(who, name(idle)), speechIdles_.insert(who);
+            else if (speechIdles_.erase(who)) gesture(who, "");
         }
-        if (RefState* o = ref(t.target); rs.listenerIdle && o && here(*o) && t.target != QuestRuntime::kPlayerRef)
-            gesture(t.target, name(rs.listenerIdle)), speechIdles_.insert(t.target);
     }
+    mannerNow_.insert(t.speaker), mannerNow_.insert(t.target);
     if (d < 0) d = std::max(2.0f, float(l.text.size()) * 0.07f);
     t.left = d + 0.4f;  // un respiro entre frases
 }
@@ -4155,7 +4158,13 @@ double GameWorld::call(const ScriptCall& c) {
         return b > 0 ? A.getAV(t, 16) / b : 0;
     }
     if (f == "GetItemCount") return A.itemCount(t, argForm(c, 0));
-    if (f == "GetEquipped") return A.isEquipped(t, argForm(c, 0));
+    if (f == "GetEquipped") {
+        const uint32_t what = argForm(c, 0);  // un objeto, o una lista: cualquiera de ellos
+        if (const Record* r = esm_.byFormId(what); !r || r->type != fourcc("FLST")) return A.isEquipped(t, what);
+        for (uint32_t i : A.equipped(t))
+            if (formIs(i, what)) return 1;
+        return 0;
+    }
     if (f == "GetHasNote") return A.hasNote(argForm(c, 0));
     if (f == "GetPCMiscStat") return A.miscStat(int(argNum(c, 0)));
     if (f == "HasPerk") return A.hasPerk(t, argForm(c, 0));

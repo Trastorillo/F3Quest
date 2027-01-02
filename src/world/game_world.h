@@ -767,11 +767,14 @@ private:
         uint32_t id = 0;
         std::string kf;  // vacío: solo agrupa
         bool endless = false;  // se repite hasta que se quite
+        bool stops = false;    // (0x80) si se cumple y nada de dentro vale, no se sigue mirando: no hay gesto
+        float rest = 0;        // s hasta que el mismo personaje puede repetirlo
         std::vector<std::vector<Condition>> groups;  // cada grupo, sus condiciones unidas por OR
         std::vector<size_t> kids;
     };
     struct SeatAsk { uint32_t who = 0, base = 0; int type = 0, state = 0; };
     std::vector<SeatIdle> seatIdles_;
+    std::vector<size_t> mannerRoots_;  // las ramas de lo que hace cada uno por su cuenta (world_manners.cpp)
     SeatAsk seatAsk_;  // por quién se pregunta al árbol, como si ya estuviera en ese estado
     std::map<uint32_t, std::vector<SeatSpot>> spots_;  // por base
     std::map<uint32_t, std::string> lateIdle_;  // gesto de paquete para cuando acabe de sentarse o levantarse
@@ -1124,6 +1127,28 @@ private:
     void settleArrivals(uint32_t space);
     bool eatSeat(RefState& a, const Package& p, const float c[3], float radius, Roam& r);
     void barTalk();
+    // ---- Gestos por su cuenta: hablar, escuchar, comer, estar sentado (world_manners.cpp)
+    struct MannerAsk { uint32_t who = 0, item = 0; bool talk = false, eat = false; };
+    MannerAsk mannerAsk_;  // por quién se pregunta al árbol, y qué está haciendo
+    struct Manner {
+        bool mine = false, talk = false;  // el gesto puesto es de aquí, y de una charla
+        uint32_t item = 0;                // lo que come
+        double bite = 0;                  // cuándo toca el siguiente bocado
+    };
+    std::map<uint32_t, Manner> manners_;
+    std::set<uint32_t> mannerNow_;  // acaba de empezar una frase suya o a él: les toca otro gesto
+    std::map<uint32_t, double> gestureUntil_;  // hasta cuándo dura el gesto de cada uno, lo haya puesto quien lo haya puesto
+    std::map<std::pair<uint32_t, uint32_t>, double> idleRest_;  // (personaje, IDLE): desde cuándo puede repetirlo
+    std::map<std::string, bool> endlessIdles_;
+    std::map<uint32_t, std::vector<uint32_t>> formLists_;  // FLST, tal como vienen en los datos
+    bool formIs(uint32_t form, uint32_t what);  // es ese, o uno de esa lista
+    bool endlessIdle(const std::string& idle);
+    uint32_t talkingWith(uint32_t id);  // con quién está en una conversación, o 0
+    bool lineIdle(uint32_t idle, uint32_t who, uint32_t other);  // el gesto de la frase, si se cumplen sus condiciones
+    const SeatIdle* pickManner(uint32_t id, uint32_t other, uint32_t item, bool eat);
+    uint32_t mealOf(uint32_t id, const Package& p);
+    void runManner(uint32_t id, bool now);  // now: empieza una frase, elige otro aunque esté con uno
+    void runManners();
     uint32_t barTalk_ = 0, askedBar_ = 0;  // a quién se le habla en la barra, y a quién se le ha mirado ya. No se guarda
     bool flee(RefState& a, const Package& p, float dt);
     std::set<uint32_t> goBack_;  // ha peleado con su viaje ya hecho: vuelve a donde estaba (no se guarda)

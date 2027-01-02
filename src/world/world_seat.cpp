@@ -82,9 +82,7 @@ bool GameWorld::reachable(const RefState& a, uint32_t furniture, const SeatSpot&
 
 void GameWorld::loadSeatIdles() {
     if (!seatIdles_.empty()) return;
-    const Record* top = esm_.byEditorId("FurnitureIdles");
     seatIdles_.emplace_back();
-    if (!top) return;
     struct Raw { SeatIdle node; uint32_t parent = 0, prev = 0; };
     std::map<uint32_t, Raw> all;
     std::map<uint32_t, std::vector<uint32_t>> kids;
@@ -105,6 +103,10 @@ void GameWorld::loadSeatIdles() {
                 std::memcpy(&n.prev, s.data + 4, 4);
             } else if (s.type == fourcc("DATA") && s.size >= 3) {
                 n.node.endless = s.data[2] == 255;  // veces que se repite, como mucho
+                n.node.stops = (s.data[0] & 0x80) != 0;
+                int16_t rest = 0;
+                if (s.size >= 6) std::memcpy(&rest, s.data + 4, 2);
+                n.node.rest = std::max<float>(rest, 0);
             } else if (s.type == fourcc("CTDA") && readCondition(s, c)) {
                 group.push_back(c);
                 if (!(c.flags & 1)) n.node.groups.push_back(std::move(group)), group.clear();
@@ -132,9 +134,13 @@ void GameWorld::loadSeatIdles() {
         }
         return at;
     };
-    if (all.count(top->formId)) {
-        const size_t first = add(top->formId);
-        seatIdles_[0].kids.push_back(first);
+    // En el orden en el que las mira el original. La de los muebles es también la de sentarse y levantarse
+    for (const char* top : {"FurnitureIdles", "DialogueIdles", "EatIdles"}) {
+        const Record* r = esm_.byEditorId(top);
+        if (!r || !all.count(r->formId)) continue;
+        const size_t first = add(r->formId);
+        if (!std::strcmp(top, "FurnitureIdles")) seatIdles_[0].kids.push_back(first);
+        mannerRoots_.push_back(first);
     }
 }
 
@@ -195,6 +201,7 @@ float GameWorld::gesture(uint32_t id, const std::string& idle, bool keep) {
     if (!s || id == QuestRuntime::kPlayerRef || !seatBusy(*s)) {
         if (s && s->sittingOn && !idle.empty()) gestureAt_[id] = time_;
         const float d = view_.playAnim(id, idle);
+        gestureUntil_[id] = idle.empty() ? 0 : d <= 0 ? time_ + 1 : endlessIdle(idle) ? 1e18 : time_ + d + 0.1;
         if (id == QuestRuntime::kPlayerRef) {
             playerAnim_ = {};
             if (!idle.empty() && d > 0) playerAnim_.idle = idle, playerAnim_.length = d;
@@ -223,6 +230,7 @@ bool GameWorld::beginSit(RefState& a, uint32_t furniture, int place, bool now) {
     a.sitStep = kSeated;
     a.sitLeft = 0;
     enterUntil_.erase(a.ref);
+    gestureUntil_.erase(a.ref);
     log("  " + name(a.ref) + (now ? " aparece en " : " usa ") + name(furniture) + " (sitio " + std::to_string(place) + ", tipo " +
         std::to_string(s.type) + ")");
     if (!here(a)) return true;
@@ -418,7 +426,7 @@ void GameWorld::runSeats(float dt) {
         if (auto late = lateIdle_.find(id); late != lateIdle_.end() && !seatBusy(*a)) {
             const std::string idle = late->second;
             lateIdle_.erase(late);
-            view_.playAnim(id, idle);
+            gesture(id, idle);
         }
     }
 }

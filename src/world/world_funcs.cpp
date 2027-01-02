@@ -111,9 +111,15 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsLastIdlePlayed", FN(k.w.lastIdle_.count(k.t) && k.w.lastIdle_[k.t] == k.w.name(k.form(0)))},
         {"IsCurrentFurnitureRef", FN(k.T && k.T->sittingOn && k.T->sittingOn == k.form(0))},
         {"IsCurrentFurnitureObj", [](const Call& k) -> double {
-            if (k.w.seatAsk_.who == k.t && k.t) return k.w.seatAsk_.base == k.form(0);
+            if (k.w.seatAsk_.who == k.t && k.t) return k.w.formIs(k.w.seatAsk_.base, k.form(0));
             R* f = k.T && k.T->sittingOn ? k.w.ref(k.T->sittingOn) : nullptr;
-            return f && f->base == k.form(0);
+            return f && k.w.formIs(f->base, k.form(0));
+        }},
+        // Lo que está comiendo o bebiendo, mientras se le busca gesto
+        {"GetIsUsedItem", FN(k.w.mannerAsk_.who == k.t && k.w.mannerAsk_.item && k.w.formIs(k.w.mannerAsk_.item, k.form(0)))},
+        {"GetIsUsedItemType", [](const Call& k) -> double {
+            const Record* r = k.w.mannerAsk_.who == k.t && k.w.mannerAsk_.item ? k.w.esm_.byFormId(k.w.mannerAsk_.item) : nullptr;
+            return r && ((r->type == fourcc("ALCH") && k.num(0) == 47) || (r->type == fourcc("INGR") && k.num(0) == 29));
         }},
         // El jugador cuando duerme; los demás, tumbados en una cama (Mister Sandman lo mira)
         {"GetSleeping", [](const Call& k) -> double {
@@ -186,6 +192,7 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"GetCurrentAIProcedure", [](const Call& k) -> double {
             // 0 ir, 3 esperar, 4 diálogo, 7 vagar, 8 dormir, 10 comer, 11 seguir, 12 escoltar, 13 combate
             if (k.combat().isInCombat(k.t)) return 13;
+            if (k.w.mannerAsk_.who == k.t && k.t && (k.w.mannerAsk_.talk || k.w.mannerAsk_.eat)) return k.w.mannerAsk_.talk ? 4 : 10;
             const GameWorld::Package* p = k.T ? k.w.package(k.T->current) : nullptr;
             if (!p) return 3;
             static const int proc[17] = {3, 11, 12, 10, 8, 7, 0, 11, 3, 3, 0, 3, 7, 0, 3, 4, 3};
@@ -370,7 +377,8 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"IsPCSleeping", FN(k.w.sleeping_)},
         {"SetPCCanUsePowerArmor", DO(k.w.x_.powerArmor = k.on(0))},
         {"GetGameSetting", FN(k.c.args.empty() ? 0 : k.actors().gameSetting(k.c.args[0].str, 0))},
-        {"MenuMode", FN(k.w.menuOpen())},
+        // El menú de hablar (1009) está puesto durante toda la conversación, también con una frase sonando
+        {"MenuMode", FN(k.w.mannerAsk_.who && !k.c.args.empty() && k.num(0) == 1009 ? k.w.conversation_ != 0 : k.w.menuOpen())},
         {"SetZoneRespawns", DO(k.w.x_.zoneRespawns[k.form(0)] = k.on(1))},
         {"ResetInterior", DO(k.w.x_.cellLeft[k.form(0)] = -1000)},
         {"PlayMusic", DO(k.w.view_.playMusic(k.form(0)))},
@@ -428,8 +436,9 @@ const std::unordered_map<std::string, WorldFuncs::Fn>& WorldFuncs::table() {
         {"SetRumble", DO(k.combat().rumble(float(std::clamp(k.num(0), 0.0, 1.0)), float(std::max(0.05, k.num(1)))))},
         // ---- diálogo
         {"GetDialogueEmotion", [](const Call& k) -> double {
+            // Al buscarle gesto cuenta la de lo último que ha dicho, también si ahora escucha: solo la cambia quien habla
             auto it = k.w.speaking_.find(k.t);
-            return it != k.w.speaking_.end() && k.w.time_ < it->second.until ? it->second.emotion : 0;
+            return it != k.w.speaking_.end() && (k.w.time_ < it->second.until || k.w.mannerAsk_.who == k.t) ? it->second.emotion : 0;
         }},
         {"GetDialogueEmotionValue", [](const Call& k) -> double {
             auto it = k.w.speaking_.find(k.t);
