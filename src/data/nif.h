@@ -235,6 +235,7 @@ struct NifModel {
     std::shared_ptr<const NifFx> fx;            // solo en los objetos de las celdas que los traen (cell.cpp)
     std::shared_ptr<const NifRagdoll> ragdoll;  // solo en los esqueletos cargados con ActorBuilder (loadNifRagdoll)
     float looseMass = 0;  // masa de su cuerpo si se mueve con la física (se puede agarrar); solo en las celdas (cell.cpp)
+    float heaviest = 0;   // la de su pieza más pesada: un esqueleto son muchas ligeras; un coche, una de 800
     // Lo que frena en el original y lo que no (nifFooting), solo en los objetos de las celdas. soft: no choca con nada, como las piedras
     // pequeñas, los cables y las plantas; se atraviesa andando. floor: dónde se pisa, 9 números por triángulo; hay suelos que no se
     // pintan (las plataformas de los puentes de Anchorage, entre los barrotes de una reja)
@@ -359,7 +360,7 @@ bool applyPlacedPose(NifModel& model, const std::vector<int>& bodyNodes, const s
 bool placedSkeleton(const NifModel& skeleton, const std::vector<PlacedBone>& pose, const float biped[3], std::vector<NifXform>& world);
 
 // Masa de los cuerpos de un objeto que se mueve con la física. 0: está fijo, lo mueve una animación o no trae cuerpo
-float nifLooseMass(const uint8_t* data, size_t size);
+float nifLooseMass(const uint8_t* data, size_t size, float* heaviest = nullptr);
 void nifFooting(const uint8_t* data, size_t size, NifModel& model, bool walls = false);  // rellena soft, floor y, si se pide, walls
 
 // Las piezas que no se ven en el instante t (el de las claves) de una secuencia del modelo, con escala 0 en delta: así no las pinta nadie

@@ -2778,6 +2778,19 @@ std::vector<uint32_t> GameWorld::grabCandidates() {
     return out;
 }
 
+bool GameWorld::pushable(uint32_t id) {
+    const RefState* s = ref(id);
+    return s && s->enabled && here(*s) && !s->actor && !s->trigger &&
+           (s->baseType == fourcc("MSTT") || s->baseType == fourcc("ACTI") || isItem(id));
+}
+
+std::vector<uint32_t> GameWorld::pushCandidates() {
+    std::vector<uint32_t> out;
+    for (uint32_t id : hereRefs_)
+        if (pushable(id)) out.push_back(id);
+    return out;
+}
+
 void GameWorld::leftAt(uint32_t id, const float pos[3], const float rot[3]) {
     RefState* s = ref(id);
     if (!s) return;

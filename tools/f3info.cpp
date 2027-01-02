@@ -1818,6 +1818,7 @@ int iaCommand(int argc, char** argv);  // tools/f3ia.cpp
 int registroCommand(int argc, char** argv);  // tools/f3registro.cpp
 int marcasCommand(int argc, char** argv);    // tools/f3marcas.cpp
 int juguetesCommand(int argc, char** argv);  // tools/f3juguetes.cpp
+int empujarCommand(int argc, char** argv);  // tools/f3empujar.cpp
 int manosCommand(int argc, char** argv);  // tools/f3manos.cpp
 int radioCommand(int argc, char** argv);  // tools/f3radio.cpp
 int minasCommand(int argc, char** argv);  // tools/f3minas.cpp
@@ -1888,6 +1889,7 @@ int dlcCommand(int argc, char** argv);  // tools/f3dlc.cpp
     if (cmd == "gira") { const int r = giraCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "choque") { const int r = choqueCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "avisos") { const int r = avisosCommand(argc, argv); return r == 2 ? usage() : r; }
+    if (cmd == "empujar") { const int r = empujarCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "juguetes") { const int r = juguetesCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "ia") { const int r = iaCommand(argc, argv); return r == 2 ? usage() : r; }
     if (cmd == "correr") { const int r = correrCommand(argc, argv); return r == 2 ? usage() : r; }

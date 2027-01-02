@@ -98,6 +98,11 @@ public:
     // Las formas de una colocación se han movido (un PlayGroup abre el portón de Megatón): sus triángulos van donde se
     // pintan. deltas: desplazamiento de cada forma respecto a su pose guardada (DoorAnimator::shapeDeltas).
     void poseShapes(const CellScene& scene, int placement, const std::vector<NifXform>& deltas);
+    // Lo suelto (NifModel::looseMass) que frena a un cuerpo con los pies en pos, a menos de reach de su eje
+    void looseNear(const float pos[3], float reach, std::vector<int>& out) const;
+    // Algo suelto se ha parado en otro sitio: vuelve a chocar donde se pinta ahora. false: todavía no, porque quedaría a menos
+    // de room del jugador (que se vería encerrado) o encima de un personaje
+    bool settle(const CellScene& scene, int placement, const float player[3], float room);
     // Cilindros de los personajes, con su posición actual (pies) y su escala
     void setActors(const CellScene& scene);
     size_t actorCount() const { return actors_.size(); }
@@ -218,6 +223,7 @@ private:
     std::vector<uint8_t> building_;  // por colocación: del edificio o del terreno, no un mueble (por la carpeta de su modelo)
     std::vector<uint8_t> seat_;  // por colocación: un asiento u otro mueble (por la carpeta de su modelo)
     std::vector<uint8_t> loose_;  // por colocación: su cuerpo tiene masa y se mueve (NifModel::looseMass)
+    std::unordered_map<int, NifXform> looseAt_;  // de lo suelto: dónde están sus triángulos (settle)
     std::vector<uint8_t> soft_;  // por colocación: no frena a nadie (NifModel::soft)
     std::vector<uint8_t> moved_;  // por colocación: alguna de sus formas no está donde la puso el nivel (poseShapes)
     std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)
@@ -247,6 +253,8 @@ private:
 
     static uint64_t key(int gx, int gy) { return (uint64_t(uint32_t(gx)) << 32) | uint32_t(gy); }
     void toGrid(uint32_t tri, bool add);
+    void shift(uint32_t tri, const NifXform& x);  // lo cambia de sitio; fuera de la rejilla
+    void refit(std::vector<uint32_t>& leaves);    // los límites del árbol, desde las hojas tocadas hacia arriba
     void addWall(const Placement& p, int placement);
     bool bridge(const float pos[3], float down, float& z) const;
     bool backToFloor(const float from[3], float pos[3], float& z) const;

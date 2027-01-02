@@ -1088,6 +1088,7 @@ public:
     }
     void moveRef(uint32_t ref, const float pos[3], const float* rot) override {
         if (stage) stage->moveRef(ref, pos, rot);
+        if (vr) vr->objectMoved(ref);
         // Los que andan (paquetes) se mueven en cada paso: como mucho una línea cada 2 s por personaje
         auto it = lastMove_.find(ref);
         if (it != lastMove_.end() && t - it->second < 2.0f) return;

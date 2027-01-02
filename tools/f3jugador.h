@@ -18,9 +18,10 @@
 //   disparar [no] / disparar <ref> [s] [alto] [sobre]   a los enemigos que vea mientras sigue / a ese objeto hasta que cae,
 //                             desaparece o se va, con el arma a esa altura del suelo (110) y apuntando a eso por encima de él (6)
 //   cazar <ref> <ref>...      va a por cada uno hasta que no queda ninguno en pie (90 s)
+//   vigilar <s> <ref>...      quieto, y dice dónde está cada uno cada 5 s
 //   experto / equipar <EDID>  puntería de partida avanzada / se pone el arma
-//   apartar                   lo suelto con masa que lo frene deja de chocar, y lo dice. NO lo hace el juego: es para seguir
-//   quitar <ref>              lo mismo a mano, con uno
+//   quitar <ref>              le quita la colisión a mano. NO lo hace el juego: es para seguir
+// Lo suelto que lo frena lo aparta de un empujón al andar, con lo mismo que las gafas (world/loose.h), y lo dice.
 //   guardar <f> / cargar <f> / pipboy / fin
 //   habilidades <a,b,c>       las que se eligen al acabar ("small_guns"; sin él, las que vengan puestas)
 //   cuando <momento> <botones>   se apunta y se pulsan al llegar el momento: pregunta:N (la del examen, sin contestar),
@@ -37,6 +38,7 @@
 #include "world/character.h"
 #include "world/collision.h"
 #include "world/game_world.h"
+#include "world/loose.h"
 #include "world/menu_buttons.h"
 #include "world/navmesh.h"
 
@@ -55,6 +57,7 @@ public:
     void moved(const float pos[3], float yaw);
     void sat(SitPhase phase);
     void doorSet(uint32_t ref, bool open);
+    void objectMoved(uint32_t ref);  // el mundo lo ha puesto en otro sitio (al cargar, donde quedó)
     bool doorMoving(uint32_t ref) const;
 
     void frame(float t, float dt);  // antes de world.tick
@@ -115,8 +118,10 @@ private:
     float pushUntil_ = -1, mash_ = 0, mashUntil_ = -1;
     std::vector<NavPoint> path_;
     float aimFrom_[3] = {0, 0, 0}, gunZ_ = 110, aimZ_ = 6;
-    bool push_ = false;
-    std::set<uint32_t> pushed_;
+    LooseObjects loose_;
+    const CellScene* looseIn_ = nullptr;  // de qué escena es lo que se mueve
+    void looseScene();
+    int looseAt(uint32_t ref) const;
     float stuck_[3] = {0, 0, 0};  // dónde estaba al moverse de verdad por última vez, y cuándo
     float pathAt_ = -100, lastPress_ = -100, menuSince_ = -1;
     std::vector<std::string> prefer_;

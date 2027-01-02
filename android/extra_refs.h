@@ -58,6 +58,9 @@ public:
 
     // Devuelven false si no la lleva
     bool moveRef(uint32_t ref, const float pos[3], const float rot[3]);
+    // Como los de ExteriorView. settle: done, si ya choca donde está; false si no la lleva
+    void looseNear(const float pos[3], float reach, std::vector<uint32_t>& out) const;
+    bool settle(uint32_t ref, const float player[3], float room, bool& done);
     bool enableRef(uint32_t ref, bool on);
     const f3::CellScene* sceneOf(uint32_t ref);
     bool swapActor(uint32_t ref, f3::ActorModel& a);  // por otro ya montado (f3::buildClothed)

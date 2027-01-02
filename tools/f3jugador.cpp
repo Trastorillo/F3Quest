@@ -122,6 +122,62 @@ void VrPlayer::doorSet(uint32_t ref, bool open) {
         }
 }
 
+int VrPlayer::looseAt(uint32_t ref) const {
+    const CellScene* sc = scene();
+    for (size_t i = 0; sc && i < sc->placements.size(); ++i)
+        if (sc->placements[i].refId == ref) return int(i);
+    return -1;
+}
+
+// Como connectExtras (android/main.cpp)
+void VrPlayer::looseScene() {
+    if (looseIn_ != scene()) looseIn_ = scene(), loose_.clear();
+    if (loose_.place) return;
+    loose_.place = [this](uint32_t ref, const NifModel*& model, const float*& m) {
+        const int i = w_.enabled(ref) ? looseAt(ref) : -1;
+        if (i < 0 || scene()->placements[size_t(i)].hidden || scene()->placements[size_t(i)].actor) return false;
+        model = &scene()->models[size_t(scene()->placements[size_t(i)].model)], m = scene()->placements[size_t(i)].m;
+        return true;
+    };
+    loose_.move = [this](uint32_t ref, const float pos[3], const float rot[3]) {
+        if (const int i = looseAt(ref); i >= 0) movePlacement(const_cast<Placement&>(scene()->placements[size_t(i)]), pos, rot);
+    };
+    loose_.unsolid = [this](uint32_t ref) {
+        const int i = looseAt(ref);
+        if (i < 0) return;
+        collision()->setEnabled(i, false);
+        char id[16];
+        std::snprintf(id, sizeof id, "%08X", ref);
+        say("aparta " + std::string(id) + " " + scene()->modelKeys[size_t(scene()->placements[size_t(i)].model)]);
+    };
+    loose_.onRest = [this](uint32_t ref, const float pos[3], const float rot[3]) {
+        w_.leftAt(ref, pos, rot);
+        char id[80];
+        std::snprintf(id, sizeof id, "%08X se queda en (%.0f, %.0f, %.0f)", ref, pos[0], pos[1], pos[2]);
+        say(id);
+    };
+    loose_.gather = [this](const float lo[3], const float hi[3], std::vector<CollisionTri>& out) { collision()->trianglesIn(lo, hi, out); };
+    loose_.touching = [this](const float pos[3], float reach, std::vector<uint32_t>& out) {
+        std::vector<int> at;
+        collision()->looseNear(pos, reach, at);
+        for (int i : at) out.push_back(scene()->placements[size_t(i)].refId);
+    };
+    loose_.pushable = [this](uint32_t ref) { return w_.pushable(ref); };
+    loose_.nearby = [this] { return w_.pushCandidates(); };
+    loose_.solid = [this](uint32_t ref, const float player[3], float room) {
+        const int i = looseAt(ref);
+        return i < 0 || collision()->settle(*scene(), i, player, room);
+    };
+}
+
+void VrPlayer::objectMoved(uint32_t ref) {
+    if (!scene() || !collision()) return;
+    looseScene();
+    if (!loose_.grabbable(ref) || loose_.moving(ref)) return;
+    collision()->setEnabled(looseAt(ref), false);
+    loose_.settleLater(ref);
+}
+
 bool VrPlayer::doorMoving(uint32_t ref) const {
     const CellScene* sc = scene();
     if (!sc) return false;
@@ -218,18 +274,6 @@ bool VrPlayer::walkTo(const float to[3], float stop) {
     // Enganchado en una esquina: un paso a un lado, y a la siguiente al otro, como haría cualquiera
     if (std::hypot(h[0] - stuck_[0], h[1] - stuck_[1]) > 30) stuck_[0] = h[0], stuck_[1] = h[1], stuck_[2] = t_;
     if (t_ - stuck_[2] > 1) {
-        // Lo suelto el original lo aparta de un empujón; con «apartar» se le quita la colisión, y se cuenta
-        for (size_t i = 0; push_ && i < scene()->placements.size(); ++i) {
-            const Placement& p = scene()->placements[i];
-            if (p.hidden || p.actor || p.model < 0 || !(scene()->models[size_t(p.model)].looseMass > 0) || pushed_.count(p.refId)) continue;
-            const Record* base = esm_.byFormId(p.baseId);  // el mismo tablón sale también clavado (STAT)
-            if (!base || base->type == fourcc("STAT")) continue;
-            if (std::hypot(p.center[0] - h[0], p.center[1] - h[1]) > p.radius + 30 || p.center[2] + p.radius < h[2] || p.center[2] - p.radius > h[2] + 128) continue;
-            pushed_.insert(p.refId), collision()->setEnabled(int(i), false);
-            char ref[16];
-            std::snprintf(ref, sizeof ref, "%08X", p.refId);
-            say("APARTA " + std::string(ref) + " " + scene()->modelKeys[size_t(p.model)]);
-        }
         const int n = int(t_ - stuck_[2]);
         const float turn = (n & 1 ? 1.2f : -1.2f) * (1 + float(n % 8) / 8), x = stick_[0], y = stick_[1];
         stick_[0] = x * std::cos(turn) - y * std::sin(turn), stick_[1] = x * std::sin(turn) + y * std::cos(turn);
@@ -397,7 +441,6 @@ void VrPlayer::step() {
         if (!n) fail("no está " + arg(1));
         next();
     }
-    else if (c == "apartar") push_ = true, next();
     else if (c == "cazar") {  // va a por cada uno hasta que no quede ninguno en pie
         uint32_t left = 0;
         if (int(spent / 10) != int((spent - dt_) / 10))
@@ -409,6 +452,16 @@ void VrPlayer::step() {
         if (!left) next();
         else if (spent > 90) fail("no acaba con " + w_.editorIdOf(left) + (w_.refPos(left, to) ? " en (" + std::to_string(int(to[0])) + ", " + std::to_string(int(to[1])) + ", " + std::to_string(int(to[2])) + ")" : "")), next();
         else if (w_.refPos(left, to)) walkTo(to, 150);
+    }
+    else if (c == "vigilar") {  // sin moverse, dónde está cada uno cada 5 s
+        if (int(spent / 5) != int((spent - dt_) / 5))
+            for (size_t i = 2; i < s.size(); ++i)
+                if (const uint32_t ref = find(s[i]); ref && w_.enabled(ref) && w_.refPos(ref, to)) {
+                    float h[3];
+                    head(h);
+                    say("  " + s[i] + (w_.combatHooks().isDead(ref) ? " muerto" : "") + " en (" + std::to_string(int(to[0])) + ", " + std::to_string(int(to[1])) + ", " + std::to_string(int(to[2])) + ") a " + std::to_string(int(std::hypot(to[0] - h[0], to[1] - h[1]))));
+                }
+        if (spent > num(1, 60)) next();
     }
     else if (c == "experto") {  // puntería de quien llega aquí con la partida avanzada
         if (cs_) cs_->setAV(QuestRuntime::kPlayerRef, av::SmallGuns, 100), cs_->setAV(QuestRuntime::kPlayerRef, av::Perception, 10);
@@ -676,7 +729,11 @@ void VrPlayer::frame(float t, float dt) {
     const float ox = h[0] - player_[0], oy = h[1] - player_[1];
     if (cw && !sitting_) {
         float body[3] = {h[0], h[1], player_[2]};
+        const float was[3] = {body[0], body[1], body[2]};
         cw->move(body, dx, dy, velZ_, dt);
+        looseScene();
+        loose_.walk(dt, was, body, dx, dy);
+        loose_.update(dt, LooseObjects::Hand(), -1e9f);
         player_[0] = body[0] - ox, player_[1] = body[1] - oy, player_[2] = body[2];
         // Caídas: desde dónde y hasta dónde
         if (velZ_ == 0) {

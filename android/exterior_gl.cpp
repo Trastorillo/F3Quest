@@ -2722,6 +2722,23 @@ bool ExteriorView::setSolid(uint32_t ref, bool on) {
     return true;
 }
 
+void ExteriorView::looseNear(const float pos[3], float reach, std::vector<uint32_t>& out) const {
+    std::vector<int> at;
+    for (int oy = -1; oy <= 1; ++oy)  // las mismas que move
+        for (int ox = -1; ox <= 1; ++ox) {
+            const auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, f3::cellCoord(pos[0]) + ox, f3::cellCoord(pos[1]) + oy));
+            if (it == cells_.end() || !it->second.data || !it->second.uploaded) continue;
+            it->second.data->collision.looseNear(pos, reach, at);
+            for (int i : at) out.push_back(it->second.data->scene.placements[size_t(i)].refId);
+        }
+}
+
+bool ExteriorView::settle(uint32_t ref, const float player[3], float room) {
+    int pi;
+    Cell* c = cellOfRef(ref, pi);
+    return !c || c->data->collision.settle(c->data->scene, pi, player, room);
+}
+
 bool ExteriorView::place(uint32_t ref, const f3::NifModel*& model, const float*& m) {
     int pi;
     Cell* c = cellOfRef(ref, pi);

@@ -607,7 +607,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
             if (data.read(path, file) && loadNif(file.data(), file.size(), j->nif, nullptr, true) && !j->nif.shapes.empty() &&
                 !loadNifFx(file.data(), file.size(), j->nif, fx)) {  // con piezas que se mueven solas, como hasta ahora
                 j->bodies = nifBodyNodes(file.data(), file.size(), j->nif);
-                j->nif.looseMass = nifLooseMass(file.data(), file.size());
+                j->nif.looseMass = nifLooseMass(file.data(), file.size(), &j->nif.heaviest);
                 if (!j->bodies.empty()) it->second = std::move(j);
             }
         }
@@ -842,7 +842,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
                 continue;
             }
             if (nif.skippedSkinned) out.diagnostics["formas con esqueleto omitidas en " + key] += nif.skippedSkinned;
-            nif.looseMass = nifLooseMass(bytes.data(), bytes.size());
+            nif.looseMass = nifLooseMass(bytes.data(), bytes.size(), &nif.heaviest);
             nifFooting(bytes.data(), bytes.size(), nif, barrierModel(key));
             separateLayers(nif);
             float front[3];

@@ -340,7 +340,7 @@ void nifFooting(const uint8_t* data, size_t size, NifModel& model, bool walls) {
     }
 }
 
-float nifLooseMass(const uint8_t* data, size_t size) {
+float nifLooseMass(const uint8_t* data, size_t size, float* heaviest) {
     Header h;
     if (!parseHeader(data, size, h, nullptr)) return 0;
     float mass = 0;
@@ -354,6 +354,7 @@ float nifLooseMass(const uint8_t* data, size_t size) {
         const uint8_t motion = uint8_t(r.u16() & 0xFF);
         if (r.bad || !(m > 0) || motion == 6 || motion == 7) return 0;  // 6: lo mueve una animación; 7: fijo
         mass += m;
+        if (heaviest) *heaviest = std::max(*heaviest, m);
     }
     return mass;
 }
