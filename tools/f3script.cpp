@@ -1781,15 +1781,21 @@ int scriptCommand(const std::string& cmd, int argc, char** argv) {
                             if (k > 0 && k < 1.5f && std::hypot(bx - k * ax, by - k * ay) < 110) shotAt = 0;
                         }
                     }
-                    if (shotAt) lastShot = view.t, std::printf("[%6.2f]   (jugador) dispara a %s\n", view.t, formName(esm, shotAt).c_str());
+                    if (shotAt) lastShot = view.t, std::printf("[%6.2f]   (jugador) dispara a %s, le quedan %d\n", view.t, formName(esm, shotAt).c_str(), stage->combat.clip());
+                }
+                if (vr && vr->shooting() && stage->combat.clip() <= 0 && stage->combat.playerWeapon()) {  // ni quién lleva balas
+                    if (!stage->combat.reserve()) stage->combat.addAmmo(stage->combat.playerWeapon()->ammo, 1000);
+                    pi.reload = true;
                 }
                 if (vr && vr->shooting()) character.restoreAV(QuestRuntime::kPlayerRef, av::Health, 1000);  // aquí se mira la misión, no quién gana
                 if (shotAt && view.t - lastShot < 0.1f) {
                     // Como con el mando: la boca del arma delante del jugador y el gatillo
                     float at[3];
                     world.refPos(shotAt, at);
-                    for (int k = 0; k < 3; ++k) pi.muzzle[k] = pi.eye[k] - (k == 2 ? 20.0f : 0.0f);
-                    at[2] += 6;
+                    const bool body = std::any_of(stage->combat.combatants().begin(), stage->combat.combatants().end(), [&](const Combatant& c) { return c.ref == shotAt; });
+                    // A un objeto, con el arma a la altura de los ojos de un adulto: se tira por encima de una media puerta
+                    for (int k = 0; k < 3; ++k) pi.muzzle[k] = pi.eye[k] + (k == 2 ? (body ? -20.0f : vr ? vr->gunHeight() - 90 : 20.0f) : 0.0f);
+                    at[2] += body ? 65.0f : vr ? vr->aimHeight() : 6.0f;  // al pecho
                     float l = 0;
                     for (int k = 0; k < 3; ++k) pi.aim[k] = at[k] - pi.muzzle[k], l += pi.aim[k] * pi.aim[k];
                     for (float& v : pi.aim) v /= std::sqrt(l);

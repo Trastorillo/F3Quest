@@ -15,6 +15,12 @@
 //   pegar <EDID> [veces] / machacar <s>   pulsa A sin parar mientras sigue con lo demás (0: no)
 //   elige <texto>             en los menús, el botón que lo contenga (se acumulan; "elige" solo: borra)
 //   opcion <n>                en los avisos con botones, siempre esa (-1: la primera)
+//   disparar [no] / disparar <ref> [s] [alto] [sobre]   a los enemigos que vea mientras sigue / a ese objeto hasta que cae,
+//                             desaparece o se va, con el arma a esa altura del suelo (110) y apuntando a eso por encima de él (6)
+//   cazar <ref> <ref>...      va a por cada uno hasta que no queda ninguno en pie (90 s)
+//   experto / equipar <EDID>  puntería de partida avanzada / se pone el arma
+//   apartar                   lo suelto con masa que lo frene deja de chocar, y lo dice. NO lo hace el juego: es para seguir
+//   quitar <ref>              lo mismo a mano, con uno
 //   guardar <f> / cargar <f> / pipboy / fin
 //   habilidades <a,b,c>       las que se eligen al acabar ("small_guns"; sin él, las que vengan puestas)
 //   cuando <momento> <botones>   se apunta y se pulsan al llegar el momento: pregunta:N (la del examen, sin contestar),
@@ -56,6 +62,9 @@ public:
     bool over() const { return over_; }  // paso "fin": se acaba la partida
     uint32_t punching() const { return punch_; }  // a quien está pegando
     uint32_t shooting() const { return aim_ ? aim_ : defend_ ? 0x14u : 0u; }  // a qué dispara (0x14: a cualquier enemigo)
+    // A un objeto: a qué altura del suelo se lleva el arma y cuánto por encima de su origen se apunta
+    float gunHeight() const { return gunZ_; }
+    float aimHeight() const { return aimZ_; }
     std::function<bool(uint32_t)> down;            // ¿está en el suelo?
     int failures() const { return failures_; }
 
@@ -105,6 +114,10 @@ private:
     float fellFrom_ = -1e9f;
     float pushUntil_ = -1, mash_ = 0, mashUntil_ = -1;
     std::vector<NavPoint> path_;
+    float aimFrom_[3] = {0, 0, 0}, gunZ_ = 110, aimZ_ = 6;
+    bool push_ = false;
+    std::set<uint32_t> pushed_;
+    float stuck_[3] = {0, 0, 0};  // dónde estaba al moverse de verdad por última vez, y cuándo
     float pathAt_ = -100, lastPress_ = -100, menuSince_ = -1;
     std::vector<std::string> prefer_;
     std::set<std::string> chosen_;
