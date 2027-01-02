@@ -19,7 +19,7 @@ namespace f3 {
 
 namespace {
 constexpr float kMannerReach = 2000;  // más lejos del jugador nadie hace gestos (fAIIdleAnimationDistance)
-// Lo que pasa entre un gesto al azar y el siguiente. El original lo saca de un ajuste que no está en los datos
+// Lo que pasa entre un gesto al azar y el siguiente. fAIIdleWaitTime: no está en los datos, lo trae el programa
 constexpr double kIdleWait = 1;
 constexpr float kLowItem = 30;  // por encima de los pies, ya no se agacha a cogerlo
 constexpr uint8_t kPackEat = 3;
