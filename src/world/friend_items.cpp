@@ -201,7 +201,6 @@ void GameWorld::visitScene(const f3net::SceneNews& n) {
         return view_.lodApocalypse();
     }
     if (n.what == W::kWhale) return whaleComes(n, false);
-    if (n.what == W::kHunt) return huntNews(n);
     if (n.what == W::kSay) return friendSays(n);
     if (n.what == W::kHush) return friendHushes(n.ref, true);
     RefState* s = n.ref == P ? nullptr : ref(n.ref);

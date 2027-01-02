@@ -989,21 +989,3 @@ Se prueba con `f3info red tres cuatro|campana|fuera <Data>` y `servidor/prueba/c
 - **Entrar con el anfitrión en el Vertibird** (después de la 4.0): quien llega aparece ya sentado, vuele o esté posado, lo lleve el anfitrión o un invitado. Antes solo era
   así volando, y si el aparato aún no se sabía al llegar, aparecía en el aire. Se intenta durante 4 s (`FriendVisit::kBoard`). Hay cuatro asientos y como mucho cuatro
   jugadores: siempre queda uno. Se prueba con `f3info red tres entrar <Data>`.
-
-## 22. Las cacerías de fin de semana (después de la 4.0)
-
-`world/hunt.h` y `hunt.cpp`. De viernes a domingo, según el reloj de las gafas, al salir al Yermo llega un aviso y hay un behemoth señalado en el mapa y en la brújula.
-Vale solo o con amigos; la que cuenta es la partida del anfitrión.
-
-- **Dónde:** en los cinco sitios del juego (Evergreen Mills, Takoma Park, cerca de Jury Street, la plaza de GNR y el Capitolio); cada fin de semana empieza a mirar por uno. Si
-  el behemoth de siempre está vivo y a la vista, es ese. Si ya ha muerto, llega otro al mismo sitio, lejos del jugador. Los que aún dependen de una misión no se tocan.
-- **Otro behemoth** no lleva el guion del original, que cuenta los cinco para su logro.
-- **Con amigos:** un supermutante más por cada invitado, si aún no han llegado. En Evergreen Mills con el de siempre, no: allí están los raiders.
-- **Premio:** lo que lleve el behemoth y 250 chapas por jugador en su cuerpo. Se acaba al matarlo, o al pasar el domingo si no está cerca. Una por fin de semana.
-- **Se guarda** en la sección `HUNT`. A los invitados que ya están se les cuenta con `SceneNews::kHunt`; los de la 4.0 no lo entienden y siguen jugando sin la marca.
-- **En la lista de balizas públicas** sale `BEHEMOTH HUNT` donde va el sitio, mientras haya cacería. No cambia el servidor.
-- **Port Dev:** `WEEKEND HUNT` (AUTO, ON, OFF) la enciende cualquier día. Cada vez que pasa a ON es otra.
-
-Se prueba con `f3info caceria <Data>` (basta Fallout3.esm); `sitios` enseña puntos de la malla de andar para los acompañantes.
-
-**Sin comprobar [S]:** la pelea de verdad en las gafas, con su rendimiento, y si cuatro jugadores lo encuentran fácil o difícil.

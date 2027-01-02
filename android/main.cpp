@@ -715,7 +715,6 @@ struct App {
     f3::SceneFx fx;
     f3::FxFrame fxFrame;
     f3::NewYear snow;
-    f3::HuntClock hunts;
     GLuint snowTexture = 0;
     float festiveAsk = -9;  // cuándo se pidieron los adornos (animTime)
     fxgl::Particles particles;
@@ -2662,7 +2661,6 @@ void devModeChanged(App& app, bool on) {
     LOGI("Port Dev: modo %s", on ? "encendido" : "apagado");
     app.pointerOn = app.jetpack = false;
     app.snow.mode = f3::NewYear::Auto;
-    app.hunts.mode = f3::HuntClock::Auto;
     app.exterior.skipHours(-app.exterior.skipped());
 }
 
@@ -2681,8 +2679,6 @@ void initMarks(App& app) {
     dev.undo = [&app] { app.marks.undo(); };
     dev.snow = [&app] { return std::string(app.snow.label()); };
     dev.cycleSnow = [&app] { app.snow.cycle(); };
-    dev.hunt = [&app] { return std::string(app.hunts.label()); };
-    dev.cycleHunt = [&app] { app.hunts.cycle(); };
     dev.jetpack = [&app] { return app.jetpack; };
     dev.toggleJetpack = [&app] { app.jetpack = !app.jetpack; };
     dev.outside = [&app] { return app.exterior.active(); };
@@ -6400,7 +6396,6 @@ void renderFrame(App& app) {
     checkExteriorStart(app);
     app.snow.check(app.game.active() && app.exterior.active() && app.esm && app.snow.snowsIn(*app.esm, app.exterior.worldId()), std::time(nullptr));
     app.exterior.winterLight(app.snow.enabled);
-    if (app.game.active() && app.game.world()) app.game.world()->huntWeekend = app.hunts.weekend(std::time(nullptr));
     app.exterior.setWhale(app.game.active() && app.game.world() ? app.game.world()->whaleHere() : nullptr);
     if (app.exterior.active()) {
         app.exterior.fly(app.vertibird.craft.aboard, app.vertibird.craft.yaw, app.vertibird.craft.turning);

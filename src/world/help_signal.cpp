@@ -606,7 +606,7 @@ void HelpSignal::answerPublic(size_t i) {
 // Líneas, como las quiere servidor/salas.js
 std::string HelpSignal::card(GameWorld& w, const f3net::Beacon& b) const {
     std::string s = f3net::publicList(data_) + "\n" + b.name + "\n" + std::to_string(cs_ ? cs_->level(CharacterSystem::kPlayerRef) : 1) + "\n" +
-                    (w.hunt().on() ? hunt_text::kTitle : f3net::cleanName(w.placeName(w.playerCellId()))) + "\n";  // de cacería, para qué es
+                    f3net::cleanName(w.placeName(w.playerCellId())) + "\n";
     // Con más plazas, que la primera esté cogida no la cierra: si queda otra, lo sabe el servidor
     s += !w.inCharGen() && (visit_.door() || (guests_ > 1 && visit_.link().friendRelayed())) ? "0" : "1";
     if (campaign_) s += "\n*campaign";
