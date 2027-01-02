@@ -641,6 +641,7 @@ private:
         float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
         bool enabled = true;      // activada de verdad (la suya y la de su padre de activación)
         bool selfEnabled = true;  // Enable/Disable sobre ella
+        bool back = false;        // personaje recién activado: elige paquete de nuevo, también si dejó un viaje a medias. No se guarda
         uint32_t enableParent = 0;  // XESP
         bool enableOpposite = false;
         bool noSandbox = false;   // XIBS: nadie lo usa por su cuenta en un sandbox

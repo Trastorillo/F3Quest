@@ -324,6 +324,7 @@ void GameWorld::refreshEnabled(uint32_t id) {
         if (s->enabled != was) {
             log("  " + std::string(s->enabled ? "Enable " : "Disable ") + name(r));
             if (!s->enabled && s->actor) releaseSeat(*s);
+            s->back = s->enabled && s->actor;
             if (here(*s)) view_.enableRef(r, s->enabled);
             else if (s->enabled && s->world && s->world == player().world) hiddenAway_.insert(r);  // se enseña al acercarse
             if (trade && !s->enabled && isLoose(r)) trade->gone(r);
@@ -3094,13 +3095,15 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     // se cumplan: el de Hannibal a su monumento solo vale junto a la salida. Si se lo pide un guion, sí se mira.
     // Tampoco el de usar un mueble (8), hasta acabar de colocarse en él: el del segundo conducto de Sally en Zeta solo vale
     // durante un paso del guion, y desde ahí la misión espera a que esté entrando.
+    // Al que han quitado y vuelto a poner (Ashur, al salir de su palacio) ya no le vale el viaje de antes.
     if (const Package* now = periodic && !pick && !a->packageDone ? package(a->current) : nullptr;
-        now && (now->type == kPackTravel || (now->type == kPackUseItemAt && (a->arrivedAt != a->current || sitState(actor, false) == 2))) &&
+        now && !a->back && (now->type == kPackTravel || (now->type == kPackUseItemAt && (a->arrivedAt != a->current || sitState(actor, false) == 2))) &&
         (now->flags & 0x06) &&
         std::find(a->packages.begin(), a->packages.end(), a->current) != a->packages.end()) {
         packageDoors(actor, now, now);
         return;
     }
+    a->back = false;
     if (!pick)
         for (uint32_t pid : a->packages) {
             const Package* p = package(pid);
