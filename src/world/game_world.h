@@ -733,6 +733,12 @@ private:
     // Animaciones de un paquete en marcha (IDLA). No se guarda: al cargar vuelven a empezar.
     struct IdleRun { uint32_t pack = 0; size_t next = 0; float left = 0; bool done = false; };
     std::map<uint32_t, IdleRun> idleRuns_;
+    // Dos sitios de un personaje que miran sus paquetes, como en el original: el suyo (PLDT 3: donde lo pone el ESM, o donde
+    // lo ha dejado el último MoveTo) y donde estaba al tomar el paquete (PLDT 2, o sin sitio). Sección SPOT de la partida.
+    struct OwnSpot { uint32_t cell = 0; float pos[3] = {0, 0, 0}; float yaw = 0; };
+    std::map<uint32_t, OwnSpot> ownSpot_, startSpot_;
+    static OwnSpot spotNow(const RefState& a);
+    bool packageSpot(const RefState& a, const Package& p, OwnSpot& out);  // false: su paquete no es de ninguno de los dos
     std::map<uint32_t, uint32_t> looking_;  // Look: personaje -> a quién mira (sección LOOK de la partida)
     // Registro de los diálogos: por qué se dice lo que se dice mientras vive un Because (sin ninguno, un guion)
     std::string lineCause_;
@@ -1115,6 +1121,10 @@ private:
     bool arriving_ = false, oldLocks_ = false;  // el jugador está entrando; partida de antes de compartir cerraduras
     void indexActors();
     void settleArrivals(uint32_t space);
+    bool eatSeat(RefState& a, const Package& p, const float c[3], float radius, Roam& r);
+    bool flee(RefState& a, const Package& p, float dt);
+    std::set<uint32_t> goBack_;  // ha peleado con su viaje ya hecho: vuelve a donde estaba (no se guarda)
+    bool comeBack(RefState& a, const Package& p, float dt);
     bool packagePlace(RefState& a, const Package& p, uint32_t& cell, float pos[3], float& radius);
     bool settle(uint32_t id);       // lo pone donde lo tendría su paquete
     bool crossAway(uint32_t id);  // el siguiente paso de un viaje largo, sin que nadie lo vea

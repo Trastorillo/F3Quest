@@ -27,7 +27,7 @@ float rdf(const uint8_t* p) {
 }
 
 constexpr uint8_t kFind = 0, kFollow = 1, kEscort = 2, kEat = 3, kSleep = 4, kWander = 5, kTravel = 6, kAccompany = 7,
-                  kSandbox = 12, kPatrol = 13, kDialogue = 15;
+                  kFlee = 10, kSandbox = 12, kPatrol = 13, kDialogue = 15;
 // Lo que un sandbox no deja hacer (PKDT, a partir del byte 8)
 enum : uint16_t { kNoEat = 1, kNoSleep = 2, kNoTalk = 4, kNoIdleMarkers = 8, kNoFurniture = 16, kNoWander = 32 };
 constexpr float kSpotReach = 10;    // a un marcador de gestos se llega del todo
@@ -94,14 +94,38 @@ bool GameWorld::packagePlace(RefState& a, const Package& p, uint32_t& cell, floa
         radius = 1e7f;
         return true;
     }
-    if (p.locType == 2) return false;  // donde esté
-    if (p.locType == 3) {              // donde lo puso el editor
-        if (a.placed || !a.homeCell) return false;
-        cell = a.homeCell;
-        std::memcpy(pos, a.homePos, sizeof(a.homePos));
+    if (p.locType == 6) return a.linkedRef && at(a.linkedRef);
+    if (OwnSpot s; packageSpot(a, p, s)) {
+        cell = s.cell;
+        std::memcpy(pos, s.pos, sizeof(s.pos));
         return true;
     }
     return target && at(p.target);
+}
+
+GameWorld::OwnSpot GameWorld::spotNow(const RefState& a) {
+    OwnSpot s;
+    s.cell = a.cell;
+    std::memcpy(s.pos, a.pos, sizeof(s.pos));
+    s.yaw = a.rot[2];
+    return s;
+}
+
+bool GameWorld::packageSpot(const RefState& a, const Package& p, OwnSpot& out) {
+    if (p.locType == 3) {
+        const auto it = ownSpot_.find(a.ref);
+        if (it != ownSpot_.end()) out = it->second;
+        else if (a.placed || !a.homeCell) out = ownSpot_[a.ref] = spotNow(a);  // lo ha creado la partida: donde apareció
+        else {
+            out.cell = a.homeCell;
+            std::memcpy(out.pos, a.homePos, sizeof(out.pos));
+            out.yaw = a.homeRot[2];
+        }
+        return true;
+    }
+    if (p.locType != 2 && !(p.locType < 0 && p.targetType < 0)) return false;
+    out = startSpot_.try_emplace(a.ref, spotNow(a)).first->second;
+    return true;
 }
 
 // Qué persistentes tienen algún paquete en cada interior o mundo (una vez por partida)
@@ -450,7 +474,8 @@ void GameWorld::patrolAway(uint32_t id, const Package& p) {
 
 bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     if (p.type == kPatrol) return patrol(a, p, dt);
-    if (inCharGen_ || (p.type != kWander && p.type != kSandbox && p.type != kEat)) return false;
+    if (inCharGen_ || (p.type != kWander && p.type != kSandbox && p.type != kEat && p.type != kFlee)) return false;
+    if (p.type == kFlee) return flee(a, p, dt);
     const uint32_t id = a.ref;
     uint32_t cell = a.cell;
     float c[3], radius = p.radius;
@@ -463,10 +488,11 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     // Un radio pequeño es a propósito: Leo, en el Brass Lantern, no sale de detrás de la barra
     const bool sandbox = p.type == kSandbox;
     if (sandbox && radius <= 0) radius = 6000;  // sin radio, el del original
-    radius = sandbox ? std::min(radius, 1500.0f) : std::clamp(radius, 250.0f, 1500.0f);
+    radius = sandbox ? std::min(radius, 1500.0f) : std::min(radius > 0 ? std::max(radius, 64.0f) : 250.0f, 1500.0f);
+    if (p.type == kEat) return eatSeat(a, p, c, p.radius, roam_[id]);
     Roam& r = roam_[id];
     // Lejos de su sitio, primero vuelve; pero si ya iba a algún punto de dentro, el camino puede dar un rodeo por fuera
-    if (!r.going && !r.there && flat(a.pos, c) > std::max(radius * 1.5f, 120.0f) && p.locType == 0) return false;
+    if (!r.going && !r.there && flat(a.pos, c) > std::max(radius * 1.5f, 120.0f) && p.locType != 1) return false;
     if (r.there) {  // en un marcador de gestos
         const RefState* m = ref(r.at);
         if (m && m->enabled && flat(a.pos, m->pos) < 80 && (r.wait -= dt) > 0) {  // lejos: lo han movido
@@ -483,21 +509,7 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         if (r.wait > 0) return true;
         if (!sandbox) {
             r.at = 0;
-            // Comer: sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
-            const uint32_t dice = uint32_t(std::rand());
-            if (!a.creature && p.type == kEat && dice % 3 == 0) {
-                std::vector<uint32_t> free;
-                for (uint32_t f : hereRefs_) {
-                    const RefState* o = ref(f);
-                    SeatSpot s;
-                    if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius || std::fabs(o->pos[2] - a.pos[2]) >= 200 ||
-                        !mayUse(a, f) || !seatSpot(f, freePlace(f, id), s) || s.bed() || !reachable(a, f, s))
-                        continue;
-                    free.push_back(f);
-                }
-                if (!free.empty()) r.at = free[dice / 3 % free.size()];
-            }
-            if (!r.at && !wanderPoint(a, c, radius, r)) return true;
+            if (!wanderPoint(a, c, radius, r)) return true;
         } else if (!pickSandbox(a, p, c, radius, r)) {
             return true;  // nada que hacer aquí: se queda como está
         }
@@ -541,6 +553,81 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     return true;
 }
 
+// Comer, como el original: se sienta en un asiento libre de alrededor de su sitio (el suyo, si tiene; si no, uno cualquiera) y
+// ahí sigue hasta que le toque otra cosa. Sin asiento, come de pie en el sitio. false: lo lleva packageGoal, que es quien va a
+// la silla cuando el paquete dice cuál.
+bool GameWorld::eatSeat(RefState& a, const Package& p, const float c[3], float radius, Roam& r) {
+    const RefState* m = p.locType == 0 ? ref(p.locRef) : p.locType == 6 ? ref(a.linkedRef) : nullptr;
+    if (a.creature || (m && m->baseType == fourcc("FURN") && radius <= 0)) return false;
+    if (p.locType == 1) radius = 1e7f;  // toda la celda
+    const auto good = [&](uint32_t f) {
+        const RefState* o = ref(f);
+        SeatSpot s;
+        if (!o || !o->enabled || o->baseType != fourcc("FURN") || !sameSpace(*o, a) || (p.locType != 1 && flat(o->pos, c) > radius)) return false;
+        if (a.sittingOn == f) return seatSpot(f, a.sitPlace, s) && s.seat();
+        return !o->noSandbox && std::fabs(o->pos[2] - c[2]) < 200 && mayUse(a, f) && seatSpot(f, freePlace(f, a.ref), s) && s.seat() && reachable(a, f, s);
+    };
+    if (a.sittingOn) {
+        if (good(a.sittingOn)) {
+            r.at = a.sittingOn;
+            return true;
+        }
+        requestStand(a);
+        return true;
+    }
+    if (!r.at || !good(r.at)) {
+        r.at = 0;
+        if ((r.wait -= stepDt_) > 0) return false;
+        std::vector<uint32_t> own, free;
+        for (uint32_t f : hereRefs_) {
+            if (!good(f)) continue;
+            const uint32_t owner = refOwner(f);
+            (owner && (owner == a.base || owner == a.ref) ? own : free).push_back(f);
+        }
+        const std::vector<uint32_t>& from = own.empty() ? free : own;
+        if (from.empty()) {
+            r.wait = 20;
+            return false;
+        }
+        r.at = from[uint32_t(std::rand()) % from.size()];
+    }
+    if (goSit(a, r.at, p.flags & 0x2000 ? 230.0f : 85.0f, stepDt_, true) == SitGo::kNoSeat) r.at = 0, r.wait = 1;
+    return true;
+}
+
+// Huir sin que se diga adónde: de quien huye, hasta tenerlo a la distancia del paquete. Iba hacia él, como a cualquier destino.
+bool GameWorld::flee(RefState& a, const Package& p, float dt) {
+    const RefState* t = p.locType < 0 && p.targetType == 0 && p.target ? ref(p.target) : nullptr;
+    if (!t) return false;
+    Roam& r = roam_[a.ref];
+    if (!t->enabled || !sameSpace(*t, a) || (!r.going && flat(a.pos, t->pos) > std::max(p.targetDist, 256.0f))) {
+        stopWalking(a.ref);
+        return true;
+    }
+    if (a.sittingOn) {
+        requestStand(a);
+        return true;
+    }
+    if (!r.going) {
+        // Lo más lejos de él, sin pasarle por delante
+        float best = -1e18f;
+        for (uint32_t i = 0; i < 12; ++i) {
+            NavPoint q;
+            if (!nav().randomNear(navCells(a.world, a.cell, a.pos), a.pos, 900, uint32_t(std::rand()), q)) break;
+            const float away = flat(q.data(), t->pos), near = flat(q.data(), a.pos);
+            const float score = away - 0.5f * std::max(0.0f, near - away);
+            if (score > best) best = score, r.going = true, std::copy(q.begin(), q.end(), r.goal);
+        }
+        if (!r.going) return true;
+    }
+    const float goal[3] = {r.goal[0], r.goal[1], r.goal[2]};
+    const float left = walkStep(a, goal, 40, p.flags & 0x2000 ? 230.0f : 85.0f, dt);
+    if (left <= 40) r.going = false;
+    else if (left >= 1e8f)
+        if (const auto w = walkers_.find(a.ref); w != walkers_.end() && w->second.planned && w->second.waited > 1) r.going = false, stopWalking(a.ref);
+    return true;
+}
+
 // Un punto cualquiera de la malla de alrededor. false: no hay malla
 bool GameWorld::wanderPoint(RefState& a, const float c[3], float radius, Roam& r) {
     NavPoint q;
@@ -566,10 +653,12 @@ uint32_t GameWorld::bedFor(RefState& a, const Package& p) {
     };
     if (a.creature) return 0;
     const RefState* m = p.locType == 0 ? ref(p.locRef) : p.locType == 6 ? ref(a.linkedRef) : nullptr;
+    OwnSpot own0;
+    const bool spot = !m && packageSpot(a, p, own0);
     if (m && m->baseType == fourcc("FURN")) return bed(m->ref, false) ? m->ref : 0;
     if (const uint32_t now = a.sittingOn ? a.sittingOn : a.furnitureGoal; now && bed(now, true)) return now;  // la que ya tiene
-    if (m ? !sameSpace(*m, a) : p.locType == 1 ? p.locRef != a.cell : p.locType != 3) return 0;
-    const float* c = m ? m->pos : a.homePos;
+    if (m ? !sameSpace(*m, a) : p.locType == 1 ? p.locRef != a.cell : !spot || (a.world ? worldOfCell(own0.cell) != a.world : own0.cell != a.cell)) return 0;
+    const float* c = m ? m->pos : own0.pos;
     const float radius = p.radius > 0 ? p.radius : 6000;
     std::vector<uint32_t> own, free;
     for (uint32_t id : hereRefs_) {
@@ -860,6 +949,7 @@ void GameWorld::respawn(uint32_t id) {
     hooks_.actors->forget(id);
     releaseSeat(*s);
     forgetSpawn(id);
+    ownSpot_.erase(id), startSpot_.erase(id);
     setCell(*s, s->homeCell);
     std::memcpy(s->pos, s->homePos, sizeof(s->pos));
     std::memcpy(s->rot, s->homeRot, sizeof(s->rot));

@@ -803,6 +803,16 @@ std::vector<uint8_t> GameWorld::saveGame() {
     add(kChar, [&](SaveWriter& w) { hooks_.actors->save(w); });
     add(kCmbt, [&](SaveWriter& w) { hooks_.combat->save(w); });
     add(fourcc("CMPN"), [&](SaveWriter& w) { persistCompanions(w); });  // companions.cpp
+    add(fourcc("SPOT"), [&](SaveWriter& w) {
+        for (auto* m : {&ownSpot_, &startSpot_}) {
+            uint32_t n = uint32_t(m->size());
+            io(w, n);
+            for (auto& [id, s] : *m) {
+                uint32_t ref = id;
+                io(w, ref, s.cell, s.pos, s.yaw);
+            }
+        }
+    });
     add(fourcc("LOOK"), [&](SaveWriter& w) { io(w, looking_); });  // una app anterior se salta la sección
     add(fourcc("PATR"), [&](SaveWriter& w) {  // por qué marcador va cada patrulla
         std::map<uint32_t, uint32_t> at;
@@ -947,6 +957,8 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     waiting_.clear();
     fetching_.clear();
     looking_.clear();
+    ownSpot_.clear(), startSpot_.clear(), goBack_.clear();
+    bool spots = false;
     origamiFound_.clear();
     kitsGiven_ = -1;
     vertibirds = {};
@@ -998,6 +1010,19 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == kWrld) persist(r), oldLocks_ = r.version < 9;
         else if (s.tag == fourcc("CMPN")) persistCompanions(r);
         else if (s.tag == fourcc("LOOK")) io(r, looking_);
+        else if (s.tag == fourcc("SPOT")) {
+            spots = true;
+            for (auto* m : {&ownSpot_, &startSpot_}) {
+                uint32_t n = 0;
+                io(r, n);
+                for (uint32_t i = 0; i < n && r.ok(); ++i) {
+                    uint32_t ref = 0;
+                    OwnSpot at;
+                    io(r, ref, at.cell, at.pos, at.yaw);
+                    (*m)[ref] = at;
+                }
+            }
+        }
         else if (s.tag == fourcc("PATR")) {
             std::map<uint32_t, uint32_t> at;
             io(r, at);
@@ -1055,6 +1080,14 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
             if (error) *error = "sección " + fourccStr(s.tag) + " ilegible";
         }
     }
+    // Una partida de antes no dice a quién ha movido un guion: quien está en otro sitio que el del ESM se queda donde está,
+    // que los encuentros del yermo, si no, se volverían al mundo del que se los trajo
+    if (!spots)
+        for (auto& [id, s] : refs_)
+            if (const Package* p = s.actor && !s.placed ? package(s.current) : nullptr; p && p->locType == 3) {
+                const uint32_t world = worldOfCell(s.homeCell);
+                if (world ? world != s.world : s.homeCell != s.cell) ownSpot_[id] = spotNow(s);
+            }
     if (!ok) return false;
     for (const auto& [id, s] : refs_)  // leídas antes que la lista de muertos de la partida
         if (s.bornDead) hooks_.combat->markBornDead(id);

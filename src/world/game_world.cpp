@@ -1750,6 +1750,8 @@ void GameWorld::moveTo(uint32_t who, uint32_t marker, const float offset[3]) {
     for (int i = 0; i < 3; ++i) w->pos[i] = m->pos[i] + offset[i];
     w->rot[2] = m->rot[2];
     setCell(*w, m->cell);
+    // Ese pasa a ser su sitio: los encuentros del yermo esperan en otro mundo, se traen así y se quedan donde se les deja
+    if (w->actor && who != QuestRuntime::kPlayerRef) ownSpot_[who] = startSpot_[who] = spotNow(*w), goBack_.erase(who);
     if (who == QuestRuntime::kPlayerRef) {
         fixPlayerCell();
         bringFollowers(with);
@@ -2268,6 +2270,7 @@ void GameWorld::warned(uint32_t id, uint32_t target, int number) {
 void GameWorld::combatEnded(uint32_t id) {
     walkers_.erase(id);
     RefState* s = ref(id);
+    if (const Package* p = s && s->packageDone ? package(s->current) : nullptr; p && (p->type == kPackTravel || p->type == kPackUseWeapon)) goBack_.insert(id);
     if (s && s->script) rt_.runObjectScript(id, s->script, kBlockOnCombatEnd);
 }
 
@@ -3123,6 +3126,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     a->furnitureGoal = 0;
     a->packageDone = false;
     a->packageTalked = a->atTalkSpot = false;
+    if (const Package* np = package(pick); np && (np->locType == 2 || np->locType < 0)) startSpot_[actor] = spotNow(*a);
     if (a->sittingOn) {
         // Se levanta, salvo que el paquete nuevo sea en la misma silla (Butch en el cumpleaños pasa de "sentado" a
         // "habla con Wally" en su silla cada pocos segundos: se levantaba y se volvía a sentar en bucle). Si el
@@ -3148,6 +3152,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     if (!here(*a)) away_.insert(actor), awayFor_[actor] = 0;
     dropSpot(actor);
     roam_.erase(actor);
+    goBack_.erase(actor);
     if (const Package* p = package(pick)) {
         if (here(*a)) startPackageIdle(actor, package(old), p);
         rt_.runResultScript(p->begin, actor, name(pick) + " (al empezar)");
@@ -3521,7 +3526,7 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
         return true;
     };
     // PLDT 6 usa la referencia enlazada del actor (XLKR), p. ej. los guardias de Zeta.
-    if (p.locType == 6 && p.type == kPackTravel && a.linkedRef) return at(a.linkedRef);
+    if (p.locType == 6 && p.type != kPackFollow && p.type != kPackAccompany && p.type != kPackDialogue && a.linkedRef) return at(a.linkedRef);
     if (const uint32_t space = cellToReach(a, p)) {  // por la puerta que lleva allí
         const uint32_t d = doorBetween(spaceOf(a), space, a.pos);
         return d && ref(d)->teleport && at(d);
@@ -3531,7 +3536,7 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
     switch (p.type) {
         case kPackFollow:
         case kPackAccompany:
-            return hasTarget && at(p.target == QuestRuntime::kPlayerRef ? QuestRuntime::kPlayerRef : p.target);
+            return hasTarget ? at(p.target) : p.targetType == 3 && a.linkedRef && at(a.linkedRef);
         case kPackDialogue:
             // Primero a su sitio; allí espera a que el otro entre donde dice el paquete, y entonces va a él, hasta tenerlo
             // cerca. Yendo derecho a él, Rothchild hablaba antes de llegar al mapa y MQ06 no seguía.
@@ -3559,9 +3564,10 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
                     fetching_[a.ref] = item;
                     return at(item);
                 }
-            if (p.type == kPackFind && (p.targetType == 1 || (p.targetType == 2 && p.target == 11))) {
+            if ((p.type == kPackFind || p.type == kPackUseItemAt) && (p.targetType == 1 || (p.targetType == 2 && p.target == 11))) {
                 float c[3];
                 std::memcpy(c, a.pos, sizeof(c));
+                if (OwnSpot s; p.locType == 3 && packageSpot(a, p, s)) std::memcpy(c, s.pos, sizeof(c));
                 if (hasLoc)
                     if (RefState* m = ref(p.locRef)) std::memcpy(c, m->pos, sizeof(c));
                 float r = std::max(p.radius, 200.0f), best = 1e18f;
@@ -3587,6 +3593,17 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
             if (p.type == kPackSleep)
                 if (const uint32_t bed = bedFor(a, p)) return at(bed);
             if (hasLoc) return at(p.locRef);
+            // A su sitio, o a donde estaba al empezar. Sin esto, el guardia con un puesto se iba hasta lo que vigila y quien se
+            // apartaba de su sitio (una pelea, una charla) no volvía
+            if (OwnSpot s; p.type != kPackFind && packageSpot(a, p, s)) {
+                const uint32_t world = worldOfCell(s.cell), space = world ? world : s.cell;
+                if (space != spaceOf(a)) {
+                    const uint32_t d = doorBetween(spaceOf(a), space, a.pos);
+                    return d && ref(d)->teleport && at(d);
+                }
+                std::memcpy(out, s.pos, sizeof(s.pos));
+                return true;
+            }
             if (hasTarget) return at(p.target);
             return false;
     }
@@ -3623,6 +3640,34 @@ void GameWorld::packageArrived(uint32_t id, const Package& p) {
     if (RefState* b = ref(id); b && b->script) rt_.runObjectScript(id, b->script, kBlockOnPackageDone, 0, pid);
 }
 
+// El que ya había llegado a su sitio y se ha ido a pelear vuelve, como en el original (allí la pelea es otro paquete, y al
+// acabarla el suyo empieza otra vez). Sin repetir lo que su paquete hace al acabar: hay misiones que cuentan con ello.
+// false: ya está, o no hay por dónde.
+bool GameWorld::comeBack(RefState& a, const Package& p, float dt) {
+    float goal[3];
+    uint32_t goalRef = 0;
+    if (!packageGoal(a, p, goal, goalRef)) return false;
+    const RefState* g = ref(goalRef);
+    const float gait = p.flags & kPackAlwaysRun ? kRunSpeed : kWalkSpeed;
+    if (g && g->baseType == fourcc("FURN") && !spotsOf(g->base).empty()) return goSit(a, goalRef, gait, dt, true) == SitGo::kGoing;
+    const bool viaDoor = g && g->teleport && goalRef != p.locRef && goalRef != p.target;
+    const float arrive = viaDoor ? 60.0f : std::max(p.radius, 24.0f), yaw = g ? g->rot[2] : a.rot[2];
+    const bool facing = g && g->baseType == fourcc("STAT");
+    if (std::hypot(goal[0] - a.pos[0], goal[1] - a.pos[1]) > arrive || std::fabs(goal[2] - a.pos[2]) > 110) {
+        if (a.sittingOn) requestStand(a);
+        else if (walkStep(a, goal, arrive, gait, dt) <= arrive) stopWalking(a.ref);
+        return true;
+    }
+    if (viaDoor) {
+        passDoor(a.ref, goalRef);
+        return true;
+    }
+    if (OwnSpot s; !g && p.radius <= 20 && p.locType == 3 && packageSpot(a, p, s)) a.rot[2] = s.yaw;
+    else if (facing) a.rot[2] = yaw;
+    view_.moveRef(a.ref, a.pos, a.rot);
+    return false;
+}
+
 void GameWorld::runPackages(float dt) {
     plansLeft_ = 3;
     stepDt_ = dt;
@@ -3657,7 +3702,12 @@ void GameWorld::runPackages(float dt) {
             continue;
         }
         if (!a->current || a->packageDone) {
-            if (const Package* done = a->current ? package(a->current) : nullptr) runIdles(id, *done, dt);
+            const Package* done = a->current ? package(a->current) : nullptr;
+            if (done && goBack_.count(id)) {
+                if (comeBack(*a, *done, dt)) continue;
+                goBack_.erase(id);
+            }
+            if (done) runIdles(id, *done, dt);
             stopWalking(id);
             continue;
         }
@@ -3687,7 +3737,7 @@ void GameWorld::runPackages(float dt) {
         // Va a otra celda por esta puerta
         const bool viaDoor = moving && g && g->teleport && goalRef != p->locRef && goalRef != p->target;
         if ((p->type == kPackSandbox || p->type == kPackWander || p->type == kPackGuard || p->type == kPackPatrol))
-            arrive = std::max(arrive * 0.5f, 60.0f);
+            arrive = p->type == kPackGuard && p->radius < 120 ? std::max(p->radius * 0.5f, 24.0f) : std::max(arrive * 0.5f, 60.0f);
         // Una criatura enorme entra de lleno en el sitio, no se queda en el borde (Liberty Prime ante las barreras)
         if (a->creature && p->type == kPackTravel && bodyRadius(a->base) > 80) arrive = std::max(24.0f, p->radius * 0.4f);
         if (viaDoor) arrive = 60.0f;
@@ -3738,6 +3788,7 @@ void GameWorld::runPackages(float dt) {
         if (!a->arrivedAt || a->arrivedAt != a->current) {
             a->arrivedAt = a->current;
             if (g && (g->baseType == fourcc("STAT") || g->baseType == fourcc("IDLM"))) a->rot[2] = g->rot[2];  // los marcadores dicen hacia dónde mirar
+            else if (OwnSpot s; !g && p->radius <= 20 && p->locType == 3 && packageSpot(*a, *p, s)) a->rot[2] = s.yaw;
             if (moving) {
                 view_.moveRef(id, a->pos, a->rot);
                 log("  " + name(id) + " llega a " + name(goalRef) + " (" + name(a->current) + ")");
