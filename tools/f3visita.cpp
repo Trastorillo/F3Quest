@@ -411,6 +411,14 @@ int trading(const std::string& dir) {
     CHECK(t.until(1, shown) && same(), "Bob abre la tienda y ve lo que vende ahora (" + std::to_string(a.cs.itemsOf(box).size()) + " cosas, " + std::to_string(a.cs.merchantCaps(moira)) + " chapas)");
     CHECK(!a.w->conversationWith() && !a.w->menuOpen(), "a Alice no se le abre nada");
 
+    // Uno: si hay más de cinco, el menú pregunta cuántos
+    auto one = [&] {
+        m.input(MenuInput::Accept);
+        if (m.screen().lines.back().text != "How many?") return;
+        for (int i = 0; i < 8; ++i) m.input(MenuInput::PrevTab);
+        m.input(MenuInput::Right), m.input(MenuInput::Accept);
+    };
+
     // Quitar del trato lo que no se ha podido cerrar: está en el otro lado, con un +
     auto undo = [&](uint32_t form, MenuInput way) {
         m.input(way);
@@ -423,7 +431,7 @@ int trading(const std::string& dir) {
     {
         const int cost = b.cs.price(stim, 1, true), his = has(b, stim), purse = has(b, caps), there = has(a, stim, box);
         CHECK(row(name(stim)), "elige " + name(stim));
-        m.input(MenuInput::Accept);
+        one();
         t.run(0.5);
         CHECK(has(b, stim) == his && has(a, stim, box) == there, "elegido, pero el trato no está cerrado");
         m.input(MenuInput::Alt);
@@ -436,11 +444,11 @@ int trading(const std::string& dir) {
         b.cs.removeItem(P, caps, left - cost, true);
         const int total = all(caps);
         row(name(stim));
-        m.input(MenuInput::Accept), m.input(MenuInput::Alt), m.input(MenuInput::Alt);
+        one(), m.input(MenuInput::Alt), m.input(MenuInput::Alt);
         t.run(1);
         CHECK(has(b, stim) == his + 1 && !has(b, caps) && all(caps) == total && all(stim) == stims, "con chapas para uno, dos toques seguidos compran uno");
         b.told.clear(), b.cs.takeNotices();
-        row(name(stim)), m.input(MenuInput::Accept), m.input(MenuInput::Alt);
+        row(name(stim)), one(), m.input(MenuInput::Alt);
         const auto n = b.cs.takeNotices();
         t.run(0.5);
         CHECK(!n.empty() && has(b, stim) == his + 1, "sin chapas, no: " + (n.empty() ? "" : n[0]));
@@ -450,7 +458,7 @@ int trading(const std::string& dir) {
     {
         const int n = has(a, cola, box), his = has(b, cola), purse = has(b, caps);
         CHECK(row(name(cola)), "elige " + name(cola));
-        m.input(MenuInput::Accept);
+        one();
         a.cs.transfer(box, cola, -1, true, true);
         m.input(MenuInput::Alt);
         t.run(1);
@@ -462,7 +470,7 @@ int trading(const std::string& dir) {
         const int pay = b.cs.price(pistol, 0.5f, false), purse = has(b, caps), total = all(caps), guns = all(pistol), hers = a.cs.merchantCaps(moira);
         m.input(MenuInput::Right);
         CHECK(row(name(pistol)), "elige " + name(pistol));
-        m.input(MenuInput::Accept), m.input(MenuInput::Alt), m.input(MenuInput::Alt);
+        one(), m.input(MenuInput::Alt), m.input(MenuInput::Alt);
         CHECK(t.until(1, [&] { return !has(b, pistol); }) && has(b, caps) == purse + pay && !b.cs.isEquipped(P, pistol), "la vende una vez, por " + std::to_string(pay) + " chapas, y ya no la lleva en la mano");
         t.run(0.5);
         CHECK(all(caps) == total && all(pistol) == guns && a.cs.merchantCaps(moira) == hers - pay && same(), "y la tiene ella");
@@ -475,7 +483,7 @@ int trading(const std::string& dir) {
         t.run(0.1);
         const int purse = has(b, caps);
         b.told.clear();
-        if (row(name(pistol))) m.input(MenuInput::Accept), m.input(MenuInput::Alt);  // la lista de Bob aún puede no saberlo
+        if (row(name(pistol))) one(), m.input(MenuInput::Alt);  // la lista de Bob aún puede no saberlo
         t.run(1);
         CHECK(has(b, pistol) == 1 && has(b, caps) == purse, "si no le quedan chapas, no compra");
         a.cs.addItem(box, caps, inBox + on, true);
@@ -490,6 +498,12 @@ int trading(const std::string& dir) {
         b.cs.removeItem(P, caps, has(b, caps), true);
         b.cs.setItemCondition(P, pistol, 1);
         t.run(0.5);
+        // Lo puesto a mano en la caja de Alice no avisa a Bob: que vuelva a abrir la tienda
+        b.cs.closeMenu();
+        t.run(0.3);
+        b.w->activate(moira);
+        CHECK(t.until(1, shown) && same(), "abre otra vez y ve lo que hay ahora");
+        m.input(MenuInput::Right);
         const int total = all(caps), stims2 = all(stim), his = has(b, stim), hers = a.cs.merchantCaps(moira);
         CHECK(row(name(pistol)), "vende " + name(pistol)); m.input(MenuInput::Accept), m.input(MenuInput::Left);
         CHECK(row(name(stim)), "y compra " + name(stim)); m.input(MenuInput::Accept);
@@ -514,7 +528,7 @@ int trading(const std::string& dir) {
     for (int round = 0; round < 2; ++round) {
         const int total = all(caps), each = all(stim);
         row(name(stim));
-        m.input(MenuInput::Accept), m.input(MenuInput::Alt);
+        one(), m.input(MenuInput::Alt);
         if (round) t.run(0.05);
         a.on = false;                       // las gafas de Alice se apagan un momento
         t.run(3);
@@ -525,7 +539,7 @@ int trading(const std::string& dir) {
     {
         const int before = has(b, caps), n = has(b, stim), total = all(caps), each = all(stim);
         row(name(stim));
-        m.input(MenuInput::Accept), m.input(MenuInput::Alt);
+        one(), m.input(MenuInput::Alt);
         a.on = false;
         t.until(15, [&] { return !t.away(); });
         a.on = true;
