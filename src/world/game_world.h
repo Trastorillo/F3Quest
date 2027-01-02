@@ -1062,6 +1062,7 @@ private:
     void dropSpot(uint32_t id);  // deja el gesto del marcador en el que estaba
     bool goSpot(RefState& a, const RefState& marker, float speed, float dt, bool& there);
     bool mayUse(const RefState& a, uint32_t thing);
+    uint32_t bedFor(RefState& a, const Package& p);  // 0: no hay
     bool wanderPoint(RefState& a, const float c[3], float radius, Roam& r);
     bool pickSandbox(RefState& a, const Package& p, const float c[3], float radius, Roam& r);
     std::vector<uint32_t> patrolPath(const RefState& a, const Package& p, int& loop);  // loop: a cuál vuelve el último (-1: a ninguno)

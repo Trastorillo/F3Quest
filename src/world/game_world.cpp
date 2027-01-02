@@ -53,7 +53,7 @@ constexpr float kResume = 1.0f;        // lo que tardan en retomar una charla qu
 constexpr float kChatRest = 20.0f;     // lo que tarda un personaje en empezar otra charla con alguien (s)
 constexpr float kAfterChat = 5.0f;     // lo que espera a mirar sus paquetes quien contestaba en una charla (s)
 constexpr float kReevaluate = 1.0f;     // cada cuánto se mira otra vez qué paquete toca (s)
-constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackWander = 5, kPackTravel = 6,
+constexpr uint8_t kPackFind = 0, kPackFollow = 1, kPackEscort = 2, kPackEat = 3, kPackSleep = 4, kPackWander = 5, kPackTravel = 6,
                   kPackAccompany = 7, kPackUseItemAt = 8, kPackSandbox = 12, kPackPatrol = 13, kPackGuard = 14, kPackDialogue = 15,
                   kPackUseWeapon = 16;
 constexpr uint32_t kPlayerBase = 0x7;
@@ -3584,6 +3584,8 @@ bool GameWorld::packageGoal(RefState& a, const Package& p, float out[3], uint32_
                 }
                 if (pick) return at(pick);
             }
+            if (p.type == kPackSleep)
+                if (const uint32_t bed = bedFor(a, p)) return at(bed);
             if (hasLoc) return at(p.locRef);
             if (hasTarget) return at(p.target);
             return false;
@@ -3693,7 +3695,7 @@ void GameWorld::runPackages(float dt) {
         const float gait = p->flags & kPackAlwaysRun ? kRunSpeed : kWalkSpeed;
         if (g && g->baseType == fourcc("FURN") && !spotsOf(g->base).empty()) {
             // A sentarse, apoyarse o lo que se haga en ese mueble
-            const SitGo go = goSit(*a, goalRef, gait, dt, p->type == kPackFind && p->targetType != 0);
+            const SitGo go = goSit(*a, goalRef, gait, dt, (p->type == kPackFind && p->targetType != 0) || (p->type == kPackSleep && goalRef != p->locRef));
             a = ref(id);
             if (go == SitGo::kGoing) continue;
             if (go == SitGo::kNoSeat) {  // se lo han quitado, o no se llega: se busca otro o se espera a que quede libre

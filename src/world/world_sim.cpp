@@ -26,7 +26,7 @@ float rdf(const uint8_t* p) {
     return f;
 }
 
-constexpr uint8_t kFind = 0, kFollow = 1, kEscort = 2, kEat = 3, kWander = 5, kTravel = 6, kAccompany = 7,
+constexpr uint8_t kFind = 0, kFollow = 1, kEscort = 2, kEat = 3, kSleep = 4, kWander = 5, kTravel = 6, kAccompany = 7,
                   kSandbox = 12, kPatrol = 13, kDialogue = 15;
 // Lo que un sandbox no deja hacer (PKDT, a partir del byte 8)
 enum : uint16_t { kNoEat = 1, kNoSleep = 2, kNoTalk = 4, kNoIdleMarkers = 8, kNoFurniture = 16, kNoWander = 32 };
@@ -170,6 +170,14 @@ bool GameWorld::settle(uint32_t id) {
     a = ref(id);
     const Package* p = package(a->current);
     if (!p || a->packageDone) return false;
+    // Al que le toca dormir aquí ya está en la cama, no yendo a ella. Los pacientes de la clínica de Megaton se quedan sin
+    // sentido al cargarlos, antes de dar un paso, y pasaban la vida de pie al lado
+    if (p->type == kSleep && !a->sittingOn)
+        if (const uint32_t bed = bedFor(*a, *p)) {
+            const int place = freePlace(bed, id);
+            a = ref(id);
+            if (place >= 0 && beginSit(*a, bed, place, true)) return false;
+        }
     uint32_t cell = 0;
     float pos[3], radius = 0;
     if (!packagePlace(*a, *p, cell, pos, radius)) return false;
@@ -444,7 +452,8 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     }
     // Un radio pequeño es a propósito: Leo, en el Brass Lantern, no sale de detrás de la barra
     const bool sandbox = p.type == kSandbox;
-    radius = sandbox && radius > 0 ? std::min(radius, 1500.0f) : std::clamp(radius, 250.0f, 1500.0f);
+    if (sandbox && radius <= 0) radius = 6000;  // sin radio, el del original
+    radius = sandbox ? std::min(radius, 1500.0f) : std::clamp(radius, 250.0f, 1500.0f);
     Roam& r = roam_[id];
     // Lejos de su sitio, primero vuelve; pero si ya iba a algún punto de dentro, el camino puede dar un rodeo por fuera
     if (!r.going && !r.there && flat(a.pos, c) > std::max(radius * 1.5f, 120.0f) && p.locType == 0) return false;
@@ -533,6 +542,36 @@ bool GameWorld::wanderPoint(RefState& a, const float c[3], float radius, Roam& r
     }
     for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
     return true;
+}
+
+// La cama de quien duerme: la que dice su paquete o, si solo dice un sitio (la casa común de Megaton), una libre de allí. Como
+// el original, la suya si la tiene; si no, cualquiera que pueda usar.
+uint32_t GameWorld::bedFor(RefState& a, const Package& p) {
+    auto bed = [&](uint32_t id, bool any) {
+        const RefState* f = ref(id);
+        SeatSpot s;
+        if (!f || !f->enabled || f->baseType != fourcc("FURN") || !sameSpace(*f, a)) return false;
+        if (a.sittingOn == id || a.furnitureGoal == id) return seatSpot(id, a.sittingOn ? a.sitPlace : a.goalPlace, s) && s.bed();
+        return seatSpot(id, freePlace(id, a.ref), s) && s.bed() && (!any || (mayUse(a, id) && reachable(a, id, s)));
+    };
+    if (a.creature) return 0;
+    const RefState* m = p.locType == 0 ? ref(p.locRef) : p.locType == 6 ? ref(a.linkedRef) : nullptr;
+    if (m && m->baseType == fourcc("FURN")) return bed(m->ref, false) ? m->ref : 0;
+    if (const uint32_t now = a.sittingOn ? a.sittingOn : a.furnitureGoal; now && bed(now, true)) return now;  // la que ya tiene
+    if (m ? !sameSpace(*m, a) : p.locType == 1 ? p.locRef != a.cell : p.locType != 3) return 0;
+    const float* c = m ? m->pos : a.homePos;
+    const float radius = p.radius > 0 ? p.radius : 6000;
+    std::vector<uint32_t> own, free;
+    for (uint32_t id : hereRefs_) {
+        const RefState* f = ref(id);
+        if (!f || f->baseType != fourcc("FURN") || f->noSandbox) continue;
+        if (p.locType != 1 && std::hypot(f->pos[0] - c[0], f->pos[1] - c[1], f->pos[2] - c[2]) > radius) continue;
+        if (!bed(id, true)) continue;
+        const uint32_t owner = refOwner(id);
+        (owner && (owner == a.base || owner == a.ref) ? own : free).push_back(id);
+    }
+    const std::vector<uint32_t>& from = own.empty() ? free : own;
+    return from.empty() ? 0 : from[uint32_t(std::rand()) % from.size()];
 }
 
 // Lo que tiene dueño es solo para él, o para los de su facción
