@@ -186,6 +186,7 @@ private:
         float a[3], b[3], c[3];
         float n[3];
         bool ladder = false;  // peldaños del tramo empinado del barco
+        bool gone = false;    // de una pieza escondida por su animación (hideShapes): no está en la rejilla, y los rayos se la saltan
         bool unseen = false;  // pared invisible (Placement::wall): para a los cuerpos, no a los rayos
         bool wall;  // casi vertical: frena el paso
         uint16_t shape = 0;  // forma del modelo (poseShapes)
@@ -221,7 +222,8 @@ private:
     std::vector<uint8_t> moved_;  // por colocación: alguna de sus formas no está donde la puso el nivel (poseShapes)
     std::vector<uint8_t> rock_;  // por colocación: es una roca (por el nombre de su modelo)
     std::vector<uint32_t> first_;  // por colocación: su primer triángulo en tris_ (van seguidos)
-    std::unordered_map<uint64_t, NifXform> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos
+    struct Posed { NifXform at; bool gone = false; };
+    std::unordered_map<uint64_t, Posed> posed_;  // (colocación, forma) -> desplazamiento que ya llevan sus triángulos, y si están quitados
     static constexpr float kCell = 128.0f;
     std::vector<Tri> tris_;
     std::unordered_map<uint64_t, std::vector<uint32_t>> grid_;

@@ -39,7 +39,7 @@ void CombatWorld::spotAt(const CellScene& scene, int index, const NifStageSpot& 
         size_t big = 0;
         for (size_t i = 1; i < model.shapes.size(); ++i)
             if (model.shapes[i].positions.size() > model.shapes[big].positions.size()) big = i;
-        if (!model.shapes.empty()) at = (*moved)[big] * at;
+        if (!model.shapes.empty() && (*moved)[big].s > 0) at = (*moved)[big] * at;
     }
     std::memset(m, 0, sizeof(float) * 16);
     m[15] = 1;

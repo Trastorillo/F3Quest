@@ -67,7 +67,8 @@ std::vector<std::string> mastersOf(const std::vector<uint8_t>& d) {
 }
 
 // Subregistros con datos binarios grandes que no llevan formID (o no alineados): no se renumeran
-bool opaqueSub(uint32_t t) {
+bool opaqueSub(uint32_t t, uint32_t record) {
+    if (t == fourcc("RNAM") && (record == fourcc("NPC_") || record == fourcc("ACTI"))) return false;
     static const uint32_t kOpaque[] = {
         fourcc("MODT"), fourcc("MO2T"), fourcc("MO3T"), fourcc("MO4T"), fourcc("DMDT"), fourcc("VHGT"),
         fourcc("VNML"), fourcc("VCLR"), fourcc("VTXT"), fourcc("NVVX"), fourcc("NVTR"), fourcc("NVCA"),
@@ -175,7 +176,11 @@ bool rewrite(const std::vector<uint8_t>& in, size_t pos, size_t end, std::vector
                         wr32(out, body + q + a, m.id(rd32(p + q + a)));
                         a += 8;
                     }
-                } else if (!opaqueSub(st))
+                } else if (st == fourcc("NVEX")) {
+                    for (size_t k = 4; k + 6 <= sz; k += 10) wr32(out, body + q + k, m.id(rd32(p + q + k)));
+                } else if (st == fourcc("NVDP")) {
+                    for (size_t k = 0; k + 8 <= sz; k += 8) wr32(out, body + q + k, m.id(rd32(p + q + k)));
+                } else if (!opaqueSub(st, type))
                     for (size_t k = 0; k + 4 <= sz; k += 4) {
                         uint32_t v = rd32(p + q + k), nv = m.word(v);
                         if (nv != v) wr32(out, body + q + k, nv);

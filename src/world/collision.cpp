@@ -124,8 +124,14 @@ void CollisionWorld::build(const CellScene& scene) {
             tris_.push_back(t);
             toGrid(uint32_t(tris_.size() - 1), true);
         }
+        // Lo que una animación enseñará más tarde, como el agujero de una pared que aún está entera, no choca todavía
+        std::vector<NifXform> rest;
+        if (size_t(p.model) < scene.modelAnims.size() && scene.modelAnims[size_t(p.model)])
+            hideShapes(model, *scene.modelAnims[size_t(p.model)], nullptr, 0, rest);
         for (size_t si = 0; si < model.shapes.size(); ++si) {
             const NifShape& s = model.shapes[si];
+            const bool gone = si < rest.size() && rest[si].s == 0;
+            if (gone) posed_[(uint64_t(pi) << 32) | si].gone = true;
             const bool water = s.propertyTypes.find("WaterShaderProperty") != std::string::npos;
             const Surface surface = surfaceFromTexture(s.diffuse);
             if (water) {
@@ -172,9 +178,10 @@ void CollisionWorld::build(const CellScene& scene) {
                 tr.wall = std::fabs(tr.n[2]) < 0.7f;  // más de ~45°: pared
                 tr.surface = surface;
                 tr.ladder = ladder;
+                tr.gone = gone;
                 uint32_t idx = uint32_t(tris_.size());
                 tris_.push_back(tr);
-                toGrid(idx, true);
+                if (!gone) toGrid(idx, true);
             }
         }
     }
@@ -260,7 +267,7 @@ void CollisionWorld::alongRay(const float o[3], const float dir[3], float far, F
         if (l.at > far) continue;
         const Box& x = tree_[l.box];
         if (x.count) {
-            for (uint32_t i = 0; i < x.count; ++i) if (f(order_[x.first + i], far)) return;
+            for (uint32_t i = 0; i < x.count; ++i) if (!tris_[order_[x.first + i]].gone && f(order_[x.first + i], far)) return;
             continue;
         }
         const Later a{l.box + 1, enter(tree_[l.box + 1])}, b{x.first, enter(tree_[x.first])};
@@ -347,19 +354,29 @@ void CollisionWorld::poseShapes(const CellScene& scene, int placement, const std
         m.t[r] = p.m[12 + r];
     }
     const NifXform inv = m.inverse();
-    // De dónde están ahora los triángulos de cada forma a dónde tienen que estar; las quietas no se tocan
+    // De dónde están ahora los triángulos de cada forma a dónde tienen que estar; las quietas no se tocan. Con escala 0 (hideShapes)
+    // se quitan de en medio sin moverlos, y al volver a verse siguen desde donde estaban
     std::vector<NifXform> move(deltas.size());
-    std::vector<uint8_t> moves(deltas.size(), 0);
+    enum : uint8_t { kStay, kMove, kHide };
+    std::vector<uint8_t> moves(deltas.size(), kStay);
     bool any = false;
     for (size_t i = 0; i < deltas.size(); ++i) {
-        NifXform& was = posed_.try_emplace((uint64_t(uint32_t(placement)) << 32) | i).first->second;
+        Posed& now = posed_.try_emplace((uint64_t(uint32_t(placement)) << 32) | i).first->second;
+        if (deltas[i].s == 0) {
+            if (now.gone) continue;
+            now.gone = any = true;
+            moves[i] = kHide;
+            continue;
+        }
+        NifXform& was = now.at;
         float change = std::fabs(deltas[i].s - was.s) * 1000;
         for (int k = 0; k < 9; ++k) change = std::max(change, std::fabs(deltas[i].r[k] - was.r[k]) * 1000);  // a 1000 unidades
         for (int k = 0; k < 3; ++k) change = std::max(change, std::fabs(deltas[i].t[k] - was.t[k]));
-        if (change < 0.5f) continue;
+        if (change < 0.5f && !now.gone) continue;
+        now.gone = false;
         move[i] = m * deltas[i] * was.inverse() * inv;
         was = deltas[i];
-        moves[i] = 1;
+        moves[i] = kMove;
         any = true;
     }
     if (!any) return;
@@ -369,7 +386,9 @@ void CollisionWorld::poseShapes(const CellScene& scene, int placement, const std
     for (uint32_t i = first_[size_t(placement)]; i < first_[size_t(placement) + 1]; ++i) {
         Tri& t = tris_[i];
         if (t.shape >= moves.size() || !moves[t.shape]) continue;
-        toGrid(i, false);
+        if (!t.gone) toGrid(i, false);
+        t.gone = moves[t.shape] == kHide;
+        if (t.gone) continue;
         const NifXform& x = move[t.shape];
         float q[3];
         for (float* v : {t.a, t.b, t.c}) x.apply(v, q), std::memcpy(v, q, sizeof q);
@@ -927,7 +946,7 @@ void CollisionWorld::enclosing(const float p[3], std::vector<int>& out) const {
             float best = 1e30f, d;
             bool behind = false;
             for (uint32_t i = first_[size_t(l.placement)]; i < first_[size_t(l.placement) + 1]; ++i)
-                if (const Tri& t = tris_[i]; rayTri(p, dir, t.a, t.b, t.c, d) && d < best) best = d, behind = dot(t.n, dir) > 0;
+                if (const Tri& t = tris_[i]; !t.gone && rayTri(p, dir, t.a, t.b, t.c, d) && d < best) best = d, behind = dot(t.n, dir) > 0;
             sides += behind;
         }
         if (sides >= 6) out.push_back(l.placement);

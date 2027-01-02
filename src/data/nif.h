@@ -271,6 +271,13 @@ struct KfTrack {
     std::vector<float> rTime, rVal, tTime, tVal, sTime, sVal;  // claves con tiempo
     std::vector<float> eTime[3], eVal[3];  // rotación por ejes X, Y, Z (radianes), si viene así
 };
+// Cuándo se ve un nodo, con todo lo que cuelga de él, mientras corre una secuencia (NiVisController). Va a saltos: no se funde
+struct KfVis {
+    std::string node;  // en minúsculas
+    std::vector<float> times;
+    std::vector<uint8_t> values;  // 0: escondido
+    bool seen(float t) const;
+};
 // Valor de una pista en el instante t de sus claves
 void sampleKfTrack(const KfTrack& track, float t, KfKey& out);
 struct KfAnim {
@@ -279,6 +286,7 @@ struct KfAnim {
     float loopStart = -1, loopStop = -1;  // tramo que se repite (marcas StartLoop y EndLoop), -1 si no las trae
     int cycle = 2;     // al llegar al final: 0 vuelve a empezar (no se acaba sola), 1 va y viene, 2 se queda ahí
     std::vector<KfTrack> tracks;
+    std::vector<KfVis> vis;  // solo la miran los objetos (hideShapes)
     // Marcas de texto (NiTextKeyExtraData) tal como vienen, con su tiempo desde el principio: "Sound: ...", "Hit"...
     std::vector<std::pair<float, std::string>> textKeys;
     void sample(float t, std::map<std::string, KfKey>& out) const;  // t en segundos desde el principio
@@ -291,8 +299,10 @@ struct NifSequence {
 };
 struct NifSequences {
     std::vector<NifSequence> sequences;
-    std::vector<NifSequence> still;  // sin nodos que se muevan (solo luces y materiales): cuentan lo que duran
+    std::vector<NifSequence> still;  // sin nodos que se muevan ni se escondan (solo luces y materiales): cuentan lo que duran
     const NifSequence* find(const std::string& name) const;  // sin distinguir mayúsculas
+    const NifSequence* mover(const std::string& name) const;  // la que mueve algo; las que solo esconden piezas no abren nada
+    bool hides = false;              // alguna esconde o enseña piezas (KfAnim::vis)
     const NifSequence* findAny(const std::string& name) const;  // también entre las de still
 };
 // Marcas de un mueble (BSFurnitureMarker): por dónde se entra y hacia dónde se mira, en el espacio del modelo
@@ -351,6 +361,10 @@ bool placedSkeleton(const NifModel& skeleton, const std::vector<PlacedBone>& pos
 // Masa de los cuerpos de un objeto que se mueve con la física. 0: está fijo, lo mueve una animación o no trae cuerpo
 float nifLooseMass(const uint8_t* data, size_t size);
 void nifFooting(const uint8_t* data, size_t size, NifModel& model, bool walls = false);  // rellena soft, floor y, si se pide, walls
+
+// Las piezas que no se ven en el instante t (el de las claves) de una secuencia del modelo, con escala 0 en delta: así no las pinta nadie
+// y CollisionWorld::poseShapes las quita de en medio. anim nullptr: en reposo, antes de que nadie ponga una. Devuelve si esconde alguna
+bool hideShapes(const NifModel& model, const NifSequences& seqs, const KfAnim* anim, float t, std::vector<NifXform>& delta);
 
 // Tabla de bloques de un NIF, para los lectores que van aparte (efectos: src/data/nif_fx.h)
 struct NifBlocks {

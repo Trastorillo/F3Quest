@@ -863,7 +863,7 @@ static void addRefs(const EsmFile& esm, const GameData& data, const std::vector<
         }
         if (actDoor && doorIdx >= 0 && mi >= 0 &&
             (size_t(mi) >= out.modelAnims.size() || !out.modelAnims[size_t(mi)] ||
-             !(out.modelAnims[size_t(mi)]->find("Open") || out.modelAnims[size_t(mi)]->find("Close")))) {
+             !(out.modelAnims[size_t(mi)]->mover("Open") || out.modelAnims[size_t(mi)]->mover("Close")))) {
             // Activador sin animación: no es una puerta
             out.doors.pop_back();
             doorIdx = -1;
