@@ -21,6 +21,7 @@
 #include "net/use.h"
 #include "script/quest_runtime.h"
 #include "world/whale.h"
+#include "world/hunt.h"
 #include "world/campaign.h"
 #include "world/character_crime.h"
 #include "world/destruction.h"
@@ -223,6 +224,10 @@ public:
     const WhaleFlight& whale() const { return whale_; }
     const WhaleFlight* whaleHere() { return whale_.on && player().world == kWasteland ? &whale_ : nullptr; }  // para pintarla
     const WhaleSecret& whaleSecret() const { return whaleSecret_; }
+    // Las cacerías de fin de semana (world/hunt.h)
+    int huntWeekend = 0;                              // HuntClock::weekend, lo pone android/main.cpp. 0: hoy no hay
+    const Hunt& hunt() const { return hunt_; }
+    void huntNews(const f3net::SceneNews& n);         // el invitado: empieza o se acaba la del anfitrión
     size_t origamiFound() const { return origamiFound_.size(); }
     int kitsOwed() const;  // los que tiene Trastorillo para el jugador (world/wanderer.h)
     bool canVisit(std::string* why = nullptr) override { return canVisit(why, false); }  // buen momento para irse
@@ -539,6 +544,7 @@ public:
     };
     void setFriends(const std::vector<Friend>& all);
     std::vector<FriendMark> friendMarks(bool worldMap) override;
+    bool huntMark(bool worldMap, float pos[3]);
     std::string refText(uint32_t ref);           // cómo está ahora, para corregir fallos (Port Dev)
     const std::vector<Friend>& friends() const { return friends_; }  // here: con quienes se está jugando
     bool friendAt(const Friend& f, bool worldMap, float pos[3]);  // false: no está en ese mapa, ni hay puerta que lleve
@@ -1260,6 +1266,15 @@ private:
     int nextClue() const;
     float wandererWait_ = 0;              // hasta que vuelva a decir algo
     WandererState wandererState() const;
+    Hunt hunt_;                           // sección HUNT
+    float huntWait_ = 0, huntCalm_ = 0;
+    float awayFrom(const RefState& s, const float pos[3]);
+    uint32_t huntPlace(uint32_t at, uint32_t base, const float pos[3], float yaw);
+    bool beginHunt();
+    void endHunt(bool killed);
+    void tellHunt();
+    void runHunt(float dt);
+    int guestsHere() const;               // con los que se está jugando ahora
     WhaleFlight whale_;
     WhaleSecret whaleSecret_;             // sección WHAL
     WhaleSecret whaleNumbers_;            // las del vuelo de ahora

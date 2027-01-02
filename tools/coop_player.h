@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <set>
 #include <vector>
 
 #include "data/game_files.h"
@@ -157,6 +158,8 @@ struct Player : GameView {
     std::map<uint32_t, std::array<float, 3>> put;
     int plays = 0;
     float animGroup(uint32_t ref, int group, float) override { return played[ref] = group, ++plays, 3.0f; }
+    std::set<uint32_t> arrived;            // lo que se ha puesto sin ser de la celda
+    void placed(uint32_t ref, uint32_t, const float*, const float*) override { arrived.insert(ref); }
     void enableRef(uint32_t ref, bool on) override { shown[ref] = on; }
     void moveRef(uint32_t ref, const float at[3], const float*) override { put[ref] = {at[0], at[1], at[2]}; }
     float radio(const SpeechLine& l, uint32_t soun) override {

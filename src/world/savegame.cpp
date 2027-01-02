@@ -837,6 +837,7 @@ std::vector<uint8_t> GameWorld::saveGame() {
     for (int32_t i = 1; i < VertibirdFleet::kCount; ++i)  // los del mapa que ya no están en su sitio, uno por sección
         if (ParkedVertibird& v = vertibirds.moved[i]; v.world) add(fourcc("VBRM"), [&](SaveWriter& w) { io(w, i, v.world, v.pos[0], v.pos[1], v.pos[2], v.yaw); });
     if (whaleSecret_.stage) add(fourcc("WHAL"), [&](SaveWriter& w) { io(w, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs); });
+    if (hunt_.weekend || hunt_.on()) add(fourcc("HUNT"), [&](SaveWriter& w) { io(w, hunt_.weekend, hunt_.site, hunt_.ref, hunt_.fresh, hunt_.told, hunt_.mates); });
     if (campaign.id) secs.push_back({fourcc("CAMP"), campaignBytes()});
     add(kBody, [&](SaveWriter& w) { for (uint32_t& s : bodySlots) io(w, s); });  // las armas de la cadera y la espalda
     add(kFace, [&](SaveWriter& w) {
@@ -953,6 +954,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     pcBase = 0;
     whale_ = {}, whaleSecret_ = {}, whaleTaken_ = {}, whaleNumbers_ = {};
     whaleGuess_ = -1, whaleWait_ = 0, toast_ = false, std::fill(std::begin(friendDrunk_), std::end(friendDrunk_), false), saidDrunk_ = 0;
+    hunt_ = {}, huntWait_ = huntCalm_ = 0;
     wandererWait_ = 0, clueAt_ = 0;
     paused_.clear();
     lateIdle_.clear();
@@ -1021,6 +1023,10 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
         else if (s.tag == fourcc("WHAL")) {
             io(r, whaleSecret_.stage, whaleSecret_.mine, whaleSecret_.theirs);
             if (whaleSecret_.stage < 0 || whaleSecret_.stage > WhaleSecret::kFound || whaleSecret_.mine < 0 || whaleSecret_.mine > 9 || whaleSecret_.theirs < 0 || whaleSecret_.theirs > 9) whaleSecret_ = {};
+        }
+        else if (s.tag == fourcc("HUNT")) {
+            io(r, hunt_.weekend, hunt_.site, hunt_.ref, hunt_.fresh, hunt_.told, hunt_.mates);
+            if (hunt_.site < -1 || hunt_.site >= kHuntSites || (hunt_.on() && !hunt_.ref)) hunt_ = {};
         }
         else if (s.tag == fourcc("RADI")) io(r, x_.onAir);
         else if (s.tag == fourcc("VBRD")) {

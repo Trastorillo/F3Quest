@@ -19,7 +19,7 @@ bool unpackScene(const std::vector<uint8_t>& bytes, SceneNews& out) {
     Reader r{bytes.data() + 1, bytes.size() - 1};
     out = {};
     const uint32_t what = r.u8();
-    if (what < uint32_t(W::kAnim) || what > uint32_t(W::kHush)) return false;
+    if (what < uint32_t(W::kAnim) || what > uint32_t(W::kHunt)) return false;
     out.what = W(what), out.ref = r.u32(), out.value = r.u32(), out.place = r.u32();
     for (float& v : out.pos) v = r.f32(4.0e6f);
     for (float& v : out.rot) v = r.f32(1.0e4f);
@@ -32,6 +32,7 @@ bool unpackScene(const std::vector<uint8_t>& bytes, SceneNews& out) {
     if (!r.ok || r.left) return false;
     switch (out.what) {
         case W::kRuin: return true;
+        case W::kHunt: return out.value <= 5 && (out.ref || !out.value);
         case W::kWhale: return (out.value & 0xFF) < 10 && (out.value >> 8 & 0xFF) < 10 && out.value < 0x20000 && out.place;
         case W::kToast: return out.value <= 1;
         case W::kAnim: return out.ref && out.value < 256;

@@ -55,6 +55,7 @@ const CompassInfo& Compass::update(float dt, GameWorld& w, CharacterSystem* cs, 
             CompassMark k;
             k.kind = CompassMark::kMine;
             if (w.marker(false, k.pos)) info_.marks.push_back(k);
+            if (w.huntMark(false, k.pos)) info_.marks.push_back(k);  // la cacería, igual
             if (cs)
                 for (const MapDot& d : cs->menus().questDots(false)) {
                     k.kind = CompassMark::kQuest;

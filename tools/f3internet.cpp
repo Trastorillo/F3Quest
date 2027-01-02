@@ -682,6 +682,13 @@ int open(const std::string& dir) {
     CHECK(l.size() == 2 && l[1] == "Craterside Supply. 1 of 2 players", "si se mueve, cambia: " + joined(l));
     b.cs.closeMenu();
     a.go(t.form("MegatonWorld"));
+    a.w->huntWeekend = 5;
+    t.run(14);
+    l = readPublic(t, b);
+    CHECK(a.w->hunt().on() && l.size() == 2 && l[1] == "BEHEMOTH HUNT. 1 of 2 players", "de cacería, la lista lo dice: " + joined(l));
+    b.cs.closeMenu();
+    a.w->huntWeekend = 0;
+    t.run(14);
     const size_t cards = rooms.cards;
     t.stride = 0.3;
     t.run(60);

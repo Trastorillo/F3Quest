@@ -755,6 +755,7 @@ void CharacterMenus::inputSaves(MenuInput in, const Row* row) {
             cs_.saves.dev.toggleJetpack();
             break;
         case kRowSnow: cs_.saves.dev.cycleSnow(); break;
+        case kRowHunt: cs_.saves.dev.cycleHunt(); break;
         case kRowAvatar: cs_.saves.dev.nextAvatar(); break;
         case kRowServing: cs_.saves.dev.toggleServing(); break;
         case kRowGoReport:
@@ -1098,6 +1099,7 @@ void CharacterMenus::buildSaves(MenuScreen& s, std::vector<Row>* rows) const {
             s.info.push_back("Jetpack: hold B to rise. To go down, look down and move forward.");
         }
         if (dev.snow) ADD_ROW((MenuLine{"NEW YEAR EVENT", dev.snow()}), (Row{kRowSnow, 0, 0}));
+        if (dev.hunt) ADD_ROW((MenuLine{"WEEKEND HUNT", dev.hunt()}), (Row{kRowHunt, 0, 0}));
         if (dev.avatar) ADD_ROW((MenuLine{"LOOK AS", dev.avatar()}), (Row{kRowAvatar, 0, 0}));
         if (dev.serving) {
             ADD_ROW((MenuLine{help_text::kReports, dev.serving()}), (Row{kRowServing, 0, 0}));
@@ -1343,7 +1345,7 @@ void CharacterMenus::buildMap(MenuScreen& s, std::vector<Row>* rows) const {
                 continue;
             }
             MapDot m;
-            m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = f.here ? f.name : help_text::mark(f.name);
+            m.x = f.pos[0], m.y = f.pos[1], m.kind = f.hunt ? 6 : 7, m.name = f.here ? f.name : help_text::mark(f.name);
             add(m, Row{f.here ? kRowInfo : kRowFriend, f.id, 0});
         }
         std::vector<WorldServices::Place> all = w->places();
@@ -1386,7 +1388,7 @@ void CharacterMenus::buildLocal(MenuScreen& s, std::vector<Row>* rows) const {
     }
     for (const WorldServices::FriendMark& f : w->friendMarks(false)) {
         MapDot m;
-        m.x = f.pos[0], m.y = f.pos[1], m.kind = 7, m.name = f.here ? f.name : help_text::mark(f.name);
+        m.x = f.pos[0], m.y = f.pos[1], m.kind = f.hunt ? 6 : 7, m.name = f.here ? f.name : help_text::mark(f.name);
         add(m, f.here ? kRowInfo : kRowFriend);
     }
     std::vector<WorldServices::Place> all = w->doors();

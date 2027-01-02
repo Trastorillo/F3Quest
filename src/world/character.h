@@ -201,6 +201,8 @@ public:
             std::function<bool()> jetpack;
             std::function<std::string()> snow;
             std::function<void()> cycleSnow;
+            std::function<std::string()> hunt;         // la cacería de fin de semana (hunt.h)
+            std::function<void()> cycleHunt;
             std::function<void()> toggleJetpack, nextAvatar;
             std::function<std::string()> avatar;
             // Live Reports: si se atienden, el que espera (de quién, y nivel, sitio y versión; vacío: ninguno), ir, o quitarlo

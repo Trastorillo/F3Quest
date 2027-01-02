@@ -221,6 +221,13 @@ void GameWorld::setFriends(const std::vector<Friend>& all) {
     friendTuned_ = 0;
 }
 
+bool GameWorld::huntMark(bool worldMap, float pos[3]) {
+    if (!hunt_.on()) return false;
+    const RefState* s = ref(hunt_.ref);
+    if (!s) s = ref(huntSite(hunt_.site).ref);  // el invitado aún no lo ha visto
+    return s && pointAt(spaceOf(*s), s->pos, worldMap, pos);
+}
+
 bool GameWorld::friendAt(const Friend& f, bool worldMap, float pos[3]) {
     const Record* r = f.space ? esm_.byFormId(f.space) : nullptr;
     if (!r || (r->type != fourcc("WRLD") && r->type != fourcc("CELL"))) return false;
@@ -253,6 +260,7 @@ std::vector<WorldServices::FriendMark> GameWorld::friendMarks(bool worldMap) {
         m.onMap = friendAt(f, worldMap, m.pos);
         if (m.onMap || worldMap) out.push_back(std::move(m));
     }
+    if (FriendMark m; huntMark(worldMap, m.pos)) m.name = hunt_text::kTitle, m.here = m.hunt = true, out.push_back(std::move(m));
     return out;
 }
 

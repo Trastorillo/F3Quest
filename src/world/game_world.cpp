@@ -805,6 +805,7 @@ void GameWorld::tick(float dt) {
                 rt_.setRemoteVar(quest, kFight, 6);
         }
     }
+    runHunt(dt);
     runAway(dt);
     runCarried();
     // Conversación parada (se ha cerrado la tienda que abrió una frase...): otra vez el menú de temas
@@ -857,6 +858,7 @@ void GameWorld::tickVisit(float dt) {
     if (!menu && cellReady_ && making_ >= 0) runMaking();
     tickShared();
     tickAsked();
+    if (cellReady_) runHunt(dt);
 }
 
 void GameWorld::runMaking() {
