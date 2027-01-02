@@ -256,6 +256,11 @@ void combatThink(CombatWorld& w, Combatant& a, float dt) {
     }
     if (a.state == Combatant::kDead || (w.query && w.query->isUnconscious(a.ref))) {
         a.warnAt = 0;
+        // Un guion lo ha dejado sin sentido con la celda ya cargada: suelta la postura de combate y vuelve a la de la escena
+        if (a.state == Combatant::kIdle && a.driven && !a.ragdoll && !w.holsterWeapon(a)) {
+            if (a.anim.clip == kClipIdle || a.anim.clip == kClipRest) a.driven = a.anim.blend < 1 || a.anim.flip >= 0;
+            else if ((a.anim.clip != kClipHit && a.anim.clip != kClipGetUp) || a.anim.finished()) w.playClip(a, kClipRest, true, 1, 0.3f);
+        }
         return;
     }
     if (w.query && a.think <= 0) a.aggression = int(w.query->actorValue(a.ref, 0));  // SetAV Aggression

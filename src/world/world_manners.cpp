@@ -241,6 +241,7 @@ void GameWorld::runManner(uint32_t id, bool now) {
     }
     const float d = gesture(id, name(n->id));
     m.off = off;
+    if (off && d > 0) gestureUntil_[id] = 1e18;  // hasta que lo enciendan: el que se hace una vez se queda en su final
     if (!other && !eat && !seated && !off && d > 0 && gestureUntil_[id] < 1e17) gestureUntil_[id] += kIdleWait;
     m.mine = d > 0;
     if (n->rest > 0) idleRest_[{id, n->id}] = time_ + n->rest;

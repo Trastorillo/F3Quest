@@ -173,6 +173,11 @@ IdlePlayer::Clip IdlePlayer::load(const std::string& idle) {
                     c.loops = lo == 255 ? -1 : 1;
                     c.least = !lo || !hi ? 1 : hi <= lo ? hi : lo;
                     c.most = !lo || !hi || hi <= lo ? c.least : hi - 1;
+                } else if (s.type == fourcc("CTDA") && s.size >= 12 && s.data[8] == 242 && !s.data[9]) {
+                    // Solo para quien está apagado (GetUnconscious 1): si se hace una vez, como el robot centinela, se queda así
+                    float want = 0;
+                    std::memcpy(&want, s.data + 4, 4);
+                    c.hold = s.data[0] >> 5 == 0 && want == 1;
                 }
             }
     }
@@ -189,7 +194,7 @@ IdlePlayer::Clip IdlePlayer::load(const std::string& idle) {
 
 float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int anchor, const std::string& match) {
     auto it = playing_.find(ref);
-    auto running = [&](const Play& p) { return p.clip.anim && (p.clip.loops < 0 || now - p.start < p.clip.length()); };
+    auto running = [&](const Play& p) { return p.clip.anim && (p.clip.loops < 0 || (p.clip.hold && p.clip.anchor < 0) || now - p.start < p.clip.length()); };
     if (idle.empty()) {
         if (it != playing_.end() && it->second.clip.anim) {
             Play& p = it->second;

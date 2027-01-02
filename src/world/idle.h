@@ -70,7 +70,7 @@ private:
         int least = 1, most = 1;  // las veces que se repite: entre estas dos, al azar cada vez
         int anchor = -1;  // ver poseIdle
         std::shared_ptr<const KfAnim> match;
-        bool hold = false;  // al acabar se queda en el último instante (levantarse, hasta que se suelta el asiento)
+        bool hold = false;  // al acabar se queda en el último instante (levantarse, hasta que se suelta el asiento; un robot que se apaga)
         float length() const;          // < 0: no acaba
         float time(float t) const;     // segundo de la animación a los t de empezar
     };
