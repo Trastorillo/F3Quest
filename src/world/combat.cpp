@@ -2172,7 +2172,8 @@ bool CombatWorld::moveActor(Combatant& a, float dx, float dy, float speed, float
             float ex = nx - input_.feet[0], ey = ny - input_.feet[1], minD = a.radius + CollisionWorld::kRadius;
             if (ex * ex + ey * ey < minD * minD && ex * mx + ey * my < 0) blocked = true;
         }
-        if (blocked) continue;
+        if (blocked || a.undoes(dx, dy, mx, my)) continue;
+        a.way[0] = mx, a.way[1] = my, a.wayAge = 0;
         a.pos[0] = nx;
         a.pos[1] = ny;
         a.pos[2] = nz;
@@ -2345,7 +2346,8 @@ bool CombatWorld::movePrecise(Combatant& a, float dx, float dy, float speed, flo
                 }
                 nz = g;
             }
-            if (crowded(nx, ny, mx, my)) continue;
+            if (crowded(nx, ny, mx, my) || a.undoes(dx, dy, mx, my)) continue;
+            a.way[0] = mx, a.way[1] = my, a.wayAge = 0;
             a.moveSpeed = std::hypot(nx - a.pos[0], ny - a.pos[1]) / dt;
             a.pos[0] = nx;
             a.pos[1] = ny;

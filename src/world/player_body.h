@@ -191,6 +191,7 @@ struct BodyPoseInput {
     float eye[3];          // punto medio de los ojos
     float headYaw;         // hacia dónde mira la cabeza: adelante = (-sin, cos), como en main.cpp
     float feetZ;           // suelo bajo el jugador
+    float stepLag = 0;     // lo que al suelo de verdad le falta o le sobra de feetZ mientras se sube un escalón (StepEase): los pies lo buscan más lejos
     float scale = 0;       // tamaño del personaje; 0: el de su raza (PlayerBody::scale). No sale de la altura de los ojos
     // Suelo en un punto (lo más alto entre top y bottom): cada pie se apoya en el suyo. Sin ella, los dos en feetZ
     std::function<bool(float x, float y, float top, float bottom, float& z)> ground;

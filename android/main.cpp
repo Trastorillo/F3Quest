@@ -78,6 +78,7 @@
 #include "load_screen_vr.h"
 #include "world/player_body.h"
 #include "world/player_move.h"
+#include "world/step_ease.h"
 #include "world/stick_clicks.h"
 #include "extra_refs.h"
 #include "frustum.h"
@@ -541,6 +542,7 @@ struct App {
     double updateAsk = 0;
     bool onGround = false;   // pisa suelo (se puede saltar)
     bool jumpHeld = false, jumpPressed = false;  // B: apretado, y recién apretado en este fotograma con el juego delante
+    f3::StepEase stepEase;   // subir y bajar escalones sin saltos de la vista: player[2] es la altura que se enseña; la de los pies, stepEase.feet()
     f3::PlayerMove gait;     // andar y correr según el stick y clicks.run (src/world/player_move.h)
     bool gaitSettings = false;                   // ya con los GMST del ESM
     bool tooHeavy = false, heavySaid = false;    // lleva demasiado peso para correr; ya se ha avisado
@@ -2860,6 +2862,19 @@ void updateHandRest(App& app) {
     if (step != hands.calibrationStep()) step = hands.calibrationStep(), app.title.redrawOptions();
 }
 
+// La altura que se enseña tras andar (world/step_ease.h). from: dónde estaba; to: dónde lo ha dejado move; z: la definitiva, con
+// los choques de después (cosas sueltas, el Vertibird), que no son escalones
+float easedFeet(App& app, const float from[3], const float to[3], float z, bool onFoot, float dt) {
+    const float dx = to[0] - from[0], dy = to[1] - from[1], moved = std::hypot(dx, dy);
+    float slope = 0, back;
+    if (onFoot && moved > 0.01f) {
+        const float x = to[0] - dx / moved, y = to[1] - dy / moved, top = to[2] + 2, bottom = to[2] - 64;
+        const bool found = app.exterior.active() ? app.exterior.groundHeight(x, y, top, bottom, back) : app.loaded->collision.groundHeight(x, y, top, bottom, back);
+        if (found && std::fabs(to[2] - back) < 1) slope = to[2] - back;
+    }
+    return app.stepEase.update(z - (to[2] - from[2]), z, onFoot, slope, moved, dt);
+}
+
 // Salto: solo desde el suelo y una vez por pulsación
 void jump(App& app) {
     if (!app.jumpPressed || !app.onGround) return;
@@ -3604,7 +3619,7 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
     float offX = head[0] - app.player[0], offY = head[1] - app.player[1];
     if (app.exterior.active()) {
         // Exterior: hasta que llega la celda del jugador, se espera quieto (sin caer)
-        float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
+        float body[3] = {app.player[0] + offX, app.player[1] + offY, app.stepEase.feet(app.player[2])};
         if (app.exterior.ready(body) && dt > 0 && !app.sittingDown) {
             const float was[2] = {body[0], body[1]};
             float ground;
@@ -3613,9 +3628,12 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
                 app.exteriorSnap = false;
             }
             if (!jumpFlies(app)) jump(app);
-            if (flyMove(app, body, dx, dy, dt)) {
-            } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
-            else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt);
+            const float from[3] = {body[0], body[1], body[2]};
+            bool onFoot = app.onGround;
+            if (flyMove(app, body, dx, dy, dt)) onFoot = false;
+            else if (swimMove(app, body, dx, dy, dt)) app.onGround = onFoot = false;
+            else app.onGround = app.exterior.move(body, dx, dy, app.velZ, dt), onFoot = onFoot && app.onGround;
+            const float to[3] = {body[0], body[1], body[2]};
             app.extras.collide(body, app.velZ, app.onGround);
             app.vertibird.craft.collide(body);
             for (const f3::ParkedVertibird& p : app.vertibird.others) {
@@ -3625,20 +3643,23 @@ void updatePlayer(App& app, XrTime now, float headYaw, const XrVector3f& headPos
             if (const f3::Worldspace* ws = app.exterior.world(); ws && ws->border().hold(was, body)) atBorder(app);
             app.player[0] = body[0] - offX;
             app.player[1] = body[1] - offY;
-            app.player[2] = body[2];
+            app.player[2] = easedFeet(app, from, to, body[2], onFoot, dt);
         }
     } else if (app.ready && app.loaded && dt > 0 && app.sittingDown) {
         // Sentado: no se mueve ni cae
     } else if (app.ready && app.loaded && dt > 0) {
-        float body[3] = {app.player[0] + offX, app.player[1] + offY, app.player[2]};
+        float body[3] = {app.player[0] + offX, app.player[1] + offY, app.stepEase.feet(app.player[2])};
         if (!jumpFlies(app)) jump(app);
-        if (flyMove(app, body, dx, dy, dt)) {
-        } else if (swimMove(app, body, dx, dy, dt)) app.onGround = false;
-        else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt);
+        const float from[3] = {body[0], body[1], body[2]};
+        bool onFoot = app.onGround;
+        if (flyMove(app, body, dx, dy, dt)) onFoot = false;
+        else if (swimMove(app, body, dx, dy, dt)) app.onGround = onFoot = false;
+        else app.onGround = app.loaded->collision.move(body, dx, dy, app.velZ, dt), onFoot = onFoot && app.onGround;
+        const float to[3] = {body[0], body[1], body[2]};
         app.extras.collide(body, app.velZ, app.onGround);
         app.player[0] = body[0] - offX;
         app.player[1] = body[1] - offY;
-        app.player[2] = body[2];
+        app.player[2] = easedFeet(app, from, to, body[2], onFoot, dt);
         if (app.player[2] < app.loaded->scene.spawn[2] - 4096) {  // se ha caído del mundo: vuelta al inicio
             std::memcpy(app.player, app.loaded->scene.spawn, sizeof(app.player));
             app.velZ = 0;
@@ -4193,6 +4214,7 @@ void updateBody(App& app, XrTime now, float headYaw, const XrVector3f& headPos, 
     stageToWorld(app, headPos, in.eye);
     in.headYaw = app.playerYaw + headYaw;
     in.feetZ = app.player[2];
+    in.stepLag = app.stepEase.lag();
     in.scale = playerSize(app);
     if (app.sittingDown && b.seat) {
         in.seated = true;
@@ -6246,7 +6268,7 @@ void updateSoft(App& app, const f3::FxView& v) {
     else app.soft.add(app.loaded->scene, app.fx, gain);
     for (auto& b : app.extras.batches()) app.soft.add(b->scene, b->fx, gain);
     if (app.onGround && !app.swim.swimming && !app.bulletOn) {  // la del propio cuerpo
-        const float feet[3] = {v.eye[0], v.eye[1], app.player[2]};
+        const float feet[3] = {v.eye[0], v.eye[1], app.stepEase.feet(app.player[2])};
         app.soft.shadows.blob(feet, 26);
     }
     app.soft.finish(
@@ -6486,7 +6508,7 @@ void renderFrame(App& app) {
         if (app.headToPlayer) std::memcpy(body, app.player, sizeof(body));  // lo acaban de mover: ahí irá la cabeza
         // Los pies. Con la cámara animada, el suelo del que salió: player va colgado de los ojos, y tumbado en la mesa de la
         // sonda la partida (y lo que se guardara ahí) tenía al jugador 75 unidades bajo el suelo
-        body[2] = app.cine.on && !app.cine.moved ? app.cine.camera.base[2] : app.player[2];
+        body[2] = app.cine.on && !app.cine.moved ? app.cine.camera.base[2] : app.stepEase.feet(app.player[2]);
         std::memcpy(app.feetWorld, body, sizeof(app.feetWorld));
         app.gameInput.sneaking = app.clicks.crouched;
         app.gameInput.lookYaw = -(app.playerYaw + headYaw);

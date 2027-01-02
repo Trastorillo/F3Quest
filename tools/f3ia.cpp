@@ -39,6 +39,7 @@
 //                    jugador, cada vez donde estaba otro: cuántos fotogramas pasan metidos en lo sólido, cuántas veces lo cruzan,
 //                    con qué, si iban pasando a propósito (Combatant::pushOn), si se hunden en el suelo y cuántos llegan
 //     --sencillo     con el ajuste Solid NPCs in Combat apagado (en cualquier orden de f3info, F3_SOLIDOS=0)
+//     --corro        (con --atraviesa) cada vez en un sitio al azar de la celda, con todos en corro a --lejos
 //     --bandos       (con --atraviesa) la mitad va a por el jugador y la otra, por parejas, unos contra otros
 //     --alterna S    enciende y apaga ese ajuste cada S segundos, en plena pelea
 //     --guarda T     a los T segundos se guarda y se carga la partida, y la pelea sigue
@@ -53,6 +54,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -190,6 +192,7 @@ int iaCommand(int argc, char** argv) {
     uint32_t seed = 0;
     std::string gift;
     int battle = -1, through = 0;
+    bool ring = false;
     bool precise = CombatWorld::solidByDefault, sides = false;
     double toggle = 0;
     std::vector<std::pair<std::string, int>> only, extra, mine;
@@ -223,6 +226,7 @@ int iaCommand(int argc, char** argv) {
         else if (a == "--pelea" && i + 1 < argc) battle = std::atoi(argv[++i]);
         else if (a == "--sencillo") precise = false;
         else if (a == "--bandos") sides = true;
+        else if (a == "--corro") ring = true;
         else if (a == "--alterna" && i + 1 < argc) toggle = std::atof(argv[++i]);
         else if (a == "--atraviesa" && i + 1 < argc) battle = 0, through = std::atoi(argv[++i]);
         else if (a == "--solo" && i + 1 < argc) only.push_back(pack(argv[++i]));
@@ -977,6 +981,7 @@ int iaCommand(int argc, char** argv) {
             float pos[3], yaw = 0;
             bool inside = false, known = false, pushed = false, arrived = false;
             float last[3], still = 0, chase = 0;
+            float mark[2] = {0, 0}, markAt = 0, went[2] = {0, 0}, lastYaw = 0, spin = 0;  // dónde estaba hace un segundo, y cuánto ha girado desde entonces
             uint32_t rival = kHookPlayerRef;
             int group = -1;
         };
@@ -999,19 +1004,51 @@ int iaCommand(int argc, char** argv) {
             return r ? std::string(reinterpret_cast<const char*>(&r->type), 4) + " " + esm.editorId(*r) : std::string("terreno");
         };
         int runs = 0, arrived = 0, tries = 0;
-        double when = 0, stuck = 0, chasing = 0;
+        double when = 0, stuck = 0, chasing = 0, caught = 0, turns = 0;
+        int trembles = 0;  // fotogramas en que deshace el paso anterior
         combat.log = [&](const std::string& s) { if (verbose) std::printf("> %6.2f %s\n", view.t, s.c_str()); };
         fight.clear();
         for (int k = 0; k < through; ++k) {
             const One& spot = who[size_t(k) * who.size() / size_t(through)];
             std::memcpy(feet, spot.pos, sizeof feet);
             for (One& o : who) combat.stopCombat(o.ref);
+            if (ring) {
+                std::mt19937 rnd(unsigned(k) * 7919 + 5);
+                std::uniform_real_distribution<float> u(0.1f, 0.9f);
+                feet[0] = (cx + u(rnd)) * 4096, feet[1] = (cy + u(rnd)) * 4096;
+                const auto low = [&](float* p) {  // a ras de tierra, no en los tejados
+                    float h;
+                    if (!view.terrain(p[0], p[1], h)) h = 1e6f;
+                    view.ground(p[0], p[1], h + 60, -1e6f, p[2]);
+                };
+                const auto roomy = [&](const float* p) {  // sin nada pegado: nadie empieza dentro de una pared
+                    for (const auto& [key, cell] : view.cells) {
+                        int pl = -1;
+                        float q[2];
+                        cell->collision.bodyGap(p[0], p[1], p[2] + 30, p[2] + 110, 30, q, pl);
+                        if (pl >= 0) return false;
+                    }
+                    return true;
+                };
+                low(feet);
+                for (int n = 0; n < 50 && !roomy(feet); ++n) feet[0] = (cx + u(rnd)) * 4096, feet[1] = (cy + u(rnd)) * 4096, low(feet);
+                for (size_t n = 0; n < who.size(); ++n) {
+                    float* p = who[n].pos;
+                    for (int m = 0; m < 50; ++m) {
+                        const float a = u(rnd) * 7.853981f;
+                        p[0] = feet[0] + std::sin(a) * far, p[1] = feet[1] + std::cos(a) * far, who[n].yaw = a + 3.14159265f;
+                        low(p);
+                        if (roomy(p) && std::fabs(p[2] - feet[2]) < 300) break;
+                    }
+                }
+            }
             for (int i = 0; i < 4; ++i) step();
             if (sides)
                 for (size_t n = 0; n < who.size(); ++n) who[n].rival = n % 4 < 2 ? kHookPlayerRef : who[n % 4 == 2 && n + 1 < who.size() ? n + 1 : n - 1].ref;
             for (One& o : who) {
                 combat.placeActor(o.ref, o.pos, o.yaw);
-                o.inside = o.known = o.pushed = o.arrived = false, o.still = o.chase = 0;
+                o.inside = o.known = o.pushed = o.arrived = false, o.still = o.chase = o.markAt = o.spin = 0;
+                o.mark[0] = o.pos[0], o.mark[1] = o.pos[1], o.lastYaw = o.yaw;
             }
             ++runs;
             for (int i = 0; i < int(seconds * 72); ++i) {
@@ -1019,17 +1056,47 @@ int iaCommand(int argc, char** argv) {
                 // El jugador no se esconde: si lo pierden, se les vuelve a mandar
                 if (i % 36 == 0)
                     for (const One& o : who)
-                        if (o.ref != spot.ref && !combat.isInCombat(o.ref) && !combat.isDead(o.ref)) combat.startCombat(o.ref, combat.isDead(o.rival) || o.rival == spot.ref ? kHookPlayerRef : o.rival);
+                        if ((ring || o.ref != spot.ref) && !combat.isInCombat(o.ref) && !combat.isDead(o.ref)) combat.startCombat(o.ref, combat.isDead(o.rival) || (!ring && o.rival == spot.ref) ? kHookPlayerRef : o.rival);
                 step();
                 for (One& o : who) {
                     const Combatant* c = combat.combatant(o.ref);
-                    if (o.ref == spot.ref || !c || c->off || c->ragdoll || c->state == Combatant::kDead || c->state == Combatant::kDown || !combat.isInCombat(o.ref)) { o.known = false; continue; }
+                    if ((!ring && o.ref == spot.ref) || !c || c->off || c->ragdoll || c->state == Combatant::kDead || c->state == Combatant::kDown || !combat.isInCombat(o.ref)) { o.known = false; continue; }
                     if (o.chase == 0) ++tries;
                     o.chase += dt;
                     if (!o.arrived && (c->state == Combatant::kMelee || c->state == Combatant::kShoot)) o.arrived = true, ++arrived, when += o.chase;
                     if (!o.arrived) chasing += dt;
                     const float moved = o.known ? std::hypot(c->pos[0] - o.last[0], c->pos[1] - o.last[1]) : 0;
+                    if (o.known) {
+                        const float v[2] = {c->pos[0] - o.last[0], c->pos[1] - o.last[1]}, w = std::hypot(o.went[0], o.went[1]);
+                        const int had = trembles;
+                        trembles += moved > 1 && w > 1 && v[0] * o.went[0] + v[1] * o.went[1] < -0.85f * moved * w;
+                        if (verbose && trembles > had)
+                            std::printf("  TIEMBLA %6.2f %s %08X estado %d en %.0f %.0f %.0f, paso %.1f, rodeo %.1f empuja %.1f\n", view.t, c->edid.c_str(), o.ref, int(c->state), c->pos[0], c->pos[1], c->pos[2], moved, c->detourTime, c->pushOn);
+                        o.went[0] = v[0], o.went[1] = v[1];
+                    }
                     if (!o.arrived && o.known && moved < 0.2f && c->state == Combatant::kChase && c->weaponOut == (c->hasWeapon && !c->weapon.embedded())) stuck += dt;
+                    // Enganchado: persiguiendo un segundo entero sin salir del sitio, aunque mueva las piernas. Y las vueltas que da
+                    o.spin += std::fabs(std::remainder(c->yaw - o.lastYaw, 6.2831853f)), o.lastYaw = c->yaw;
+                    if (c->state != Combatant::kChase) o.markAt = o.chase, o.spin = 0, o.mark[0] = c->pos[0], o.mark[1] = c->pos[1];
+                    else if (o.chase - o.markAt >= 1) {
+                        if (std::hypot(c->pos[0] - o.mark[0], c->pos[1] - o.mark[1]) < 60) {
+                            caught += o.chase - o.markAt, turns += o.spin / 6.2831853f;
+                            if (verbose) {
+                                std::string by;
+                                float nearest = 45;
+                                for (const auto& [key, cell] : view.cells) {
+                                    int pl = -1;
+                                    float q[2];
+                                    if (const float g = cell->collision.bodyGap(c->pos[0], c->pos[1], c->pos[2] + 30, c->pos[2] + 100, nearest, q, pl); pl >= 0 && g < nearest) nearest = g, by = nameOf(*cell, pl);
+                                }
+                                int beside = 0;
+                                for (const Combatant& x : combat.combatants()) beside += &x != c && !x.off && x.state != Combatant::kDead && std::hypot(x.pos[0] - c->pos[0], x.pos[1] - c->pos[1]) < c->radius + x.radius + 12;
+                                std::printf("  ENGANCHADO %6.2f %s %08X en %.0f %.0f %.0f, gira %.1f, a %.0f de %s, al lado %d, blanco a %.0f y %.0f más alto%s\n", view.t, c->edid.c_str(), o.ref, c->pos[0], c->pos[1], c->pos[2], o.spin,
+                                            nearest, by.c_str(), beside, std::hypot(feet[0] - c->pos[0], feet[1] - c->pos[1]), feet[2] - c->pos[2], c->swimming ? " nada" : "");
+                            }
+                        }
+                        o.markAt = o.chase, o.spin = 0, o.mark[0] = c->pos[0], o.mark[1] = c->pos[1];
+                    }
                     // El centro del cuerpo: medio radio, por encima de lo que se sube de un paso y sin contar la cabeza
                     const float core = std::min(c->radius * 0.5f, 20.0f), lo = std::min(CollisionWorld::kStepHeight + 4, c->height * 0.5f);
                     const float hi = std::max(lo + 4, c->height * 0.85f);
@@ -1111,6 +1178,7 @@ int iaCommand(int argc, char** argv) {
         std::printf("  suelo: bajo el terreno %d, atravesados por una superficie %d, sin suelo a los pies %d, caídas de golpe %d\n", sum.sunk, sum.sunkIn, sum.air, sum.drop);
         std::printf("  llegan %d de %d, a los %.1f s de media; parados sin llegar %.1f s de %.1f; combate %.3f ms de media, %.3f p95, %.3f p99.9, %.3f el peor\n", arrived, tries,
                     when / std::max(1, arrived), stuck, chasing, cost / double(std::max<size_t>(1, fight.size())), percentile(fight, 0.95), percentile(fight, 0.999), percentile(fight, 1));
+        std::printf("  enganchados %.0f s, con %.0f vueltas; %d fotogramas temblando\n", caught, turns, trembles);
         for (int g = 0; g < 2; ++g)
             if (const Side& s = side[g]; s.frames)
                 std::printf("  %s: %.0f %% de los fotogramas; metidos %.2f %% (%d), cruces %d, saltos %d; pasan a este grupo %d veces\n", g ? "a por otro    " : "a por el jugador",
