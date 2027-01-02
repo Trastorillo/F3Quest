@@ -551,7 +551,7 @@ public:
     bool saveOnRest = false, saveOnWait = false, saveOnTravel = false;  // guardado automático (menú Ajustes)
     // Ajuste Extra Gestures: la gente de pie, las criaturas y los robots, los golpes, las amenazas y el miedo. Apagado, solo
     // los de hablar, comer y estar sentado: los demás suman animaciones en memoria
-    static inline bool gesturesByDefault = false;  // las pruebas del PC pueden pedirlos (F3_GESTOS=1)
+    static inline bool gesturesByDefault = true;  // las pruebas del PC pueden quitarlos (F3_GESTOS=0)
     bool moreGestures = gesturesByDefault;
     std::string clock() override;
     std::vector<Station> stations() override;

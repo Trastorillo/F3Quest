@@ -383,8 +383,8 @@ int main(int argc, char** argv) {
             resetOptions(x, page);
             check(x.solidNpcs && x.save(f) && y.load(f) && y.solidNpcs, "Solid NPCs in Combat: restablecer lo enciende, y se guarda");
             for (row = int(optionRows(x, page).size()) - 1; row >= 0 && optionRows(x, page)[size_t(row)].label != "Extra Gestures";) --row;
-            check(row >= 0 && optionRows(x, page)[size_t(row)].value == "Off" && changeOption(x, page, row, 1) && x.moreGestures &&
-                  optionRows(x, page)[size_t(row)].value == "On" && x.save(f) && y.load(f) && y.moreGestures, "Extra Gestures: apagado de fábrica, se enciende en el menú y se guarda");
+            check(row >= 0 && optionRows(x, page)[size_t(row)].value == "On" && changeOption(x, page, row, 1) && !x.moreGestures &&
+                  optionRows(x, page)[size_t(row)].value == "Off" && x.save(f) && y.load(f) && !y.moreGestures, "Extra Gestures: encendido de fábrica, se apaga en el menú y se guarda");
             const auto grip = [&] {
                 const auto rows = optionRows(x, OptionsPage::kControls);
                 for (row = int(rows.size()) - 1; row >= 0 && rows[size_t(row)].label != "Grip Draw/Holster";) --row;
