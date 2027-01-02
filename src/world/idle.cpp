@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "data/bsa.h"
@@ -166,7 +167,11 @@ IdlePlayer::Clip IdlePlayer::load(const std::string& idle) {
                     const char* p = reinterpret_cast<const char*>(s.data);
                     path.assign(p, strnlen(p, s.size));
                 } else if (s.type == fourcc("DATA") && s.size >= 3) {
-                    c.loops = s.data[2] == 255 ? -1 : std::max<int>(1, (int(s.data[1]) + s.data[2] + 1) / 2);
+                    // Como el original: con un cero, una vez; si no, de la primera a una menos que la segunda
+                    const int lo = s.data[1], hi = s.data[2];
+                    c.loops = lo == 255 ? -1 : 1;
+                    c.least = !lo || !hi ? 1 : hi <= lo ? hi : lo;
+                    c.most = !lo || !hi || hi <= lo ? c.least : hi - 1;
                 }
             }
     }
@@ -197,6 +202,7 @@ float IdlePlayer::play(uint32_t ref, const std::string& idle, double now, int an
     }
     Clip c = load(idle);
     if (!c.anim) return -1;
+    if (c.loops > 0) c.loops = c.least + std::rand() % (c.most - c.least + 1);
     c.anchor = anchor;
     // Las de sentarse y levantarse (ancladas) se ponen una vez: un .kf suelto se carga como bucle, y entonces el que
     // se sentaba se subía de pie, caía y volvía a empezar sin llegar a la postura de sentado

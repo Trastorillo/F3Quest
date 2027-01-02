@@ -958,6 +958,7 @@ bool GameWorld::loadGame(const std::vector<uint8_t>& bytes, std::string* error) 
     fetching_.clear();
     looking_.clear();
     ownSpot_.clear(), startSpot_.clear(), goBack_.clear();
+    barTalk_ = askedBar_ = 0;
     bool spots = false;
     origamiFound_.clear();
     kitsGiven_ = -1;

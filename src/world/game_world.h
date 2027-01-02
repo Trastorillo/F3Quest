@@ -1122,6 +1122,8 @@ private:
     void indexActors();
     void settleArrivals(uint32_t space);
     bool eatSeat(RefState& a, const Package& p, const float c[3], float radius, Roam& r);
+    void barTalk();
+    uint32_t barTalk_ = 0, askedBar_ = 0;  // a quién se le habla en la barra, y a quién se le ha mirado ya. No se guarda
     bool flee(RefState& a, const Package& p, float dt);
     std::set<uint32_t> goBack_;  // ha peleado con su viaje ya hecho: vuelve a donde estaba (no se guarda)
     bool comeBack(RefState& a, const Package& p, float dt);

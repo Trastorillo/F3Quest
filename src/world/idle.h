@@ -53,6 +53,7 @@ private:
     struct Clip {
         std::shared_ptr<const KfAnim> anim;
         int loops = 1;  // < 0: siempre
+        int least = 1, most = 1;  // las veces que se repite: entre estas dos, al azar cada vez
         int anchor = -1;  // ver poseIdle
         std::shared_ptr<const KfAnim> match;
         bool hold = false;  // al acabar se queda en el último instante (levantarse, hasta que se suelta el asiento)

@@ -345,8 +345,34 @@ GameWorld::SitGo GameWorld::goSit(RefState& a, uint32_t furniture, float speed, 
     return a.sitStep == kSeated ? SitGo::kDone : SitGo::kGoing;
 }
 
+// Al camarero que estaba con un gesto de la barra se le habla y contesta apoyado en ella, si tiene al jugador delante
+// (IDLE BartenderDialogue, con sus condiciones); al acabar, sigue con lo suyo
+void GameWorld::barTalk() {
+    if (barTalk_ && barTalk_ != conversation_) {
+        const uint32_t id = barTalk_;
+        barTalk_ = 0;
+        const RefState* was = ref(id);
+        if (was && lastIdle_[id] == "BartenderDialogue") gesture(id, "");
+        if (RefState* a = ref(id); a && a->sittingOn && a->sitStep == kSeated) a->sitLeft = 0;
+        if (const auto r = roam_.find(id); r != roam_.end()) r->second.idle = 0;
+    }
+    if (!conversation_ || conversation_ == askedBar_) {
+        if (!conversation_) askedBar_ = 0;
+        return;
+    }
+    const uint32_t id = askedBar_ = conversation_;
+    const Record* r = esm_.byEditorId("BartenderDialogue");
+    const RefState* a = ref(id);
+    if (!r || !a || seatBusy(*a)) return;
+    idleAllowed(r->formId, id);
+    for (const std::vector<Condition>& g : idleNodes_[r->formId].groups)  // las de sus padres dicen que está en un diálogo, y lo está
+        if (!evalConditions(g, id, 0, rt_)) return;
+    if (gesture(id, name(r->formId)) > 0) barTalk_ = id;
+}
+
 // Los que se están sentando o levantando
 void GameWorld::runSeats(float dt) {
+    barTalk();
     const std::vector<uint32_t> list = actors_;
     for (uint32_t id : list) {
         RefState* a = ref(id);
@@ -364,10 +390,16 @@ void GameWorld::runSeats(float dt) {
         if (a->sitStep == kSeated) {
             // De pie en un fogón, una pizarra, la barra: un gesto detrás de otro mientras siga ahí
             SeatSpot s;
-            if ((a->sitLeft -= dt) <= 0 && seatSpot(a->sittingOn, a->sitPlace, s) && s.type > 20) {
+            if (barTalk_ != id && (a->sitLeft -= dt) <= 0 && seatSpot(a->sittingOn, a->sitPlace, s) && s.type > 20) {
                 const SeatIdle* n = inScene(id) ? nullptr : seatIdle(id, f->base, s.type, 2);
-                const float d = n ? view_.playAnim(id, name(n->id)) : 0;
-                a->sitLeft = d > 0 ? d + 1 : 5;
+                // Cada gesto empieza en la marca, como en el original: si algo lo ha movido o girado, vuelve a ella
+                if (n && (std::hypot(a->pos[0] - s.pos[0], a->pos[1] - s.pos[1]) > 1 || std::fabs(std::remainder(a->rot[2] - s.yaw, 6.2831853f)) > 0.02f)) {
+                    std::memcpy(a->pos, s.pos, sizeof(a->pos));
+                    a->rot[2] = s.yaw;
+                    view_.moveRef(id, a->pos, a->rot);
+                }
+                const float d = n ? gesture(id, name(n->id)) : 0;
+                a->sitLeft = d > 0 ? d + 0.1f : 5;  // que el mismo otra vez no lo encuentre aún sin acabar
                 if (!inScene(id)) enterUntil_.try_emplace(id, d <= 0 ? time_ : n->endless ? 1e18 : time_ + d);
             }
             continue;

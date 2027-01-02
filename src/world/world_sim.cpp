@@ -495,8 +495,17 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     if (!r.going && !r.there && flat(a.pos, c) > std::max(radius * 1.5f, 120.0f) && p.locType != 1) return false;
     if (r.there) {  // en un marcador de gestos
         const RefState* m = ref(r.at);
-        if (m && m->enabled && flat(a.pos, m->pos) < 80 && (r.wait -= dt) > 0) {  // lejos: lo han movido
-            spotGesture(id, *m, r, dt);
+        if (m && m->enabled && (r.wait -= dt) > 0) {
+            if (flat(a.pos, m->pos) <= kSpotReach + 2 && std::fabs(a.pos[2] - m->pos[2]) <= 110) {
+                bool there = true;  // y de cara a donde mira el marcador, si algo lo ha girado
+                if (std::fabs(std::remainder(m->rot[2] - a.rot[2], 6.2831853f)) > 0.1f && !inScene(id)) goSpot(a, *m, 85, dt, there);
+                if (there) spotGesture(id, *m, r, dt);
+                return true;
+            }
+            // Lo han movido: deja el gesto y vuelve, que el original lo mira a cada paso
+            dropSpot(id);
+            r.there = false;
+            r.going = true;
             return true;
         }
         dropSpot(id);
@@ -711,8 +720,11 @@ bool GameWorld::pickSandbox(RefState& a, const Package& p, const float c[3], flo
     if (!(p.cannot & kNoWander)) all.push_back({2, 0});
     int total = 0;
     for (const Choice& o : all) total += r.since[o.kind];
-    if (!total) {  // solo tiene el sitio en el que está: ahí sigue
-        r.wait = 30;
+    if (!total) {
+        // Solo tiene el sitio en el que está. El original no lo repite hasta pasado un rato (cuánto, no está en el ESM): sin
+        // esto, Carol dejaba los gestos de su mostrador para siempre
+        r.wait = a.sittingOn ? 30.0f : 10.0f;
+        r.last = 0;
         return false;
     }
     int at = std::rand() % total;
@@ -799,6 +811,7 @@ bool GameWorld::goSpot(RefState& a, const RefState& m, float speed, float dt, bo
 
 // Un gesto detrás de otro mientras siga en el marcador
 bool GameWorld::spotGesture(uint32_t id, const RefState& marker, Roam& r, float dt) {
+    if (barTalk_ == id) return true;
     for (const Talk& t : talks_)
         if (t.speaker == id || t.target == id) {  // en mitad de una frase, no; luego vuelve a lo suyo
             if (r.idle > 1e6f) r.idle = 0;
@@ -809,17 +822,17 @@ bool GameWorld::spotGesture(uint32_t id, const RefState& marker, Roam& r, float 
     std::vector<uint32_t> can;
     for (uint32_t i : spot.idles)
         if (idleAllowed(i, id)) can.push_back(i);
-    if (can.empty() || ((spot.flags & 4) && r.nth + 1 >= int(can.size()))) {
+    if (can.empty()) {
         r.idle = 1e9f;
-        return !can.empty();
+        return false;
     }
-    r.nth = spot.flags & 1 ? (r.nth + 1) % int(can.size()) : (spot.flags & 4) ? r.nth + 1 : std::rand() % int(can.size());
+    r.nth = spot.flags & 1 ? (r.nth + 1) % int(can.size()) : std::rand() % int(can.size());
     const uint32_t idle = can[size_t(r.nth)];
     bool endless = false;
     idleAllowed(idle, id, &endless);
     const float d = gesture(id, name(idle));
     r.posing = r.posing || d > 0;
-    r.idle = d <= 0 ? 5.0f : endless ? 1e9f : d;
+    r.idle = d <= 0 ? 5.0f : endless ? 1e9f : d + 0.1f;
     return true;
 }
 
