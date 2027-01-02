@@ -197,7 +197,7 @@ bool runPrecise(CombatWorld& w, Combatant& a, const float to[3], float speed, fl
     else if (a.detourTime <= 0 && a.pushOn <= 0 && (a.blockedFor += dt) > kStuck) {
         a.blockedFor = a.blockedWait = 0;
         if (path && a.detours >= kDetours) a.detours = 0, a.pushOn = 0.6f;
-        else a.detours = a.detours % kDetours + 1, a.detourSide = -a.detourSide, a.detourTime = 0.4f * float(a.detours);
+        else a.detours = a.detours % kDetours + 1, a.detourSide = -a.detourSide, a.detourTime = 0.4f * float(a.detours), a.wayAge = 1;
     }
     a.squeeze = path && std::hypot(gx, gy) < 60, a.running = true;
     const bool moved = w.moveActor(a, gx, gy, speed, dt);
@@ -235,6 +235,7 @@ float between(CombatWorld& w, const float r[2]) { return r[0] + w.rnd() * std::m
 void combatThink(CombatWorld& w, Combatant& a, float dt) {
     a.stateTime += dt;
     a.think -= dt;
+    a.wayAge += dt;
     a.attackCd = std::max(0.0f, a.attackCd - dt);
     if (w.preciseMoves) a.pushOn = std::max(0.0f, a.pushOn - dt), a.detourTime = std::max(0.0f, a.detourTime - dt);
     if (a.state != Combatant::kBlock && a.blockTime < 0) a.blockTime = std::min(0.0f, a.blockTime + dt);

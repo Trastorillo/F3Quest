@@ -1173,7 +1173,7 @@ void plantFeet(const PlayerBody& b, BodyPoseState& st, const BodyPoseInput& in, 
     for (int k = 0; k < 2; ++k)
         if (b.thigh[k] < 0 || b.calf[k] < 0 || b.feet[k] < 0) return;
     const float s = root.s;
-    const float kReach = 24.0f * s;  // lo más que se busca el suelo de un pie por encima o por debajo del del jugador
+    const float kReach = 24.0f * s + std::fabs(in.stepLag);  // lo más que se busca el suelo de un pie por encima o por debajo del del jugador
     float height[2], clear[2];       // en la animación: altura del tobillo, y lo que le falta a la planta para pisar
     for (int k = 0; k < 2; ++k) {
         const float* f = act[size_t(b.feet[k])].t;

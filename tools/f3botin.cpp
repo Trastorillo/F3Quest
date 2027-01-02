@@ -6,6 +6,8 @@
 // f3info botin <Data> --ropa <carpeta de fotos o -> <celda>...
 //     Al quitarle la ropa a un muerto se le deja de ver; lo demás que se le coja o se le deje no cambia nada, y al guardar, cargar y
 //     volver a montar la celda sigue igual. Al reaparecer, vestido.
+// f3info botin <Data> --guion <mundo o celda>...
+//     Los que tienen OnActivate en su guion (los pantanosos y la tribu de Point Lookout): muertos, se ofrecen y se registran.
 // Lo que sueltan los muertos (INAM): sin el mundo, cuántas veces sale vacío cada uno frente a lo que dicen los datos, y la
 // global de Scrounger; y en una celda, con el mundo, el personaje y el combate de verdad, matando a todos, guardando y cargando,
 // y volviendo cuando ya se ha restablecido.
@@ -348,10 +350,74 @@ int armedBodies(const EsmFile& esm, const QuestDb& db, const GameData& gd, const
     check(!wrongGun, "y se les ve la misma arma, o ninguna (" + std::to_string(wrongGun) + " mal)");
     return int(bodies.size());
 }
+
+void scriptedBodies(const EsmFile& esm, const QuestDb& db, const std::string& where) {
+    std::printf("== %s\n", where.c_str());
+    const Record* space = esm.byEditorId(where);
+    Player p(esm, db, "Alice");
+    if (!space || !p.start() || !p.go(space->formId)) return void(check(false, "se llega"));
+    std::vector<uint32_t> ids;
+    for (const Record& r : esm.records()) {
+        if (r.type != fourcc("ACHR") && r.type != fourcc("ACRE")) continue;
+        const Record* in = esm.cellOf(r);
+        if ((in && in->formId == space->formId) || esm.worldOf(r) == space->formId) ids.push_back(r.formId);
+    }
+    std::map<std::string, int> kinds;
+    int n = 0, hidden = 0, closed = 0, empty = 0, talks = 0;
+    for (const uint32_t id : ids) {
+        p.call(0x109E, id);
+        float at[3];
+        p.w->playerSpace(at);
+        if (space->type == fourcc("WRLD")) p.w->exteriorCellShown(cellCoord(at[0]), cellCoord(at[1]));
+        p.w->cellReady(true), p.tick(0.05f);
+        if (!p.w->hasActivate(id) || p.w->isDead(id)) continue;
+        // El cerebro de la mansión es una máquina: su guion no deja abrirlo
+        if (const Record* b = esm.byFormId(p.w->baseOf(id)); b && esm.editorId(*b).rfind("DLC04TheBrain", 0) == 0) continue;
+        const auto here = p.w->actorsInPlayerCell();
+        if (std::find(here.begin(), here.end(), id) == here.end()) continue;
+        p.w->killActor(id, P);
+        if (!p.w->isDead(id)) continue;
+        p.tick(0.05f);
+        ++n;
+        const auto all = p.w->usables();
+        const std::string who = p.cs.formName(p.w->baseOf(id));
+        ++kinds[who];
+        hidden += std::find(all.begin(), all.end(), id) == all.end();
+        p.w->activate(id), p.tick(0.05f);
+        talks += p.w->conversationWith() != 0;
+        const bool open = p.cs.menus().open();
+        if (!open) ++closed, std::printf("    %08X %s no se abre\n", id, who.c_str());
+        else {
+            int lines = 0;
+            std::string what;
+            for (const MenuLine& l : p.cs.menus().screen().lines)
+                if (l.text != "(EMPTY)" && l.text != "TAKE ALL") ++lines, what += " [" + l.text + "]";
+            empty += !lines;
+            if (kinds[who] <= 2) std::printf("    %08X %-22s%s\n", id, who.c_str(), what.c_str());
+        }
+        p.cs.closeMenu();
+    }
+    std::printf("    %d muertos con guion:", n);
+    for (const auto& [k, c] : kinds) std::printf(" %s x%d", k.c_str(), c);
+    std::printf("; %d sin nada encima\n", empty);
+    check(n > 0, "hay a quien registrar");
+    check(!hidden, "se ofrecen (" + std::to_string(hidden) + " no)");
+    check(!closed, "se abre lo que llevan (" + std::to_string(closed) + " no)");
+    check(!talks, "y ninguno se pone a hablar");
+}
 }  // namespace
 
 int botinCommand(int argc, char** argv) {
     if (argc < 3) return 2;
+    if (argc > 4 && std::string(argv[3]) == "--guion") {
+        EsmFile esm;
+        QuestDb db;
+        std::string err;
+        if (!loadGame(esm, argv[2], &err) || !db.load(esm, &err)) return std::fprintf(stderr, "error: %s\n", err.c_str()), 1;
+        for (int i = 4; i < argc; ++i) scriptedBodies(esm, db, argv[i]);
+        std::printf("%s (%d fallos)\n", failures ? "MAL" : "bien", failures);
+        return failures ? 1 : 0;
+    }
     if (argc > 4 && std::string(argv[3]) == "--armados") {
         EsmFile esm;
         GameData gd;

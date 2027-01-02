@@ -2656,7 +2656,8 @@ std::vector<uint32_t> GameWorld::usables() {
         if (id == player().sittingOn) continue;  // el suyo: activarlo lo volvía a sentar, sin dejarle levantarse
         // Un asiento ocupado no se ofrece, como en el original. Solo se mira en los que están a mano
         if (s->baseType == fourcc("FURN") && std::hypot(s->pos[0] - player().pos[0], s->pos[1] - player().pos[1]) < 250 && !isBed(s->base) && playerPlace(id) < 0) continue;
-        if (s->actor ? isDead(id) && !hasActivate(id)
+        // Los muertos, también con OnActivate en su guion: los de Point Lookout, el brahmán de Doc Hoff... no se podían registrar
+        if (s->actor ? isDead(id)
                      : !hasActivate(id) && ((s->baseType == fourcc("ACTI") && !s->parentOnly && activateChildren_.count(id)) ||  // interruptor
                                             s->baseType == fourcc("TERM") || s->baseType == fourcc("FURN") || s->baseType == fourcc("TACT") || isLoose(id) || isContainer(id)))
             out.push_back(id);
@@ -3488,6 +3489,15 @@ bool GameWorld::navStep(uint32_t id, const float from[3], const float to[3], flo
     if (!found || w.pts.empty()) return false;
     // Los que ya ha pasado
     while (w.next + 1 < w.pts.size() && std::hypot(w.pts[w.next][0] - from[0], w.pts[w.next][1] - from[1]) < 20) ++w.next;
+    // Al final del camino ya no hay camino: derecho a por él. Antes seguía yendo a ese último punto, lo pasaba y volvía en cada
+    // fotograma, temblando en el sitio, si la malla no llega hasta el blanco (un tablón, una roca) o si este ya se había ido
+    if (w.next + 1 >= w.pts.size()) {
+        const NavPoint& end = w.pts.back();
+        const float left = std::hypot(end[0] - from[0], end[1] - from[1]);
+        if (left < 20) w.next = w.pts.size();
+        // El camino que se corta no acerca más de lo que ya está: que no vuelva a él cada vez que se recalcula
+        else if (!w.complete && std::hypot(end[0] - to[0], end[1] - to[1]) > std::hypot(from[0] - to[0], from[1] - to[1]) - 20) return false;
+    }
     if (w.next >= w.pts.size()) return false;
     for (size_t i = 0; i < 3; ++i) next[i] = w.pts[w.next][i];
     if (const RefState* a = ref(id)) openDoorsAhead(*a);
@@ -4631,7 +4641,7 @@ double GameWorld::call(const ScriptCall& c) {
             RefState* a = ref(t);
             if (a && a->teleport && !crossed_) {
                 useTeleportDoor(t);  // sigue en activating_: cruza sin volver a correr el guion
-            } else if (a && a->actor && t != QuestRuntime::kPlayerRef) {
+            } else if (a && a->actor && t != QuestRuntime::kPlayerRef && !isDead(t)) {
                 startConversation(t, 0);
             } else defaultActivate(t);
         }

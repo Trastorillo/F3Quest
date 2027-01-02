@@ -207,6 +207,11 @@ struct Combatant {
     // veces seguidas lo ha intentado; y cuánto falta para volver a probar un paso que no se podía dar
     float anchor[2] = {1e30f, 0}, blockedFor = 0;
     float detourTime = 0, detourSide = 1, blockedWait = 0;
+    float way[2] = {0, 0}, wayAge = 1;  // hacia dónde fue el último paso y hace cuánto: contra una pared no va y viene en el sitio
+    bool undoes(float dx, float dy, float mx, float my) const {
+        // Un paso atrás solo vale si es hacia donde quiere ir
+        return wayAge < 0.3f && mx * way[0] + my * way[1] < -0.3f && dx * way[0] + dy * way[1] > -0.5f;
+    }
     int detours = 0;
     // Lo sólido que tiene cerca (movePrecise): se vuelve a buscar si sale de la zona, sube o baja, o si algo cambia
     std::vector<CollisionTri> close;
