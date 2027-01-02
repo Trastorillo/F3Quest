@@ -190,7 +190,9 @@ bool GameWorld::settle(uint32_t id) {
     RefState* a = ref(id);
     if (!a || !a->actor || !a->enabled || id == QuestRuntime::kPlayerRef || (a->packages.empty() && !a->package)) return false;
     if (hooks_.combat->isDead(id) || hooks_.combat->isRestrained(id) || isUnconscious(id)) return false;
-    evaluatePackage(id);
+    // Como en los repasos: el viaje que tiene que llegar no se cambia. Hannibal, de camino a su monumento, lo dejaba al cruzarse
+    // con él el jugador, porque lejos de la salida sus condiciones ya no se cumplen, y volvía a comer a casa
+    evaluatePackage(id, true);
     a = ref(id);
     const Package* p = package(a->current);
     if (!p || a->packageDone) return false;

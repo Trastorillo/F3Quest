@@ -159,6 +159,7 @@ IdlePlayer::Clip IdlePlayer::load(const std::string& idle) {
         path = idle;
         c.loops = -1;
     } else if (const Record* r = esm_ ? esm_->byEditorId(idle) : nullptr; r && r->type == fourcc("IDLE")) {
+        c.idle = r->formId;
         std::vector<SubRecord> subs;
         std::vector<uint8_t> scratch;
         if (esm_->subRecords(*r, subs, scratch))
@@ -330,6 +331,72 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     if (len >= 0 && rest && !p.clip.hold && t > len - kFade) blend(w, world, 1 - (len - t) / kFade);
     world.swap(w);
     return true;
+}
+
+const std::vector<IdlePlayer::Prop>& IdlePlayer::propsOf(uint32_t idle) {
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (!propsIndexed_ && esm_) {
+        propsIndexed_ = true;
+        for (const Record& r : esm_->records()) {
+            if (r.type != fourcc("ANIO") || !esm_->subRecords(r, subs, scratch)) continue;
+            std::string model;
+            uint32_t of = 0;
+            for (const SubRecord& s : subs) {
+                if (s.type == fourcc("MODL")) model.assign(reinterpret_cast<const char*>(s.data), strnlen(reinterpret_cast<const char*>(s.data), s.size));
+                else if (s.type == fourcc("DATA") && s.size >= 4) std::memcpy(&of, s.data, 4);
+            }
+            // El original pone dos como mucho
+            if (std::vector<std::string>& m = propModels_[of]; !model.empty() && m.size() < 2) m.push_back(model);
+        }
+    }
+    const auto [it, fresh] = props_.try_emplace(idle);
+    const auto names = propModels_.find(idle);
+    if (!fresh || names == propModels_.end() || !data_) return it->second;
+    for (const std::string& model : names->second) {
+        std::string path = BsaArchive::normalize(model);
+        if (path.rfind("meshes\\", 0) != 0) path = "meshes\\" + path;
+        std::vector<uint8_t> buf;
+        Prop p;
+        p.model = model;
+        // La raíz, sin su transformación: el juego la quita al colgarlo
+        if (data_->read(path, buf) && loadNif(buf.data(), buf.size(), p.nif, nullptr, true) && !p.nif.nodes.empty()) it->second.push_back(std::move(p));
+    }
+    return it->second;
+}
+
+void IdlePlayer::objects(uint32_t ref, const NifModel& skel, double now, const std::vector<NifXform>& world, std::vector<IdleObject>& out) {
+    out.clear();
+    const auto it = playing_.find(ref);
+    if (it == playing_.end() || !it->second.clip.anim || !it->second.clip.idle) return;
+    const Play& p = it->second;
+    const float t = float(now - p.start), len = p.clip.length();
+    if (t < 0 || (len >= 0 && t >= len)) return;
+    for (const Prop& prop : propsOf(p.clip.idle)) {
+        const int bone = prop.nif.nodes[0].prn.empty() ? -1 : skel.findNode(prop.nif.nodes[0].prn);
+        std::vector<NifXform> at(prop.nif.nodes.size());
+        const float s = p.clip.time(t);
+        for (size_t i = 0; i < at.size(); ++i) {
+            const NifNode& n = prop.nif.nodes[i];
+            NifXform local = n.local;
+            const std::string name = low(n.name);
+            for (const KfTrack& tr : p.clip.anim->tracks) {
+                if (tr.node != name || skel.findNode(n.name) >= 0) continue;
+                KfKey k;
+                sampleKfTrack(tr, s, k);
+                if (k.hasT) std::memcpy(local.t, k.t, sizeof(local.t));
+                if (k.hasR) rowsFromQuat(k.q, local.r);
+                if (k.hasS) local.s = k.s;
+            }
+            at[i] = n.parent >= 0 ? at[size_t(n.parent)] * local : bone >= 0 && size_t(bone) < world.size() ? world[size_t(bone)] * local : local;
+        }
+        for (size_t k = 0; k < prop.nif.shapes.size(); ++k) {
+            const NifShape& sh = prop.nif.shapes[k];
+            if (sh.positions.empty() || sh.startsHidden) continue;
+            const size_t n = sh.parentNode < 0 || sh.skinned ? 0 : size_t(sh.parentNode);
+            out.push_back({prop.model + "#forma:" + std::to_string(k), at[n]});
+        }
+    }
 }
 
 void PlayerCamera::begin(const float marker[3], float markerYaw, const float feet[3], float facing) {

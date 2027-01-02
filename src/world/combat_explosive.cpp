@@ -508,10 +508,34 @@ bool loadHeldModel(const GameData& data, const std::string& key, NifModel& out, 
     // El juego pone a cero la transformación de la raíz del arma al colgarla del nodo Weapon (el bate la trae girada)
     const size_t cut = key.find('#');
     const std::string path = key.substr(0, cut);
-    const bool weapon = path.find("\\weapons\\") != std::string::npos;
-    if (!data.read(path, bytes) || !loadNif(bytes.data(), bytes.size(), out, why, weapon)) return false;
+    const bool weapon = path.find("\\weapons\\") != std::string::npos, prop = key.find("#forma:") != std::string::npos;
+    if (!data.read(path, bytes) || !loadNif(bytes.data(), bytes.size(), out, why, weapon || prop)) return false;
+    const std::string what = cut == std::string::npos ? "" : key.substr(cut + 1), kOut = "sacada:", kShape = "forma:";
+    if (what.rfind(kShape, 0) == 0) {  // una pieza de lo que se tiene en la mano en un gesto
+        const size_t k = size_t(std::stoul(what.substr(kShape.size())));
+        if (k >= out.shapes.size()) return false;
+        NifShape one = std::move(out.shapes[k]);
+        out.shapes.clear();
+        if (one.parentNode > 0 && !one.skinned) {
+            const NifXform back = out.nodes[size_t(one.parentNode)].world.inverse();
+            for (size_t v = 0; v + 2 < one.positions.size(); v += 3) {
+                float o[3];
+                back.apply(&one.positions[v], o);
+                std::memcpy(&one.positions[v], o, sizeof(o));
+            }
+            for (size_t v = 0; v + 2 < one.normals.size(); v += 3) {
+                float o[3];
+                back.applyDir(&one.normals[v], o);
+                const float l = std::max(1e-6f, std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]));
+                for (int i = 0; i < 3; ++i) one.normals[v + size_t(i)] = o[i] / l;
+            }
+            one.tangents.clear();  // iban en el espacio del modelo
+        }
+        one.skinned = false;  // las que tienen sus propios huesos, como vienen
+        out.shapes.push_back(std::move(one));
+        return true;
+    }
     if (!weapon) return true;
-    const std::string what = cut == std::string::npos ? "" : key.substr(cut + 1), kOut = "sacada:";
     if (what.rfind(kOut, 0) == 0) {
         KfAnim equip;
         if (data.read(weaponEquipPath(what.substr(kOut.size())), bytes) && loadKf(bytes.data(), bytes.size(), equip)) unfoldWeapon(equip, out);
@@ -575,6 +599,8 @@ void CombatWorld::heldWeapons(std::vector<HeldWeapon>& out) const {
                 out.push_back(std::move(h));
             }
         }
+        if (c.state != Combatant::kDead && !c.ashed)
+            for (const HeldWeapon& g : c.props) out.push_back(g);
         for (const HeldWeapon& g : c.gore) out.push_back(g);
         if (c.ashed && !c.ashModel.empty()) {
             HeldWeapon h;

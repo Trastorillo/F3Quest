@@ -454,8 +454,8 @@ bool CombatVr::actorPose(const f3::CellScene* scene, int placement, std::vector<
     return d->world && d->world->actorPose(scene, placement, world);
 }
 
-void CombatVr::notePose(const f3::CellScene* scene, int placement, const std::vector<f3::NifXform>& world) {
-    if (d->world) d->world->notePose(scene, placement, world);
+void CombatVr::notePose(const f3::CellScene* scene, int placement, const std::vector<f3::NifXform>& world, const std::vector<f3::IdleObject>* objects) {
+    if (d->world) d->world->notePose(scene, placement, world, objects);
 }
 
 float CombatVr::recoil() const { return d->world ? d->world->playerRecoil() : 0.0f; }

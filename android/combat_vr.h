@@ -24,6 +24,7 @@ class GameData;
 struct CellScene;
 class CollisionWorld;
 class CombatWorld;
+struct IdleObject;
 struct PlayerBody;
 }  // namespace f3
 
@@ -80,7 +81,7 @@ public:
     // updatePalettes: si devuelve true, world ya trae la pose (si no, rigWorld como siempre)
     bool actorPose(const f3::CellScene* scene, int placement, std::vector<f3::NifXform>& world);
     // Después de posar a cada personaje (con actorPose o con su reposo): su arma va con esa pose
-    void notePose(const f3::CellScene* scene, int placement, const std::vector<f3::NifXform>& world);
+    void notePose(const f3::CellScene* scene, int placement, const std::vector<f3::NifXform>& world, const std::vector<f3::IdleObject>* objects = nullptr);
     // Gesto del arma del jugador para BodyPoseInput: weaponKick = recoil(), weaponReload = reloadProgress()
     float recoil() const;
     float reloadProgress() const;

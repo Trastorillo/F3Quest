@@ -790,17 +790,11 @@ NifXform CombatWorld::weaponPlace(const Combatant& c, const std::vector<NifXform
     return world[size_t(c.gripNode)] * s.grip.local;
 }
 
-void CombatWorld::notePose(const CellScene* scene, int placement, const std::vector<NifXform>& world) {
+void CombatWorld::notePose(const CellScene* scene, int placement, const std::vector<NifXform>& world, const std::vector<IdleObject>* objects) {
     Combatant* cp = byPlacement(scene, placement);
     if (!cp) return;
     Combatant& c = *cp;
     c.weaponShown = false;
-    if (!c.hasWeapon || (c.weapon.model.empty() && !c.weapon.embedded() && c.gloveNode < 0) || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
-        return;
-    // Al muerto que le han quitado el arma ya no se le ve
-    if (c.state == Combatant::kDead && !c.fixedWeapon && !c.weapon.embedded() && actors && query && query->isActor(c.ref) &&
-        !actors->itemCount(c.ref, c.weapon.formId))
-        return;
     const float* pm = scene->placements[size_t(placement)].m;
     const auto toWorld = [pm](const NifXform& x, float* out) {
         const float m[16] = {x.r[0] * x.s, x.r[3] * x.s, x.r[6] * x.s, 0, x.r[1] * x.s, x.r[4] * x.s, x.r[7] * x.s, 0,
@@ -812,6 +806,19 @@ void CombatWorld::notePose(const CellScene* scene, int placement, const std::vec
                 out[col * 4 + row] = v;
             }
     };
+    c.props.clear();
+    if (objects)
+        for (const IdleObject& o : *objects) {
+            HeldWeapon& h = c.props.emplace_back();
+            h.scene = scene, h.owner = c.ref, h.model = o.model;
+            toWorld(o.at, h.m);
+        }
+    if (!c.hasWeapon || (c.weapon.model.empty() && !c.weapon.embedded() && c.gloveNode < 0) || c.weaponNode < 0 || size_t(c.weaponNode) >= world.size())
+        return;
+    // Al muerto que le han quitado el arma ya no se le ve
+    if (c.state == Combatant::kDead && !c.fixedWeapon && !c.weapon.embedded() && actors && query && query->isActor(c.ref) &&
+        !actors->itemCount(c.ref, c.weapon.formId))
+        return;
     // Las nudilleras se ponen como un guante: cuelgan del dedo y solo se ven mientras están sacadas
     if (c.gloveNode >= 0 && size_t(c.gloveNode) < world.size()) {
         const bool moving = c.anims && !c.anim.finished();

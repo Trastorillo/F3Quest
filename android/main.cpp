@@ -3976,6 +3976,7 @@ void posePalettes(App& app, const EyesView& eyes, const f3::CellScene& scene, co
                   std::vector<std::vector<std::vector<float>>>& palettes, f3::SceneFx& fx) {
     palettes.resize(scene.placements.size());
     std::vector<f3::NifXform> world, pal;
+    std::vector<f3::IdleObject> inHand;  // lo que tiene en la mano por el gesto que hace
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
         const f3::Placement& p = scene.placements[pi];
         auto& out = palettes[pi];
@@ -3984,12 +3985,14 @@ void posePalettes(App& app, const EyesView& eyes, const f3::CellScene& scene, co
         const bool fighting = combat && app.combat.combat()->isInCombat(p.refId);
         if (!out.empty() && (app.frame + unsigned(pi)) % eyes.poseEvery(p.center, p.radius, app.eyeWorld, fighting)) continue;
         ++app.sessionPerf.posed;
+        inHand.clear();
         if (!(combat && app.combat.actorPose(&scene, int(pi), world))) {
             f3::rigWorld(scene.rigs[size_t(ri)], app.animTime + p.animPhase, world);
-            app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world);
+            if (app.idles.pose(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world) && combat)
+                app.idles.objects(p.refId, *scene.rigs[size_t(ri)].skeleton, app.animTime, world, inHand);
         }
         turnHead(app, p, *scene.rigs[size_t(ri)].skeleton, world);
-        if (combat) app.combat.notePose(&scene, int(pi), world);  // su arma va con esta pose
+        if (combat) app.combat.notePose(&scene, int(pi), world, &inHand);  // su arma va con esta pose
         app.textDepth.addActor(scene, p, world);
         fx.setBones(scene, int(pi), world);
         if (fxgl::relief) app.soft.shadows.pose(scene, int(pi), *scene.rigs[size_t(ri)].skeleton, world);
@@ -4993,12 +4996,13 @@ void initSystems(App& app) {
     app.exterior.actorPose = [&app](const f3::CellScene& sc, int pi, std::vector<f3::NifXform>& w) {
         const f3::Placement& p = sc.placements[size_t(pi)];
         const f3::ActorRig& rig = sc.rigs[size_t(sc.modelRig[size_t(p.model)])];
+        std::vector<f3::IdleObject> inHand;
         if (!app.combat.actorPose(&sc, pi, w)) {
             f3::rigWorld(rig, app.animTime + p.animPhase, w);
-            if (app.idles.active(p.refId)) app.idles.pose(p.refId, *rig.skeleton, app.animTime, w);
+            if (app.idles.active(p.refId) && app.idles.pose(p.refId, *rig.skeleton, app.animTime, w)) app.idles.objects(p.refId, *rig.skeleton, app.animTime, w, inHand);
         }
         turnHead(app, p, *rig.skeleton, w);
-        app.combat.notePose(&sc, pi, w);  // su arma va con esta pose
+        app.combat.notePose(&sc, pi, w, &inHand);  // su arma va con esta pose
         app.textDepth.addActor(sc, p, w);
         return true;
     };

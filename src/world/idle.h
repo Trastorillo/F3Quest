@@ -26,6 +26,13 @@ class GameData;
 void poseIdle(const NifModel& skeleton, const KfAnim& anim, float t, std::vector<NifXform>& world, int anchor = -1,
               const KfAnim* match = nullptr, const KfAnim* under = nullptr, float underT = 0);
 
+// Lo que un personaje tiene en la mano mientras hace un gesto (registros ANIO): el vaso y el trapo del camarero, la escoba,
+// la botella. Va por formas, que la animación puede mover cada pieza del objeto
+struct IdleObject {
+    std::string model;  // como el de HeldWeapon: "AnimObjects\\aoBroom.NIF#forma:0"
+    NifXform at;        // en el espacio del actor
+};
+
 class IdlePlayer {
 public:
     void init(const EsmFile* esm, const GameData* data) { esm_ = esm; data_ = data; }
@@ -48,10 +55,13 @@ public:
     // Esqueleto del personaje en este instante, mezclado con el reposo (o lo que hubiera en world) al entrar y salir.
     // false: no tiene ninguna, world se queda como estaba.
     bool pose(uint32_t ref, const NifModel& skeleton, double now, std::vector<NifXform>& world);
+    // Los objetos del gesto que está haciendo, con esa pose. Cada uno cuelga del hueso que dice su modelo ("Prn")
+    void objects(uint32_t ref, const NifModel& skeleton, double now, const std::vector<NifXform>& world, std::vector<IdleObject>& out);
 
 private:
     struct Clip {
         std::shared_ptr<const KfAnim> anim;
+        uint32_t idle = 0;  // su IDLE, si no es un .kf suelto
         int loops = 1;  // < 0: siempre
         int least = 1, most = 1;  // las veces que se repite: entre estas dos, al azar cada vez
         int anchor = -1;  // ver poseIdle
@@ -67,6 +77,11 @@ private:
         double seatStart = 0;
     };
     Clip load(const std::string& idle);
+    struct Prop { std::string model; NifModel nif; };
+    const std::vector<Prop>& propsOf(uint32_t idle);
+    std::map<uint32_t, std::vector<std::string>> propModels_;  // IDLE -> modelos de sus ANIO
+    bool propsIndexed_ = false;
+    std::map<uint32_t, std::vector<Prop>> props_;
     const EsmFile* esm_ = nullptr;
     const GameData* data_ = nullptr;
     std::map<std::string, Clip> cache_;

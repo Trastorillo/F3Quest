@@ -783,6 +783,8 @@ public:
         if (!more.empty()) addPlaced(esm_, data_, more, sc);
         const size_t n = sc.placements.size();
         std::vector<std::pair<int, std::vector<NifXform>>> poses;  // para lo que se mueve solo en las criaturas
+        struct Held { int like; std::string model; float m[16]; };
+        std::vector<Held> held;  // lo que tienen en la mano por el gesto que hacen
         for (size_t i = 0; i < n; ++i) {
             Placement& p = sc.placements[i];
             std::vector<NifXform> w, pal;
@@ -790,6 +792,19 @@ public:
             if (!p.actor || p.hidden || !posed(sc, i, t, idles, eye, w)) continue;
             const int ri = sc.modelRig[size_t(p.model)];
             const NifModel& skel = *sc.rigs[size_t(ri)].skeleton;
+            std::vector<IdleObject> objects;
+            idles.objects(p.refId, skel, t, w, objects);
+            for (const IdleObject& o : objects) {
+                Held& h = held.emplace_back();
+                h.like = int(i), h.model = o.model;
+                std::printf("[%6.2f]   %s tiene en la mano %s\n", t, formName(esm_, p.refId).c_str(), o.model.c_str());
+                for (int c = 0; c < 4; ++c)
+                    for (int r = 0; r < 3; ++r) {
+                        h.m[c * 4 + 3] = c == 3 ? 1.0f : 0.0f;
+                        h.m[c * 4 + r] = c == 3 ? p.m[12 + r] : 0;
+                        for (int k = 0; k < 3; ++k) h.m[c * 4 + r] += p.m[k * 4 + r] * (c == 3 ? o.at.t[k] : o.at.s * o.at.r[k * 3 + c]);
+                    }
+            }
             const int head = skel.findNode("Bip01 Head"), chest = skel.findNode("Bip01 Spine2");
             if (portraits && head >= 0 && std::hypot(p.m[12] - eye[0], p.m[13] - eye[1], p.m[14] - eye[2]) < 700) {
                 Head h{formName(esm_, p.refId), {0, 0, 0}};
@@ -841,6 +856,26 @@ public:
             p.model = int(sc.models.size());
             sc.models.push_back(std::move(m));
             poses.emplace_back(int(i), std::move(w));
+        }
+        for (const Held& h : held) {
+            NifModel m;
+            std::string key = BsaArchive::normalize(h.model);
+            if (key.rfind("meshes\\", 0) != 0) key = "meshes\\" + key;
+            if (!loadHeldModel(data_, key, m)) { std::printf("[%6.2f]   MAL no se lee %s\n", t, h.model.c_str()); continue; }
+            std::vector<int> tex;
+            for (const NifShape& s : m.shapes) {
+                std::string f = BsaArchive::normalize(s.diffuse);
+                if (!f.empty() && f.rfind("textures\\", 0) != 0) f = "textures\\" + f;
+                const auto at = std::find(sc.textures.begin(), sc.textures.end(), f);
+                tex.push_back(f.empty() ? -1 : int(at - sc.textures.begin()));
+                if (!f.empty() && at == sc.textures.end()) sc.textures.push_back(f);
+            }
+            Placement p = sc.placements[size_t(h.like)];
+            p.actor = false, p.looks = 0, p.model = int(sc.models.size());
+            std::memcpy(p.m, h.m, sizeof(p.m)), std::memcpy(p.center, &h.m[12], sizeof(p.center));
+            p.radius = 60;
+            sc.models.push_back(std::move(m)), sc.shapeTexture.push_back(tex), sc.modelRig.push_back(-1);
+            sc.placements.push_back(p);
         }
         if (images_.size() != sc.textures.size()) {
             images_.assign(sc.textures.size(), Image());
