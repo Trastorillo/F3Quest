@@ -24,6 +24,17 @@ Si falta algún archivo, comprueba los nombres en `Data`.
 | Música y vídeos | Carpetas `Music` y `Video` |
 | DLC opcionales | El archivo `.esm` y los archivos BSA de cada expansión que tengas |
 
+## Estado de la versión 4.2
+
+- **Contenedores.** Cada lado se filtra por tipo con los gatillos: armas, ropa, medicinas, varios y munición. De los montones de más de cinco se elige cuántos pasar, como en el original.
+- **Comercio.** Lo que compras y lo que vendes se junta en un trato, que se acepta con `Y` y se paga por la diferencia. De visita en la partida de un amigo, los dos necesitan la 4.2.
+- **The Local Flavor.** El asalto de la mansión de Point Lookout se puede terminar: las paredes y los suelos que se rompen ceden de verdad, también en los demás DLC.
+- Los tablones, cajas, carritos y bidones que cortan el paso se apartan andando contra ellos.
+- **Andar más suave.** La vista sube y baja sin saltos en escaleras, bordillos y suelos irregulares, y los enemigos no se quedan temblando al perseguirte.
+- Se puede registrar a los muertos que llevan guion, como los pantanosos de Point Lookout.
+
+**English:** Containers can be filtered by type and you choose how many items to move. Trading builds one deal, accepted with Y; when visiting a friend, both need 4.2. The Local Flavor can be finished, and breakable walls and floors really break in the DLCs. Loose objects in the way are pushed aside by walking into them. Walking over stairs and rough ground is smoother, enemies no longer jitter while chasing you, and dead swampfolk can be looted.
+
 ## Estado de la versión 4.1
 
 - **Animaciones.** Las personas gesticulan al hablar y al escuchar, comen y beben, fuman, se rascan o miran alrededor. Las criaturas y los robots hacen los gestos propios del juego en reposo y al pelear. Es `Settings > Gameplay > Extra Gestures`, encendido de fábrica; apagado, quedan los gestos de hablar, comer y estar sentado.

@@ -15,7 +15,7 @@ namespace {
 const char* const kFilters[] = {"ALL", "WEAPONS", "APPAREL", "AID", "MISC", "AMMO"};
 constexpr int kFilterCount = 6;
 constexpr uint32_t P = CharacterSystem::kPlayerRef;
-constexpr int kAskAt = 5;   // iInventoryAskQuantityAt, que no viene en el ESM. PROVISIONAL: sin comprobar en el programa
+constexpr int kAskAt = 5;   // iInventoryAskQuantityAt, que no viene en el ESM: leído en Fallout3.exe 1.7.0.3 (0x00f636d8)
 
 // Los libros van con las medicinas, y en varios, todo lo que no es de los otros
 bool inFilter(ItemKind k, int filter) {
