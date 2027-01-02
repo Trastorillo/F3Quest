@@ -716,6 +716,7 @@ private:
         uint32_t target2 = 0;        // PTD2: a qué se dispara (usar un arma)
         uint32_t topic = 0;          // PKDD: tema del paquete de diálogo (0: GREETING al jugador, HELLO a otro)
         uint32_t flags = 0;          // PKDT
+        uint16_t cannot = 0;         // PKDT, lo propio del tipo. Sandbox: lo que no hace (kNoEat, kNoSleep...)
         uint16_t behavior = 0;       // PKDT: qué comportamientos de fondo deja (solo cuenta con el 0x1000 de flags)
         std::vector<Condition> conditions;
         ScriptCode begin, end, change;  // POBA / POEA / POCA
@@ -1036,13 +1037,32 @@ private:
         bool going = false;
         uint32_t at = 0;        // patrulla: marcador; si no, mueble en el que va a sentarse
         bool back = false;      // patrulla: de vuelta hacia el primer marcador
-        bool there = false;     // patrulla: ya está en él, y ha hecho lo que se hace allí
+        bool there = false;     // ya está en él, y ha hecho lo que se hace allí
+        float idle = 0;         // en un marcador de gestos: lo que queda del que está haciendo
+        int nth = -1;           // y cuál es (los que van en orden)
+        bool posing = false;    // con uno de esos gestos puesto
+        uint32_t last = 0;      // sandbox: lo último que ha usado, que no repite enseguida
+        // Sandbox: cuántas veces ha elegido otra cosa desde la última de cada clase (mueble, marcador, pasear). Pesa al elegir
+        int since[3] = {128, 128, 128};
     };
     std::unordered_map<uint32_t, Roam> roam_;       // pasear y patrullar; se guarda por qué marcador va cada uno
     // Lo que se hace en un marcador de patrulla (REFR: XPRD, INAM, SCHR, TNAM)
     struct PatrolStop { float wait = 0; std::string idle; ScriptCode script; uint32_t topic = 0; };
     std::unordered_map<uint32_t, PatrolStop> patrolStops_;
     const PatrolStop& patrolStop(uint32_t marker);
+    // Marcador de gestos (IDLM): un sitio en el que ponerse a hacer algo (apoyarse, barrer, mirar alrededor)
+    struct IdleSpot { uint8_t flags = 0; std::vector<uint32_t> idles; };  // flags: 1 en orden (si no, al azar), 4 una sola vez
+    std::unordered_map<uint32_t, IdleSpot> idleSpots_;
+    const IdleSpot& idleSpot(uint32_t base);
+    struct IdleNode { uint32_t parent = 0; bool endless = false; std::vector<std::vector<Condition>> groups; };
+    std::unordered_map<uint32_t, IdleNode> idleNodes_;
+    bool idleAllowed(uint32_t idle, uint32_t who, bool* endless = nullptr);  // sus condiciones y las de sus padres en el árbol
+    bool spotGesture(uint32_t id, const RefState& marker, Roam& r, float dt);  // el siguiente gesto, si toca. false: ninguno le vale
+    void dropSpot(uint32_t id);  // deja el gesto del marcador en el que estaba
+    bool goSpot(RefState& a, const RefState& marker, float speed, float dt, bool& there);
+    bool mayUse(const RefState& a, uint32_t thing);
+    bool wanderPoint(RefState& a, const float c[3], float radius, Roam& r);
+    bool pickSandbox(RefState& a, const Package& p, const float c[3], float radius, Roam& r);
     std::vector<uint32_t> patrolPath(const RefState& a, const Package& p, int& loop);  // loop: a cuál vuelve el último (-1: a ninguno)
     bool patrol(RefState& a, const Package& p, float dt);
     void patrolAway(uint32_t id, const Package& p);  // la acaba lejos del jugador

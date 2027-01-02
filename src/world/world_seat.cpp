@@ -267,6 +267,12 @@ void GameWorld::finishStand(RefState& a) {
 // Deja el mueble sin más: muere, un guion lo mueve, cambia de celda, lo desactivan. No cambia dónde está.
 void GameWorld::releaseSeat(RefState& a) {
     const bool was = a.sittingOn != 0;
+    // Lo que hacía de pie allí (fregar en la barra) se acaba con el sitio, como en el original: se iba andando fregando
+    SeatSpot s;
+    if (was && a.ref != QuestRuntime::kPlayerRef && seatSpot(a.sittingOn, a.sitPlace, s) && s.type > 20) {
+        view_.playAnim(a.ref, "");
+        enterUntil_.erase(a.ref);
+    }
     a.sittingOn = a.furnitureGoal = 0;
     a.sitPlace = a.goalPlace = 0;
     a.sitStep = 0;
@@ -346,8 +352,9 @@ void GameWorld::runSeats(float dt) {
         RefState* a = ref(id);
         if (!a || !a->sittingOn || id == QuestRuntime::kPlayerRef || x_.noAi.count(id)) continue;
         const RefState* f = ref(a->sittingOn);
-        if (!f || !f->enabled || !sameSpace(*f, *a)) {  // se han llevado el mueble
-            releaseSeat(*a);
+        if (!f || !f->enabled || !sameSpace(*f, *a)) {  // se han llevado el mueble: se queda de pie al lado, no donde estaba
+            if (f && sameSpace(*f, *a)) finishStand(*a);
+            else releaseSeat(*a);
             continue;
         }
         if (a->sitStep == kSeated && (a->sitLeave || hooks_.combat->isInCombat(id))) {

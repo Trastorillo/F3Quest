@@ -250,6 +250,13 @@ float IdlePlayer::sit(uint32_t ref, SitPhase phase, const SeatClips& c, double n
     }
     if (phase == SitPhase::kExit) {
         const float d = c.exit.empty() ? 0 : std::max(0.0f, play(ref, c.exit, now, 0, c.pose));
+        // Sale de la postura de sentado. Sin ella enlazaba con la de reposo, y al levantarse se le veía un instante de
+        // pie encima de la silla antes de empezar
+        if (const auto b = base_.find(ref); d > 0 && b != base_.end()) {
+            Play& p = playing_[ref];
+            p.seat = b->second.clip, p.seatStart = b->second.start;
+            if (!p.from.anim) p.from = p.seat, p.fromStart = p.seatStart, p.seat = Clip();
+        }
         if (d > 0) playing_[ref].clip.hold = true;
         base_.erase(ref);
         return d;
@@ -298,7 +305,9 @@ bool IdlePlayer::pose(uint32_t ref, const NifModel& skel, double now, std::vecto
     if (len >= 0 && t >= len && !p.clip.hold) { playing_.erase(it); return any; }
     over(p.clip, p.clip.time(t), w);
     if (t < kFade) {
-        if (p.from.anim) over(p.from, p.from.time(float(now - p.fromStart)), f);
+        if (p.from.anim && p.seat.anim && p.from.anchor < 0)  // un gesto de sentado
+            poseIdle(skel, *p.from.anim, p.from.time(float(now - p.fromStart)), f, -1, nullptr, p.seat.anim.get(), p.seat.time(float(now - p.seatStart)));
+        else if (p.from.anim) over(p.from, p.from.time(float(now - p.fromStart)), f);
         else if (rest) f = world;
         // Sentarse: el actor ya está en el asiento, pero hasta ahora estaba de pie en la marca
         if (p.clip.anchor == 1 && f.size() == w.size()) {

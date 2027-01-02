@@ -28,6 +28,9 @@ float rdf(const uint8_t* p) {
 
 constexpr uint8_t kFind = 0, kFollow = 1, kEscort = 2, kEat = 3, kWander = 5, kTravel = 6, kAccompany = 7,
                   kSandbox = 12, kPatrol = 13, kDialogue = 15;
+// Lo que un sandbox no deja hacer (PKDT, a partir del byte 8)
+enum : uint16_t { kNoEat = 1, kNoSleep = 2, kNoTalk = 4, kNoIdleMarkers = 8, kNoFurniture = 16, kNoWander = 32 };
+constexpr float kSpotReach = 10;    // a un marcador de gestos se llega del todo
 constexpr uint32_t kPersistent = 0x400;
 constexpr uint32_t kMapMarkerBase = 0x10;
 constexpr float kAwaySeconds = 20;    // lo que tarda en llegar un personaje al que no se ve
@@ -357,20 +360,28 @@ bool GameWorld::patrol(RefState& a, const Package& p, float dt) {
                 requestStand(a);
                 return true;
             }
-            const float reach = std::clamp(p.radius, 32.0f, 500.0f);
-            const float left = walkStep(a, m->pos, reach, pace, dt);
-            if (left > reach) {
-                auto w = walkers_.find(id);  // sin camino: al cabo de un poco, como si hubiera llegado
-                if (left < 1e8f || w == walkers_.end() || !w->second.planned || w->second.waited < 1) return true;
-            } else if (m->baseType == fourcc("STAT")) {
-                a.rot[2] = m->rot[2];
-                view_.moveRef(id, a.pos, a.rot);
+            if (m->baseType == fourcc("IDLM")) {
+                bool there = false;
+                if (!goSpot(a, *m, pace, dt, there)) return true;
+                if (there) spotGesture(id, *m, r, 0);
+            } else {
+                const float reach = std::clamp(p.radius, 32.0f, 500.0f);
+                const float left = walkStep(a, m->pos, reach, pace, dt);
+                if (left > reach) {
+                    auto w = walkers_.find(id);  // sin camino: al cabo de un poco, como si hubiera llegado
+                    if (left < 1e8f || w == walkers_.end() || !w->second.planned || w->second.waited < 1) return true;
+                } else if (m->baseType == fourcc("STAT")) {
+                    a.rot[2] = m->rot[2];
+                    view_.moveRef(id, a.pos, a.rot);
+                }
+                stopWalking(id);
             }
-            stopWalking(id);
         }
         r.there = true;
         r.wait = stop.wait;
-        if (!stop.idle.empty()) gesture(id, stop.idle);
+        // Sin espera propia, lo que dure su gesto (si se acaba)
+        if (r.posing && r.wait <= 0 && r.idle < 1e6f) r.wait = r.idle;
+        if (!stop.idle.empty()) r.idle = std::max(r.idle, gesture(id, stop.idle));
         rt_.runResultScript(stop.script, id, name(m->ref) + " (marcador de patrulla)");
         if (stop.topic) {
             const Because why(*this, "marcador de patrulla");
@@ -379,10 +390,12 @@ bool GameWorld::patrol(RefState& a, const Package& p, float dt) {
         return true;
     }
     r.wait -= dt;
+    if (r.wait > 0 && r.posing) spotGesture(id, *m, r, dt);
     if (r.wait > 0 || std::any_of(talks_.begin(), talks_.end(), [&](const Talk& t) { return t.speaker == id; })) return true;
     if (!r.back && at + 1 < path.size()) ++at;
     else if (r.back && at > 0) --at;
     else if (!p.repeats) {
+        dropSpot(id);
         roam_.erase(id);
         packageArrived(id, p);
         return true;
@@ -390,7 +403,11 @@ bool GameWorld::patrol(RefState& a, const Package& p, float dt) {
     else if (path.size() > 1) {
         r.back = !r.back;
         at = r.back ? at - 1 : 1;
-    } else return true;  // un solo marcador: se queda en él
+    } else {  // un solo marcador: se queda en él
+        if (r.posing) spotGesture(id, *m, r, 0);
+        return true;
+    }
+    dropSpot(id);
     r.at = path[at];
     r.there = false;
     return true;
@@ -425,57 +442,50 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     } else if (worldOfCell(cell) ? worldOfCell(cell) != a.world : cell != a.cell) {
         return false;  // está en otra parte: primero va (packageGoal)
     }
-    radius = std::clamp(radius, 250.0f, 1500.0f);
+    // Un radio pequeño es a propósito: Leo, en el Brass Lantern, no sale de detrás de la barra
+    const bool sandbox = p.type == kSandbox;
+    radius = sandbox && radius > 0 ? std::min(radius, 1500.0f) : std::clamp(radius, 250.0f, 1500.0f);
     Roam& r = roam_[id];
     // Lejos de su sitio, primero vuelve; pero si ya iba a algún punto de dentro, el camino puede dar un rodeo por fuera
-    if (!r.going && flat(a.pos, c) > radius * 1.5f && p.locType == 0) return false;
+    if (!r.going && !r.there && flat(a.pos, c) > std::max(radius * 1.5f, 120.0f) && p.locType == 0) return false;
+    if (r.there) {  // en un marcador de gestos
+        const RefState* m = ref(r.at);
+        if (m && m->enabled && flat(a.pos, m->pos) < 80 && (r.wait -= dt) > 0) {  // lejos: lo han movido
+            spotGesture(id, *m, r, dt);
+            return true;
+        }
+        dropSpot(id);
+        r.there = false;
+        r.wait = 0;
+    }
     if (!r.going) {
         stopWalking(id);
         r.wait -= dt;
         if (r.wait > 0) return true;
-        const uint32_t dice = uint32_t(std::rand());
-        r.at = 0;
-        // Sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
-        if (!a.creature && (p.type == kSandbox || (p.type == kEat && dice % 3 == 0))) {
-            std::vector<uint32_t> free, work;
-            for (uint32_t f : hereRefs_) {
-                const RefState* o = ref(f);
-                if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius ||
-                    std::fabs(o->pos[2] - a.pos[2]) >= 200)
-                    continue;
-                const uint32_t owner = refOwner(f);
-                const bool mine = owner && (owner == a.base || owner == id);
-                if (owner && !mine) {
-                    const Record* rec = esm_.byFormId(owner);
-                    if (!rec || rec->type != fourcc("FACT") || factionRank(id, owner) < 0) continue;
+        if (!sandbox) {
+            r.at = 0;
+            // Comer: sentarse un rato en un mueble libre de alrededor, o andar hasta un punto cualquiera
+            const uint32_t dice = uint32_t(std::rand());
+            if (!a.creature && p.type == kEat && dice % 3 == 0) {
+                std::vector<uint32_t> free;
+                for (uint32_t f : hereRefs_) {
+                    const RefState* o = ref(f);
+                    SeatSpot s;
+                    if (!o || !o->enabled || o->baseType != fourcc("FURN") || flat(o->pos, c) >= radius || std::fabs(o->pos[2] - a.pos[2]) >= 200 ||
+                        !mayUse(a, f) || !seatSpot(f, freePlace(f, id), s) || s.bed() || !reachable(a, f, s))
+                        continue;
+                    free.push_back(f);
                 }
-                if (!mine && dice % 3 != 0) continue;
-                SeatSpot s;  // las camas no: para dormir hay otro paquete
-                if (!seatSpot(f, freePlace(f, id), s) || s.bed() || !reachable(a, f, s)) continue;
-                // En su zona de trabajo prefiere las marcas de pie que le pertenecen.
-                if (mine && p.type == kSandbox && s.type > 20) work.push_back(f);
-                else if (dice % 3 == 0) free.push_back(f);
+                if (!free.empty()) r.at = free[dice / 3 % free.size()];
             }
-            if (!work.empty()) r.at = work[dice % work.size()];
-            else if (!free.empty()) {
-                r.at = free[dice / 3 % free.size()];
-            }
-        }
-        if (!r.at) {
-            NavPoint q;
-            const float wade = hooks_.combat->wade(id);
-            if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, dice, q, wade > 0 ? wade : 1e30f)) {
-                if (!a.sittingOn) a.furnitureGoal = 0;
-                r.wait = 30;
-                return true;
-            }
-            for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
+            if (!r.at && !wanderPoint(a, c, radius, r)) return true;
+        } else if (!pickSandbox(a, p, c, radius, r)) {
+            return true;  // nada que hacer aquí: se queda como está
         }
         // El mueble al que iba al entrar en su zona ya no es para él: si no lo suelta, sigue pedido y nadie más se sienta
         if (!a.sittingOn && a.furnitureGoal != r.at) a.furnitureGoal = 0;
         if (a.sittingOn && a.sittingOn != r.at) requestStand(a);
         r.going = true;
-        if (seatBusy(a)) return true;
     }
     if (const RefState* f = ref(r.at); f && f->baseType == fourcc("FURN")) {
         const SitGo go = goSit(a, r.at, 85, dt, true);
@@ -483,6 +493,20 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
         r.going = false;
         r.wait = go == SitGo::kDone ? 36.0f + float(std::rand() % 200) / 10 : 1.0f;
         if (go == SitGo::kNoSeat) r.at = 0;
+        return true;
+    }
+    if (a.sittingOn) {  // aún se está levantando
+        requestStand(a);
+        return true;
+    }
+    if (RefState* m = ref(r.at); m && m->baseType == fourcc("IDLM")) {
+        bool there = false;
+        if (!goSpot(a, *m, 85, dt, there)) return true;
+        r.going = false;
+        r.there = there;
+        // La mitad que en un mueble (fSandboxDurationMultIdleMarker 1,5; los muebles, 3)
+        r.wait = there ? 18.0f + float(std::rand() % 100) / 10 : 1.0f;
+        if (!there) r.at = 0;
         return true;
     }
     const float goal[3] = {r.goal[0], r.goal[1], r.goal[2]};
@@ -496,6 +520,174 @@ bool GameWorld::roam(RefState& a, const Package& p, float dt) {
     r.wait = 6.0f + float(std::rand() % 200) / 10;
     stopWalking(id);
     return true;
+}
+
+// Un punto cualquiera de la malla de alrededor. false: no hay malla
+bool GameWorld::wanderPoint(RefState& a, const float c[3], float radius, Roam& r) {
+    NavPoint q;
+    const float wade = hooks_.combat->wade(a.ref);
+    if (!nav().randomNear(navCells(a.world, a.cell, c), c, radius, uint32_t(std::rand()), q, wade > 0 ? wade : 1e30f)) {
+        if (!a.sittingOn) a.furnitureGoal = 0;
+        r.wait = 30;
+        return false;
+    }
+    for (size_t i = 0; i < 3; ++i) r.goal[i] = q[i];
+    return true;
+}
+
+// Lo que tiene dueño es solo para él, o para los de su facción
+bool GameWorld::mayUse(const RefState& a, uint32_t thing) {
+    const uint32_t owner = refOwner(thing);
+    if (!owner || owner == a.base || owner == a.ref) return true;
+    const Record* rec = esm_.byFormId(owner);
+    return rec && rec->type == fourcc("FACT") && factionRank(a.ref, owner) >= 0;
+}
+
+// Qué hace ahora en su sandbox, como en el original: cada cosa libre de dentro de su radio es una opción (muebles,
+// marcadores de gestos, pasear), si el paquete la deja; cuanto más hace que no hace algo de una clase, más pesa. Comer,
+// dormir y charlar, que aquí van por otros paquetes, no entran.
+bool GameWorld::pickSandbox(RefState& a, const Package& p, const float c[3], float radius, Roam& r) {
+    struct Choice { int kind; uint32_t at; };
+    std::vector<Choice> all;
+    const uint32_t now = a.sittingOn ? a.sittingOn : r.last;
+    for (uint32_t f : hereRefs_) {
+        const RefState* o = ref(f);
+        if (!o || f == now || !o->enabled || flat(o->pos, c) >= radius || std::fabs(o->pos[2] - a.pos[2]) >= 200) continue;
+        if (o->baseType == fourcc("FURN") && !a.creature && !(p.cannot & kNoFurniture)) {
+            SeatSpot s;  // las camas no: para dormir hay otro paquete
+            if (mayUse(a, f) && seatSpot(f, freePlace(f, a.ref), s) && !s.bed() && reachable(a, f, s)) all.push_back({0, f});
+        } else if (o->baseType == fourcc("IDLM") && !(p.cannot & kNoIdleMarkers)) {
+            const std::vector<uint32_t>& idles = idleSpot(o->base).idles;
+            const bool taken = std::any_of(actors_.begin(), actors_.end(), [&](uint32_t id) {
+                const auto it = id == a.ref ? roam_.end() : roam_.find(id);
+                return it != roam_.end() && it->second.at == f && (it->second.going || it->second.there);
+            });
+            if (!taken && mayUse(a, f) && std::any_of(idles.begin(), idles.end(), [&](uint32_t i) { return idleAllowed(i, a.ref); }))
+                all.push_back({1, f});
+        }
+    }
+    if (!(p.cannot & kNoWander)) all.push_back({2, 0});
+    int total = 0;
+    for (const Choice& o : all) total += r.since[o.kind];
+    if (!total) {  // solo tiene el sitio en el que está: ahí sigue
+        r.wait = 30;
+        return false;
+    }
+    int at = std::rand() % total;
+    size_t k = 0;
+    while (at >= r.since[all[k].kind]) at -= r.since[all[k++].kind];
+    for (int& s : r.since) ++s;
+    r.since[all[k].kind] = 1;
+    r.at = r.last = all[k].at;
+    return all[k].kind != 2 || wanderPoint(a, c, radius, r);
+}
+
+// ---------------------------------------------------------------- marcadores de gestos (IDLM)
+
+const GameWorld::IdleSpot& GameWorld::idleSpot(uint32_t base) {
+    const auto [it, fresh] = idleSpots_.try_emplace(base);
+    const Record* r = fresh ? esm_.byFormId(base) : nullptr;
+    std::vector<SubRecord> subs;
+    std::vector<uint8_t> scratch;
+    if (r && esm_.subRecords(*r, subs, scratch))
+        for (const SubRecord& s : subs) {
+            if (s.type == fourcc("IDLF") && s.size >= 1) it->second.flags = s.data[0];
+            else if (s.type == fourcc("IDLA"))
+                for (size_t k = 0; k + 4 <= s.size; k += 4)
+                    if (const uint32_t idle = rd32(s.data + k)) it->second.idles.push_back(idle);
+        }
+    return it->second;
+}
+
+bool GameWorld::idleAllowed(uint32_t idle, uint32_t who, bool* endless) {
+    if (endless) *endless = false;
+    const uint32_t first = idle;
+    for (int depth = 0; idle && depth < 16; ++depth) {
+        const auto [it, fresh] = idleNodes_.try_emplace(idle);
+        IdleNode& n = it->second;
+        const Record* r = fresh ? esm_.byFormId(idle) : nullptr;
+        std::vector<SubRecord> subs;
+        std::vector<uint8_t> scratch;
+        if (r && r->type == fourcc("IDLE") && esm_.subRecords(*r, subs, scratch)) {
+            std::vector<Condition> group;
+            for (const SubRecord& s : subs) {
+                Condition c;
+                if (s.type == fourcc("ANAM") && s.size >= 4) n.parent = rd32(s.data);
+                else if (s.type == fourcc("DATA") && s.size >= 3) n.endless = s.data[2] == 255;
+                else if (s.type == fourcc("CTDA") && readCondition(s, c)) {
+                    group.push_back(c);
+                    if (!(c.flags & 1)) n.groups.push_back(std::move(group)), group.clear();
+                }
+            }
+            if (!group.empty()) n.groups.push_back(std::move(group));
+        }
+        for (const std::vector<Condition>& g : n.groups)
+            if (!evalConditions(g, who, 0, rt_)) return false;
+        if (endless && idle == first) *endless = n.endless;
+        idle = n.parent;
+    }
+    return true;
+}
+
+// Va al marcador y mira hacia donde mira él. true: ya está (there), o no hay por dónde llegar
+bool GameWorld::goSpot(RefState& a, const RefState& m, float speed, float dt, bool& there) {
+    const uint32_t id = a.ref;
+    there = false;
+    if (flat(a.pos, m.pos) > kSpotReach || std::fabs(a.pos[2] - m.pos[2]) > 110) {
+        const float left = walkStep(a, m.pos, kSpotReach, speed, dt);
+        if (left > kSpotReach) {
+            const auto w = walkers_.find(id);
+            if (left < 1e8f || w == walkers_.end() || !w->second.planned || w->second.waited < 1) return false;
+            stopWalking(id);
+            return true;
+        }
+    }
+    // Parado, pero sin olvidar el camino hasta acabar de girarse: la malla puede terminar un poco antes del marcador
+    if (const auto w = walkers_.find(id); w != walkers_.end() && w->second.speed > 0) hooks_.combat->walking(id, w->second.speed = 0);
+    const float turn = std::remainder(m.rot[2] - a.rot[2], 6.2831853f);
+    if (std::fabs(turn) > 0.1f) {
+        a.rot[2] += std::clamp(turn, -6.0f * dt, 6.0f * dt);
+        view_.moveRef(id, a.pos, a.rot);
+        return false;
+    }
+    stopWalking(id);
+    there = true;
+    return true;
+}
+
+// Un gesto detrás de otro mientras siga en el marcador
+bool GameWorld::spotGesture(uint32_t id, const RefState& marker, Roam& r, float dt) {
+    for (const Talk& t : talks_)
+        if (t.speaker == id || t.target == id) {  // en mitad de una frase, no; luego vuelve a lo suyo
+            if (r.idle > 1e6f) r.idle = 0;
+            return true;
+        }
+    if ((r.idle -= dt) > 0) return true;
+    const IdleSpot& spot = idleSpot(marker.base);
+    std::vector<uint32_t> can;
+    for (uint32_t i : spot.idles)
+        if (idleAllowed(i, id)) can.push_back(i);
+    if (can.empty() || ((spot.flags & 4) && r.nth + 1 >= int(can.size()))) {
+        r.idle = 1e9f;
+        return !can.empty();
+    }
+    r.nth = spot.flags & 1 ? (r.nth + 1) % int(can.size()) : (spot.flags & 4) ? r.nth + 1 : std::rand() % int(can.size());
+    const uint32_t idle = can[size_t(r.nth)];
+    bool endless = false;
+    idleAllowed(idle, id, &endless);
+    const float d = gesture(id, name(idle));
+    r.posing = r.posing || d > 0;
+    r.idle = d <= 0 ? 5.0f : endless ? 1e9f : d;
+    return true;
+}
+
+void GameWorld::dropSpot(uint32_t id) {
+    const auto it = roam_.find(id);
+    if (it == roam_.end()) return;
+    if (it->second.posing) gesture(id, "");
+    it->second.posing = false;
+    it->second.idle = 0;
+    it->second.nth = -1;
 }
 
 // ---------------------------------------------------------------- compañeros

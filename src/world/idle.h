@@ -62,6 +62,8 @@ private:
     struct Play {
         Clip clip, from;  // from: la anterior, para enlazarlas; clip sin animación: está saliendo
         double start = 0, fromStart = 0;
+        Clip seat;  // al levantarse: la postura de sentado, debajo de from hasta que acaba de enlazar
+        double seatStart = 0;
     };
     Clip load(const std::string& idle);
     const EsmFile* esm_ = nullptr;

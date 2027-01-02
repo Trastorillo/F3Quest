@@ -73,6 +73,7 @@ void CollisionWorld::build(const CellScene& scene) {
     soft_.assign(scene.placements.size(), 0), moved_.assign(scene.placements.size(), 0);
     sheets_.clear(), sheetGrid_.clear();
     loose_.assign(scene.placements.size(), 0);
+    seat_.assign(scene.placements.size(), 0);
     rocks_ = false;
     posed_.clear();
     for (size_t pi = 0; pi < scene.placements.size(); ++pi) {
@@ -83,6 +84,8 @@ void CollisionWorld::build(const CellScene& scene) {
             for (const char* w : {"rock", "boulder", "cliff"}) rock_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         rocks_ = rocks_ || rock_[pi];
         building_[pi] = rock_[pi];
+        if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
+            for (const char* w : {"furniture", "chair", "stool", "bench"}) seat_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         if (!p.actor && p.model >= 0 && size_t(p.model) < scene.modelKeys.size())
             for (const char* w : {"architecture", "dungeons", "door", "gate"}) building_[pi] |= scene.modelKeys[size_t(p.model)].find(w) != std::string::npos;
         if (p.actor || p.ghost) continue;  // los personajes no hacen de suelo ni de pared (de momento)
@@ -476,13 +479,13 @@ bool heightIn(const float* a, const float* b, const float* c, float x, float y, 
 }
 }  // namespace
 
-const CollisionWorld::Tri* CollisionWorld::floorAt(float x, float y, float zTop, float zBottom, float& z) const {
+const CollisionWorld::Tri* CollisionWorld::floorAt(float x, float y, float zTop, float zBottom, float& z, bool seats) const {
     // Lo de una puerta abierta solo cuenta si no hay otro suelo a mano (dos escalones): su canto de abajo no es un bache
     const Tri *floor = nullptr, *door = nullptr;
     float best = zBottom, top = zBottom;
     forNear(x, y, x, y, [&](const Tri& t) {
         float h;
-        if (t.wall || !heightIn(t.a, t.b, t.c, x, y, h) || h > zTop) return;
+        if (t.wall || (!seats && seat_[size_t(t.placement)]) || !heightIn(t.a, t.b, t.c, x, y, h) || h > zTop) return;
         if (off_[size_t(t.placement)] == kOpened) {
             if (h >= top) top = h, door = &t;
         } else if (h >= best) {
@@ -494,8 +497,8 @@ const CollisionWorld::Tri* CollisionWorld::floorAt(float x, float y, float zTop,
     return floor;
 }
 
-bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
-    bool found = floorAt(x, y, zTop, zBottom, z) != nullptr;
+bool CollisionWorld::groundHeight(float x, float y, float zTop, float zBottom, float& z, bool seats) const {
+    bool found = floorAt(x, y, zTop, zBottom, z, seats) != nullptr;
     // RCLgStairs01: siete desniveles de 32, con ranuras entre las huellas. La rampa une sus bordes delanteros.
     for (const Stair& s : stairs_) {
         if (off_[s.placement] != kSolid) continue;
@@ -872,7 +875,7 @@ void placeActorsOnGround(CellScene& scene, CollisionWorld& cw) {
     for (Placement& p : scene.placements) {
         if (!p.actor || p.anchored) continue;
         const float g = actorFloor(p.m + 12, false, 40, 300, [&cw](float x, float y, float top, float bottom, float& z) {
-            return cw.groundHeight(x, y, top, bottom, z);
+            return cw.groundHeight(x, y, top, bottom, z, false);
         });
         p.center[2] += g - p.m[14];
         p.m[14] = g;

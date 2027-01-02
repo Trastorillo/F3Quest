@@ -119,7 +119,7 @@ public:
     const f3::CellScene& lighting(uint32_t key, const float (*at)[3], int count);
 
     // Colisiones (las de la celda donde está el punto: terreno + objetos)
-    bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
+    bool groundHeight(float x, float y, float zTop, float zBottom, float& z, bool seats = true) const;
     bool terrainHeight(float x, float y, float& h) const;  // solo el terreno; false donde no hay
     // Terreno y objetos de una caja, para el mapa local del Pip-Boy
     // Rayo (dir unitario) contra los objetos de las celdas de alrededor: distancia, o < 0. Sin el terreno
@@ -372,7 +372,7 @@ private:
     bool readTexture(const f3::ExteriorCell& c, const std::string& path, f3::Image& out);
     void freeCell(Cell& c);
     const Cell* objectsCellAt(float x, float y) const;
-    bool objectGround(float x, float y, float zTop, float zBottom, float& z) const;  // objetos de esta celda y vecinas
+    bool objectGround(float x, float y, float zTop, float zBottom, float& z, bool seats = true) const;  // objetos de esta celda y vecinas
     struct Blended {
         float dist2;
         const Cell* cell;

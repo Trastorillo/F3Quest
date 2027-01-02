@@ -66,7 +66,7 @@ bool bodyGapTo(const CollisionTri& t, float x, float y, float zLo, float zHi, fl
 // colisión del propio asiento, y pegado a ella se le veía sentado en el aire o encima de la silla. Para todas las vistas
 // (la celda, los que llegan de otra y el exterior). ground(x, y, zTop, zBottom, z): como CollisionWorld::groundHeight.
 // Primero, lo que haya a la altura de la malla: si se coge sin más lo más alto, al pasar junto a una mesa o por una puerta
-// automática se subía a ella.
+// automática se subía a ella. Y ground no cuenta los asientos (groundHeight con seats = false): nadie anda por encima de una silla.
 template <class Ground>
 float actorFloor(const float pos[3], bool inFurniture, float up, float down, const Ground& ground) {
     constexpr float kOver = 16, kUnder = 24;
@@ -109,7 +109,8 @@ public:
     }
 
     // Altura del suelo bajo (x, y) entre zBottom y zTop. Devuelve false si no hay nada.
-    bool groundHeight(float x, float y, float zTop, float zBottom, float& z) const;
+    // seats: false, sin sillas, mesas ni camas (para los personajes: actorFloor)
+    bool groundHeight(float x, float y, float zTop, float zBottom, float& z, bool seats = true) const;
 
     // Donde bajo (x, y) no hay nada: lo que sostiene el cuerpo, que tiene su ancho. Lo que se pinta deja rendijas entre
     // piezas y cuestas de escombros demasiado empinadas para ser suelo; la colisión del juego las tapa. Lo más alto entre
@@ -214,6 +215,7 @@ private:
     void changed();
     bool rocks_ = false;  // hay alguna
     std::vector<uint8_t> building_;  // por colocación: del edificio o del terreno, no un mueble (por la carpeta de su modelo)
+    std::vector<uint8_t> seat_;  // por colocación: un asiento u otro mueble (por la carpeta de su modelo)
     std::vector<uint8_t> loose_;  // por colocación: su cuerpo tiene masa y se mueve (NifModel::looseMass)
     std::vector<uint8_t> soft_;  // por colocación: no frena a nadie (NifModel::soft)
     std::vector<uint8_t> moved_;  // por colocación: alguna de sus formas no está donde la puso el nivel (poseShapes)
@@ -252,7 +254,7 @@ private:
     // opened: también las puertas abiertas
     template <typename F> void forNear(float x0, float y0, float x1, float y1, F&& f, bool opened = false) const;
     // El suelo de (x, y): el triángulo que se pisa, o nullptr
-    const Tri* floorAt(float x, float y, float zTop, float zBottom, float& z) const;
+    const Tri* floorAt(float x, float y, float zTop, float zBottom, float& z, bool seats = true) const;
 
 };
 

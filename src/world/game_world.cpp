@@ -2936,6 +2936,7 @@ const GameWorld::Package* GameWorld::package(uint32_t id) {
             p.type = s.data[4];
             p.flags = rd32(s.data);
             if (s.size >= 8) p.behavior = uint16_t(s.data[6] | s.data[7] << 8);
+            if (s.size >= 10) p.cannot = uint16_t(s.data[8] | s.data[9] << 8);
         } else if (s.type == fourcc("PLDT") && s.size >= 12 && firstLoc) {
             p.locType = int32_t(rd32(s.data));
             p.locRef = rd32(s.data + 4);
@@ -3144,6 +3145,7 @@ void GameWorld::evaluatePackage(uint32_t actor, bool periodic) {
     if (RefState* b = ref(actor); old && b && b->script) rt_.runObjectScript(actor, b->script, kBlockOnPackageChange, 0, old);
     a = ref(actor);
     if (!here(*a)) away_.insert(actor), awayFor_[actor] = 0;
+    dropSpot(actor);
     roam_.erase(actor);
     if (const Package* p = package(pick)) {
         if (here(*a)) startPackageIdle(actor, package(old), p);
@@ -3422,6 +3424,10 @@ float GameWorld::walkStep(RefState& a, const float goal[3], float arrive, float 
             }
             log("  " + name(id) + " no encuentra camino: aparece en su destino");
             std::memcpy(a.pos, goal, sizeof(a.pos));
+            // El destino puede ser otro personaje sentado, o su silla: en el suelo más cercano, no encima. A sentarse sí va justo
+            if (arrive > 2)
+                if (const NavWorld::Spot s = nav().locate(navCells(a.world, a.cell, goal), goal, 250))
+                    for (size_t i = 0; i < 3; ++i) a.pos[i] = s.p[i];
             rest = 0;
         }
     } else {
@@ -3622,7 +3628,10 @@ void GameWorld::runPackages(float dt) {
         RefState* a = ref(id);
         const RefState& pl = player();
         if (!a || !a->enabled || !here(*a) || (a->packages.empty() && !a->package)) continue;
-        if (hooks_.combat->isInCombat(id)) continue;  // el combate usa su camino (navStep)
+        if (hooks_.combat->isInCombat(id)) {  // el combate usa su camino (navStep)
+            dropSpot(id);
+            continue;
+        }
         if (x_.noAi.count(id)) {  // SetActorsAI 0: quieto como esté, también a medio sentarse
             stopWalking(id);
             continue;
@@ -3725,7 +3734,7 @@ void GameWorld::runPackages(float dt) {
         // Ha llegado (o se queda en su sitio)
         if (!a->arrivedAt || a->arrivedAt != a->current) {
             a->arrivedAt = a->current;
-            if (g && g->baseType == fourcc("STAT")) a->rot[2] = g->rot[2];  // los marcadores dicen hacia dónde mirar
+            if (g && (g->baseType == fourcc("STAT") || g->baseType == fourcc("IDLM"))) a->rot[2] = g->rot[2];  // los marcadores dicen hacia dónde mirar
             if (moving) {
                 view_.moveRef(id, a->pos, a->rot);
                 log("  " + name(id) + " llega a " + name(goalRef) + " (" + name(a->current) + ")");

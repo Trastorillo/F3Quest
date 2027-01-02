@@ -478,7 +478,7 @@ public:
     std::vector<std::unique_ptr<Extra>> extras_;
     bool inFurniture(uint32_t ref) const { return world && world->sitting(ref); }
     std::function<bool(float, float, float, float, float&)> floor() const {
-        return [this](float x, float y, float top, float bottom, float& z) { return cw_ && cw_->groundHeight(x, y, top, bottom, z); };
+        return [this](float x, float y, float top, float bottom, float& z) { return cw_ && cw_->groundHeight(x, y, top, bottom, z, false); };
     }
     Placement* extra(uint32_t ref) {
         for (auto& e : extras_)
@@ -549,6 +549,38 @@ public:
         std::printf("[%6.2f]   %s%s en %s con %s: cadera a %.0f del asiento%s, pies a %.0f del suelo%s\n", t, bad ? "MAL " : "",
                     formName(esm_, ref).c_str(), formName(esm_, world->baseOf(world->seatOf(ref))).c_str(), kf.c_str(), over,
                     surface ? "" : " (sin colisión)", f, extra(ref) ? " (de otra celda)" : "");
+    }
+    // Nadie de pie encima de un mueble, ni en el hueco de un asiento: lo que se pinta, esté haciendo lo que esté haciendo
+    std::map<uint32_t, float> perched_;
+    std::map<uint32_t, std::array<float, 4>> hips_;
+    std::map<std::string, int> perches_;
+    void perch(float t, float dt, uint32_t ref, const Placement& p, const NifModel& skel, const std::vector<NifXform>& w) {
+        const int hip = skel.findNode("Bip01 Pelvis"), foot[2] = {skel.findNode("Bip01 L Foot"), skel.findNode("Bip01 R Foot")};
+        if (hip < 0 || foot[0] < 0 || foot[1] < 0) return;
+        auto on = [&](int bone, int c) { return p.m[c] * w[size_t(bone)].t[0] + p.m[4 + c] * w[size_t(bone)].t[1] + p.m[8 + c] * w[size_t(bone)].t[2] + p.m[12 + c]; };
+        float floor, seat;
+        const float x = on(hip, 0), y = on(hip, 1), h = on(hip, 2), f = std::min(on(foot[0], 2), on(foot[1], 2));
+        const float scale = std::hypot(p.m[0], p.m[1], p.m[2]);
+        // El asiento bajo la cadera, y la cadera a la altura de quien está de pie (sentado queda a unos 15 de él)
+        const bool over = cw_->groundHeight(x, y, h, p.m[14] - 60, floor, false) && cw_->groundHeight(x, y, h, p.m[14] - 60, seat) && seat > floor + 15;
+        const bool up = over && h - f > 48 * scale;
+        // Al sentarse y levantarse, el cuerpo no da saltos (se le veía un instante de pie en la silla)
+        const bool seat_now = world && world->seatOf(ref);
+        std::array<float, 4>& was = hips_[ref];
+        const float jump = std::hypot(x - was[0], y - was[1], h - was[2]);
+        if (seat_now && was[3] > 0 && jump > 300 * dt + 8) {
+            ++perches_[formName(esm_, ref)];
+            std::printf("[%6.2f]   MAL %s: salta %.0f (%.0f de alto) en %s, paso %d\n", t, formName(esm_, ref).c_str(), jump, h - was[2],
+                        formName(esm_, world->baseOf(world->seatOf(ref))).c_str(), world->seatStep(ref));
+        }
+        was = {x, y, h, seat_now ? 1.0f : 0.0f};
+        float& since = perched_[ref];
+        if (!up) { since = 0; return; }
+        if ((since += dt) < 0.5f || since - dt >= 0.5f) return;
+        ++perches_[formName(esm_, ref)];
+        std::printf("[%6.2f]   MAL %s: de pie donde hay un mueble (pies a %.0f del suelo, mueble a %.0f, asiento suyo %s paso %d)%s\n", t, formName(esm_, ref).c_str(),
+                    f - floor, seat - floor, world && world->seatOf(ref) ? formName(esm_, world->seatOf(ref)).c_str() : "-", world ? world->seatStep(ref) : 0,
+                    extra(ref) ? " (de otra celda)" : "");
     }
     // Quien se sienta o se apoya en un mueble: a cuánto tiene la pared por delante y por detrás (a la altura del
     // pecho). El que se apoya en la pared ha de tenerla detrás.
@@ -621,6 +653,7 @@ public:
                 idles.pose(c.ref, *rig.skeleton, t, pose);
             }
             if (world) posture(t, dt, c.ref, p, *rig.skeleton, pose);
+            perch(t, dt, c.ref, p, *rig.skeleton, pose);
             const int l = rig.skeleton->findNode("Bip01 L Foot"), r = rig.skeleton->findNode("Bip01 R Foot");
             if (l < 0 || r < 0) continue;
             Last now;

@@ -5560,8 +5560,8 @@ void connectExtras(App& app) {
         return app.exterior.active() ? app.exterior.hasRef(ref) : placementOfRef(app, ref) >= 0;
     };
     app.extras.ground = [&app](float x, float y, float top, float bottom, float& z) {
-        if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z);
-        return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z);
+        if (app.exterior.active()) return app.exterior.groundHeight(x, y, top, bottom, z, false);  // sin subirse a los muebles
+        return app.ready && app.loaded && app.loaded->collision.groundHeight(x, y, top, bottom, z, false);
     };
     app.extras.inFurniture = app.exterior.inFurniture = [&app](uint32_t ref) {
         f3::GameWorld* w = app.game.world();
@@ -5691,7 +5691,7 @@ void connectGame(App& app) {
         if (p.actor && !p.anchored) {
             f3::GameWorld* w = app.game.world();
             const float ground = f3::actorFloor(pos, w && w->sitting(ref), 40, 300, [&app](float x, float y, float top, float bottom, float& z) {
-                return app.loaded->collision.groundHeight(x, y, top, bottom, z);
+                return app.loaded->collision.groundHeight(x, y, top, bottom, z, false);
             });
             // Subir al suelo de encima solo al andar (escalones). Al ponerlo en un marcador (MoveTo, o recolocarlo
             // donde ya está) se respeta la altura del marcador: la madre del parto se subía al pie de la camilla y

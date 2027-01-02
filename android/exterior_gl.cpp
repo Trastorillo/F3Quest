@@ -2522,7 +2522,7 @@ bool ExteriorView::terrainHeight(float x, float y, float& h) const {
     return false;
 }
 
-bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, float& z) const {
+bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, float& z, bool seats) const {
     // Suelo de objetos en (x, y): la celda del punto y sus 8 vecinas (los objetos grandes cruzan el borde)
     int cx = f3::cellCoord(x), cy = f3::cellCoord(y);
     bool found = false;
@@ -2531,7 +2531,7 @@ bool ExteriorView::objectGround(float x, float y, float zTop, float zBottom, flo
         for (int ox = -1; ox <= 1; ++ox) {
             auto it = cells_.find(f3::ExteriorStreamer::jobKey(f3::ExteriorKind::Objects, 0, cx + ox, cy + oy));
             if (it == cells_.end() || !it->second.uploaded) continue;
-            if (it->second.data->collision.groundHeight(x, y, zTop, best, h) && h >= best) {
+            if (it->second.data->collision.groundHeight(x, y, zTop, best, h, seats) && h >= best) {
                 best = h;
                 found = true;
             }
@@ -2581,11 +2581,11 @@ void ExteriorView::trianglesIn(const float lo[3], const float hi[3], std::vector
             }
 }
 
-bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z) const {
+bool ExteriorView::groundHeight(float x, float y, float zTop, float zBottom, float& z, bool seats) const {
     // El más alto entre los objetos (colisión de la celda) y el terreno (campo de alturas)
     bool found = false;
     float best = zBottom, h;
-    if (objectGround(x, y, zTop, zBottom, h)) { best = h; found = true; }
+    if (objectGround(x, y, zTop, zBottom, h, seats)) { best = h; found = true; }
     if (terrainHeight(x, y, h) && h <= zTop && h >= best) { best = h; found = true; }
     if (found) z = best;
     return found;
@@ -2706,7 +2706,7 @@ bool ExteriorView::moveRef(uint32_t ref, const float pos[3], const float rot[3])
     float to[3] = {pos[0], pos[1], pos[2]};
     if (p.actor && !p.anchored)
         to[2] = f3::actorFloor(pos, inFurniture && inFurniture(ref), 60, 400,
-                               [this](float x, float y, float top, float bottom, float& z) { return groundHeight(x, y, top, bottom, z); });
+                               [this](float x, float y, float top, float bottom, float& z) { return groundHeight(x, y, top, bottom, z, false); });
     if (p.actor && !p.anchored && waterLine) to[2] = waterLine(ref, to);
     f3::movePlacement(p, to, rot);
     for (int i = 1; i <= p.looks; ++i) f3::movePlacement((&p)[i], to, rot);
