@@ -55,6 +55,7 @@ public:
     bool done() const { return at_ >= steps_.size(); }
     bool over() const { return over_; }  // paso "fin": se acaba la partida
     uint32_t punching() const { return punch_; }  // a quien está pegando
+    uint32_t shooting() const { return aim_ ? aim_ : defend_ ? 0x14u : 0u; }  // a qué dispara (0x14: a cualquier enemigo)
     std::function<bool(uint32_t)> down;            // ¿está en el suelo?
     int failures() const { return failures_; }
 
@@ -62,7 +63,9 @@ private:
     void say(const std::string& s) const;
     void fail(const std::string& s);
     uint32_t find(const std::string& s) const;
+    bool variable(uint32_t owner, const std::string& name, uint32_t& index) const;  // de su guion
     void head(float out[3]) const;
+    void layers() const;
     uint32_t aim(int* door) const;
     void turnTo(const float to[3]);
     bool walkTo(const float to[3], float stop);
@@ -97,7 +100,9 @@ private:
     bool a_ = false;
     uint32_t got_ = 0;  // "usar": lo último que ha respondido a la A
     int ignored_ = 0;
-    uint32_t punch_ = 0;
+    uint32_t punch_ = 0, aim_ = 0;
+    bool defend_ = false, falling_ = false;
+    float fellFrom_ = -1e9f;
     float pushUntil_ = -1, mash_ = 0, mashUntil_ = -1;
     std::vector<NavPoint> path_;
     float pathAt_ = -100, lastPress_ = -100, menuSince_ = -1;

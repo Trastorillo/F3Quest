@@ -1,4 +1,4 @@
-// f3info animaciones <Data> [filtro de EditorID, DLC05 si no se pide] [--detalle]: inventario de lo que se mueve en un DLC (o
+// f3info animaciones <Data> [filtro de EditorID, DLC05 si no se pide] [--detalle] [--objetos]: inventario de lo que se mueve en un DLC (o
 //   en lo que lleve ese filtro). De cada personaje y criatura, que su reposo exista y mueva huesos de su esqueleto (si no, se
 //   queda como una estatua o con los brazos en cruz); de cada animación suelta (IDLE), que el fichero exista, se lea y mueva los
 //   huesos de quien la usa; de cada objeto, las secuencias de su modelo que no se leen o no mueven nada.
@@ -184,7 +184,8 @@ int scriptGroups(const EsmFile& esm, const GameData& gd, const std::string& filt
                 const float step = std::max(0.02f, std::min(d, 60.0f) / 40);
                 for (int k = 0; k <= 41; ++k, anim.update(sc, step)) {
                     const std::vector<NifXform>* at = anim.shapeDeltas(int(i));
-                    for (size_t g = 0; at && g < m.shapes.size() && g < at->size(); ++g)
+                    for (size_t g = 0; at && g < m.shapes.size() && g < at->size(); ++g) {
+                        if ((*at)[g].s == 0) continue;  // escondida (hideShapes)
                         for (size_t v = 0; v + 2 < m.shapes[g].positions.size(); v += 3 * 7) {
                             float a[3], w[3];
                             const float* q = &m.shapes[g].positions[v];
@@ -193,6 +194,7 @@ int scriptGroups(const EsmFile& esm, const GameData& gd, const std::string& filt
                             for (int c = 0; c < 3; ++c) w[c] = p.m[c] * a[0] + p.m[4 + c] * a[1] + p.m[8 + c] * a[2] + p.m[12 + c] - p.center[c];
                             out = std::max(out, std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
                         }
+                    }
                 }
                 if (out > p.radius * 1.2f + 20) {
                     char t[120];
@@ -218,9 +220,10 @@ int scriptGroups(const EsmFile& esm, const GameData& gd, const std::string& filt
 int animacionesCommand(int argc, char** argv) {
     if (argc < 3) return 2;
     std::string filter = "dlc05";
-    bool detail = false;
+    bool detail = false, objects = false;  // --objetos: solo las secuencias de los modelos
     for (int i = 3; i < argc; ++i)
         if (std::string(argv[i]) == "--detalle") detail = true;
+        else if (std::string(argv[i]) == "--objetos") objects = true;
         else filter = low(argv[i]);
     EsmFile esm;
     GameData gd;
@@ -243,7 +246,7 @@ int animacionesCommand(int argc, char** argv) {
     std::map<std::pair<std::string, const KfAnim*>, Kind> kinds;
     for (const Record& r : esm.records()) {
         const bool crea = r.type == fourcc("CREA");
-        if (!crea && r.type != fourcc("NPC_")) continue;
+        if (objects || (!crea && r.type != fourcc("NPC_"))) continue;
         const std::string id = esm.editorId(r);
         if (low(id).find(filter) == std::string::npos) continue;
         NifModel m;
@@ -311,7 +314,7 @@ int animacionesCommand(int argc, char** argv) {
     std::printf("animaciones sueltas\n");
     int idles = 0;
     for (const Record& r : esm.records()) {
-        if (r.type != fourcc("IDLE")) continue;
+        if (objects || r.type != fourcc("IDLE")) continue;
         const std::string id = esm.editorId(r), path = modl(esm, r);
         if (path.empty() || path.size() < 3 || path.compare(path.size() - 3, 3, ".kf")) continue;
         if (low(id).find(filter) == std::string::npos && path.find(filter) == std::string::npos) continue;
@@ -366,6 +369,12 @@ int animacionesCommand(int argc, char** argv) {
             for (const NifSequence& s : q.sequences) std::printf(" %s %.1f s%s", s.name.c_str(), s.anim.duration, s.anim.cycle == 0 ? " en bucle" : "");
             for (const NifSequence& s : q.still) std::printf(" (%s %.1f s, sin nodos)", s.name.c_str(), s.anim.duration);
             std::printf("\n");
+            for (const NifSequence& s : q.sequences)  // lo que se esconde y se enseña
+                for (const KfVis& v : s.anim.vis) {
+                    std::printf("          ve %s %s:", s.name.c_str(), v.node.c_str());
+                    for (size_t k = 0; k < v.times.size(); ++k) std::printf(" %.2f=%d", v.times[k] - s.anim.start, int(v.values[k]));
+                    std::printf("\n");
+                }
         }
     }
     std::printf("  %d modelos, %d con secuencias\n", int(models.size()), moving);
